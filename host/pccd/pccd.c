@@ -1331,6 +1331,8 @@ typedef struct { int fd; int ws; char buf[65536]; int len; double t0; } Client;
 static Client g_cli[MAXCLI];
 static int g_kids = 0;                                           // child processes writing answers now
 static void cors_allow(const Client *c, char *out, size_t cap);   // defined with the HTTP helpers; self-tested
+static int req_header(const char *buf, const char *name, char *out, size_t cap);
+static int host_ok(const char *h);
 static int hist_export(Client *c, const char *series, const char *format, double from, double to);   // ditto
 static int g_listen = -1;
 
@@ -1533,11 +1535,23 @@ static int self_test(void){
       { "GET /history HTTP/1.1\r\nOrigin: http://localhost.evil.com\r\n\r\n",    NULL },
       { "GET /history HTTP/1.1\r\nHost: x\r\n\r\n",                               NULL },
       { "POST /drive HTTP/1.1\r\nHost: x\r\n\r\nx\nOrigin: https://pcc.ptrl.ws\r\n", NULL },
+      { "GET /history?Origin: http://localhost/ HTTP/1.1\r\nHost: x\r\n\r\n", NULL },
+      { "GET /history?Origin: http://localhost/ HTTP/1.1\r\nHost: x\r\nOrigin: https://evil.example\r\n\r\n", NULL },
+      { "GET /raw HTTP/1.1\r\nX-Origin: https://pcc.ptrl.ws\r\norigin:https://pcc.ptrl.ws \r\n\r\n", "Access-Control-Allow-Origin: https://pcc.ptrl.ws\r\n" },
     };
     for (unsigned i=0;i<sizeof C/sizeof *C;i++){
       snprintf(t.buf,sizeof t.buf,"%s",C[i].req); cors_allow(&t,h,sizeof h);
       int has=strstr(h,"Allow-Origin")!=NULL;
       if (C[i].want ? !strstr(h,C[i].want) : has){ fprintf(stderr,"cors FAIL %u: %s\n",i,h); fail=1; } } }
+  // Hosts: this computer's own names, with or without a port, and no Host at all.
+  { static const struct { const char *h; int ok; } H[] = { {"",1}, {"localhost",1}, {"LOCALHOST:4192",1}, {"127.0.0.1:4192",1}, {"[::1]",1}, {"[::1]:80",1},
+      {"localhost.evil.example",0}, {"evil.example",0}, {"127.0.0.1.evil.example:4192",0}, {"127.0.0.2",0}, {"0.0.0.0:4192",0}, {"localhost:80@evil.example",0}, {"localhost ",0}, {"::1",0} };
+    for (unsigned i=0;i<sizeof H/sizeof *H;i++) if (host_ok(H[i].h)!=H[i].ok){ fprintf(stderr,"host FAIL '%s'\n",H[i].h); fail=1; } }
+  { char v[40]; const char *r="GET /?Host: a HTTP/1.1\r\nHost:  one \r\nhost: two\r\nX-Host: three\r\nEmpty:\r\nOdd: a\tb\x01\r\n\r\nHost: four\r\n";
+    if (req_header(r,"Host",v,sizeof v)!=2 || strcmp(v,"one")){ fprintf(stderr,"req_header FAIL: '%s'\n",v); fail=1; }
+    if (req_header(r,"Empty",v,sizeof v)!=1 || v[0]){ fprintf(stderr,"req_header FAIL: empty\n"); fail=1; }
+    if (req_header(r,"Odd",v,sizeof v)!=1 || strcmp(v,"a?b?")){ fprintf(stderr,"req_header FAIL: '%s'\n",v); fail=1; }
+    if (req_header(r,"None",v,sizeof v)!=0 || req_header("GET /",  "Host",v,sizeof v)!=0){ fprintf(stderr,"req_header FAIL: absent\n"); fail=1; } }
   // config sync: the upsert that puts the clock's menu choices into config.txt, and the set reader.
   { static const CfgItem it[] = { {"page_ms","2250"}, {"freq_hold","on"}, {"MODE_UNIX","disabled"}, {"brightness",""}, {"nmea","rmc"} };
     const char *mk = CFG_MARK " T";
@@ -1675,7 +1689,7 @@ static void serve_file(Client *c, const char *reqpath){
   int hn=snprintf(hdr,sizeof hdr,
     "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %lld\r\n%sConnection: close\r\n\r\n",
     mime_of(full),(long long)st.st_size,
-    strstr(full,".html")?"Cache-Control: no-cache\r\n":"");   // index stays fresh; assets are ?v-versioned
+    strstr(full,".html")?"Cache-Control: no-cache\r\nX-Frame-Options: DENY\r\n":"");   // index stays fresh (assets are ?v-versioned), and no other page can frame it
   if (write_all(c->fd,hdr,(size_t)hn)==0){
     char buf[65536]; ssize_t r;
     while ((r=read(fd,buf,sizeof buf))>0 && write_all(c->fd,buf,(size_t)r)==0){}
@@ -1683,19 +1697,46 @@ static void serve_file(Client *c, const char *reqpath){
   close(fd); cli_close(c);
 }
 
-// A WebSocket handshake is NOT gated by the same-origin policy — any web page can open ws://127.0.0.1,
-// so the loopback bind alone doesn't stop a foreign site from driving the clock or triggering an update.
-// Accept only: no Origin (a non-browser client), a loopback page (us, or a localhost dev server), or the
-// hosted app. `o` is "scheme://host[:port][/...]"; match the host exactly so http://localhost.evil.com fails.
+// The value of a request header. Only header lines count: not the address in the request line and not a
+// posted body, whatever they hold. `out` gets the first value, with anything but printable characters
+// turned into '?'; the return value is how many such lines there are.
+static int req_header(const char *buf, const char *name, char *out, size_t cap){
+  int found=0; size_t nl=strlen(name); out[0]=0;
+  const char *p=strchr(buf,'\n');
+  while (p && *++p && *p!='\r' && *p!='\n'){             // an empty line ends the headers
+    const char *e=strchr(p,'\n'), *end = e ? e : p+strlen(p);
+    if (end-p>(long)nl && p[nl]==':' && !strncasecmp(p,name,nl) && !found++){
+      const char *v=p+nl+1; size_t o=0;
+      while (v<end && (*v==' ' || *v=='\t')) v++;
+      while (end>v && (end[-1]=='\r' || end[-1]==' ' || end[-1]=='\t')) end--;
+      for (; v<end && o+1<cap; v++) out[o++] = (*v>=0x20 && *v<0x7f) ? *v : '?';
+      out[o]=0;
+    }
+    p=e;
+  }
+  return found;
+}
+// This computer, by the names a browser here uses for it, with or without a port.
+static int host_local(const char *h){
+  static const char *me[] = { "localhost", "127.0.0.1", "[::1]" };
+  for (unsigned i=0;i<sizeof me/sizeof *me;i++){ size_t n=strlen(me[i]);
+    if (strncasecmp(h,me[i],n)) continue;
+    if (!h[n]) return 1;
+    if (h[n]==':' && !h[n+1+strspn(h+n+1,"0123456789")]) return 1; }
+  return 0;
+}
+// The Host a request was sent to. A page on another site can give this computer's address a name of its own;
+// its requests then count as same-origin in the browser, but they carry that name. No Host at all is a
+// program, not a browser.
+static int host_ok(const char *h){ return !*h || host_local(h); }
+// A WebSocket handshake is NOT gated by the same-origin policy: any web page can open ws://127.0.0.1, so
+// listening on this computer alone doesn't stop another site from driving the clock or starting an update.
+// Accepted: no Origin (a program), a page of this computer (ours, or a dev server), or the hosted app.
 static int origin_ok(const char *o){
-  if (!*o) return 1;                                     // no Origin header (native/CLI ws client)
+  if (!*o) return 1;
   if (!strcmp(o,"https://pcc.ptrl.ws")) return 1;        // the app's canonical home
   if (!strcmp(o,"https://peterlewis.github.io")) return 1; // pre-domain pages still cached out there
-  const char *h = strstr(o,"://"); if (!h) return 0; h += 3;
-  static const char *loop[] = { "localhost", "127.0.0.1", "[::1]" };
-  for (unsigned i=0;i<sizeof loop/sizeof *loop;i++){ size_t n=strlen(loop[i]);
-    if (!strncmp(h,loop[i],n) && (h[n]==0 || h[n]==':' || h[n]=='/')) return 1; }
-  return 0;
+  return (!strncmp(o,"http://",7) && host_local(o+7)) || (!strncmp(o,"https://",8) && host_local(o+8));
 }
 
 // Quote a string as a single POSIX-sh word ('...', with embedded ' escaped as '\''), so a path or URL
@@ -1710,18 +1751,11 @@ static void shq(char *out, size_t cap, const char *in){
   out[o<cap?o:cap-1]=0;
 }
 
-// The request's Origin header ("" when it has none: same-origin GETs, curl, native clients).
-static void req_origin(const Client *c, char *o, size_t cap){
-  o[0]=0; const char *org = strcasestr(c->buf,"\nOrigin:"), *he = strstr(c->buf,"\r\n\r\n");
-  if (!org || (he && org > he)) return;                  // headers only: a posted body can't supply one
-  org += 8; while (*org==' ') org++;
-  size_t oi=0; while (*org && *org!='\r' && *org!='\n' && oi<cap-1) o[oi++]=*org++; o[oi]=0;
-}
 // CORS for what is private to this machine (the clock's drive, the recorded sky and position): echo an
 // allowed Origin (the hosted app, loopback dev servers) instead of "*", so any other page open in the
 // browser can't read config.txt or where the clock has been. Same-origin requests need no header at all.
 static void cors_allow(const Client *c, char *out, size_t cap){
-  char o[200]; req_origin(c,o,sizeof o);
+  char o[200]; req_header(c->buf,"Origin",o,sizeof o);
   if (o[0] && origin_ok(o)) snprintf(out,cap,"Access-Control-Allow-Origin: %s\r\nVary: Origin\r\n",o);
   else snprintf(out,cap,"Vary: Origin\r\n");
 }
@@ -1805,20 +1839,21 @@ static int hist_export(Client *c, const char *series, const char *format, double
 // A posted body: where it starts and how long it says it is (-1: it does not say, or it cannot fit).
 static long req_body(const Client *c, size_t *at){
   const char *he=strstr(c->buf,"\r\n\r\n"); *at = he ? (size_t)(he-c->buf)+4 : 0;
-  const char *clh=strcasestr(c->buf,"Content-Length:"); long cl = clh ? atol(clh+15) : -1;
+  char v[24]; long cl = req_header(c->buf,"Content-Length",v,sizeof v) ? atol(v) : -1;
   return (!he || cl<0 || cl > (long)(sizeof c->buf - *at - 1)) ? -1 : cl;
 }
 // 1 while part of it is still on its way (the 8 s limit on a request bounds the wait).
 static int body_missing(const Client *c){ size_t at; long cl=req_body(c,&at); return cl>=0 && (long)c->len-(long)at < cl; }
 // /drive?file=<name>: GET streams the file (X-Mtime = its epoch mtime); POST rewrites config.txt from the
-// request body. The write is origin-gated (a foreign page must never rewrite the clock's config) and lands
-// via temp file + rename so the clock never sees a half-written config.txt.
+// request body. The write needs an allowed Origin, which every browser sends with a POST (another site must
+// never rewrite the clock's config), and lands via temp file + rename so the clock never sees a half-written
+// config.txt.
 static void drive_request(Client *c, const char *method, const char *want){
   char full[1400];
   if (drive_resolve(want,full,sizeof full)!=0){ http_cors(c,"404 Not Found","text/plain",NULL,"no such file on the clock drive\n",32); return; }
   if (!strcmp(method,"POST")){
-    char o[200]; req_origin(c,o,sizeof o);
-    if (!origin_ok(o)){ fprintf(stderr,"[pccd] rejected drive write from origin %s\n",o); http_cors(c,"403 Forbidden","text/plain",NULL,"cross-origin write rejected\n",28); return; }
+    char o[200]; req_header(c->buf,"Origin",o,sizeof o);
+    if (!o[0] || !origin_ok(o)){ fprintf(stderr,"[pccd] rejected drive write from origin %s\n",o[0]?o:"(none)"); http_cors(c,"403 Forbidden","text/plain",NULL,"cross-origin write rejected\n",28); return; }
     if (strcasecmp(want,"config.txt")){ http_cors(c,"403 Forbidden","text/plain",NULL,"only config.txt is writable\n",28); return; }
     size_t hl; long cl=req_body(c,&hl);
     if (cl<0){ http_cors(c,"413 Payload Too Large","text/plain",NULL,"config.txt body too large\n",26); return; }
@@ -1914,26 +1949,27 @@ static void history_respond(Client *c, const char *q){
   }
 }
 static void http_answer(Client *c, const char *method, char *path);
+// Say who was turned away, at most once a minute: a page can ask thousands of times.
+static void refused(const char *what, const char *who){
+  static double last=0; double now=now_mono_ns();
+  if (last && now-last<60e9) return;
+  last=now; fprintf(stderr,"[pccd] refused %s %s\n",what,who);
+}
 // One HTTP request per plain connection. The loop does the WebSocket upgrade itself; a child answers the rest.
 static void http_or_upgrade(Client *c){
   c->buf[c->len]=0;
   if (!strstr(c->buf,"\r\n\r\n")) return;               // wait for full headers
-  char *key = strcasestr(c->buf,"Sec-WebSocket-Key:");   // header names arrive in any case (undici: lowercase)
-  if (key){
-    // CSRF gate: reject a cross-origin browser before completing the upgrade.
-    char *org = strcasestr(c->buf,"Origin:");
-    if (org){
-      org += 7; while (*org==' ') org++;
-      char o[200]; int oi=0; while (*org && *org!='\r' && *org!='\n' && oi<(int)sizeof o-1) o[oi++]=*org++;
-      o[oi]=0;
-      if (!origin_ok(o)){
-        fprintf(stderr,"[pccd] rejected websocket from origin %s\n",o);
-        http_simple(c,"403 Forbidden","text/plain","cross-origin websocket rejected\n"); return;
-      }
+  char host[120], org[200], k[41];
+  if (req_header(c->buf,"Host",host,sizeof host)>1 || !host_ok(host)){
+    refused("a request for host",host);
+    http_simple(c,"403 Forbidden","text/plain","pccd answers at http://localhost only\n"); return;
+  }
+  if (req_header(c->buf,"Sec-WebSocket-Key",k,sizeof k)){
+    // Another site's page stops here, before the upgrade.
+    if (req_header(c->buf,"Origin",org,sizeof org)>1 || !origin_ok(org)){
+      refused("a websocket from origin",org);
+      http_simple(c,"403 Forbidden","text/plain","cross-origin websocket rejected\n"); return;
     }
-    key += 18; while (*key==' ') key++;
-    char k[64]; int i=0; while (*key && *key!='\r' && i<40) k[i++]=*key++;
-    k[i]=0;
     char cat[128]; snprintf(cat,sizeof cat,"%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11",k);
     unsigned char sha[20];
     sha1((const unsigned char*)cat,strlen(cat),sha);
@@ -2067,11 +2103,10 @@ static void ws_read(Client *c, int serial_fd){
       if (c->fd<0) return;
     }
     if (op==0x1){                                              // text: a command line
-      char cmd[300]; int n = plen<(int)sizeof cmd-2 ? plen : (int)sizeof cmd-2;
-      for (int i=0;i<n;i++) cmd[i] = masked ? (char)(b[off+i]^mask[i&3]) : (char)b[off+i];
+      // One frame is one line: printable characters only, so nothing in it can end the line or start another.
+      char cmd[300]; int n=0;
+      for (int i=0;i<plen && n<(int)sizeof cmd-3;i++){ unsigned char ch = masked ? (unsigned char)(b[off+i]^mask[i&3]) : b[off+i]; if (ch>=0x20 && ch<0x7f) cmd[n++]=(char)ch; }
       cmd[n]=0;
-      // strip any client newline, send with the firmware's expected CRLF
-      while (n>0 && (cmd[n-1]=='\n'||cmd[n-1]=='\r')) cmd[--n]=0;
       if (n>0){
         if (!strncmp(cmd,"pccd:",5)){                          // bridge control, NOT a clock command
           if      (!strcmp(cmd,"pccd:update"))     self_update(0,c);   // may exec/exit → never returns on success
@@ -2085,8 +2120,9 @@ static void ws_read(Client *c, int serial_fd){
           }
           else upd_progress(c,"error unknown-control");
         } else if (serial_fd>=0){
-          write(serial_fd,cmd,n); write(serial_fd,"\r\n",2);
           raw_line(cmd,1);
+          memcpy(cmd+n,"\r\n",2);                               // the firmware ends a line with CR LF
+          if (write(serial_fd,cmd,(size_t)n+2)<0){ /* the read side sees a lost port */ }
         }
       }
     }
