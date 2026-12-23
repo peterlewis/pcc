@@ -44,8 +44,8 @@ Then open **http://localhost:4192** and click CONNECT DEVICE.
 different app copy, or run the bare binary (no bundle) if you only want the
 bridge/chrony feed and will open the hosted app in a Chromium browser.
 
-`SHA256SUMS` is attached to each release. Every binary answers `./pccd -t`
-(SHA-1 / RFC 6455 handshake self-test) with `self-test OK`.
+`SHA256SUMS` is attached to each release, and the macOS program is signed with a
+Developer ID. Every binary answers `./pccd -t` with `self-test OK`.
 
 ## Which address? (hosted vs local)
 
@@ -71,18 +71,31 @@ the hosted URL keeps you there for one visit.
 ## Updating (v0.4.1+)
 
 Once you're on **v0.4.1 or later**, pccd keeps itself current. The app checks
-GitHub and, when a newer pccd exists, shows **UPDATE NOW** in DEVICE → UPDATES —
-one click and the running daemon downloads the latest release, verifies it, swaps
-itself, and relaunches (the app reconnects on its own). Or from a shell:
+GitHub and, when a newer pccd exists, shows **UPDATE NOW** in DEVICE → UPDATES.
+One click: the running daemon downloads the latest release, checks it, puts it in
+place and starts it (the app reconnects on its own). Or from a shell; for the
+service that is `sudo /usr/local/pcc/pccd --update`:
 
-    ./pccd --update              # fetch latest, verify, replace, relaunch
+    ./pccd --update              # fetch the latest, check it, put it in place; restarts the service that runs it
     ./pccd --version             # print the running version
-    ./pccd --self-update-dry     # fetch + verify only; change nothing
+    ./pccd --self-update-dry     # fetch and check only; change nothing
 
-Self-update only fires for a real downloaded tarball. The new binary must pass
-its own `-t` self-test *and* be strictly newer, and the tarball is checked
-against `SHA256SUMS`; any failure leaves the install untouched. A source/`-w`
-build won't replace itself — update those with `git pull && make`.
+The download and the checks run beside the daemon: time, the recording and the app
+go on until the new files are moved into place. A release is installed only when
+
+- the archive matches `SHA256SUMS`;
+- on macOS, the new program carries the release signature, which is checked before
+  anything from the archive runs;
+- the app and the installer beside it are the ones it was packed with, and the
+  archive holds nothing else;
+- it passes its own `-t` self-test and is newer than the running one.
+
+If not, the install stays as it was and the app shows the reason. On Linux there is
+no signature: trust rests on HTTPS and GitHub. The program from before stays as
+`pccd.bak` until the new one has run for 15 seconds.
+
+Only a pccd from a release archive updates itself. Update one that you built, or
+that runs with `-w`, with `git pull && make`.
 
 ### Tracking the web app between releases
 
@@ -104,8 +117,8 @@ To track Pages automatically (a check every 6 h), set `PCCD_WEB_TRACK=1` in the
 daemon's environment (LaunchDaemon/systemd `Environment`), optionally with
 `PCCD_WEB_BASE=https://<you>.github.io/pcc`. Off by default — a time server
 shouldn't reach out to the internet unless asked. Daemon *features* (new endpoints)
-still arrive via `--update`; `--web-refresh` only tracks the app. A `--update` drops
-the overlay so the freshly-bundled app shows.
+still arrive via `--update`; `--web-refresh` only tracks the app. An update and the
+installer both remove the overlay, so the app that came with them shows.
 
 **One-time manual step for v0.3 and v0.4.** Those predate a working update path
 (v0.3 has no self-update; v0.4's version check couldn't see a `.patch` bump, so it
@@ -113,9 +126,9 @@ reports "already-current" for v0.4.1 and refuses it). Install once by hand — p
 run: re-run the `curl … | tar xz` one-liner above; service install: re-run
 `sudo ./install-service.sh` from a fresh tarball. Self-update works from v0.4.1 on.
 
-Note (macOS): release binaries are unsigned. The `curl | tar` pipe avoids the
-browser quarantine flag; if you download with a browser instead, run
-`xattr -dr com.apple.quarantine pcc` once on the extracted folder.
+Note (macOS): the program is signed with a Developer ID, but it is not notarized by
+Apple. The `curl | tar` pipe avoids the browser quarantine flag; if you download with a
+browser instead, run `xattr -dr com.apple.quarantine pcc` once on the extracted folder.
 
 Note (Linux): reading the serial device usually needs membership of the
 `dialout` (Debian/Ubuntu) or `uucp` (Arch) group, or a udev rule.
@@ -129,12 +142,15 @@ feed chrony as a stratum-1 source:
     curl -L https://github.com/peterlewis/pcc/releases/latest/download/pccd-macos-universal.tar.gz | tar xz
     cd pcc && sudo ./install-service.sh          # Linux: pccd-linux-$(uname -m).tar.gz
 
-It copies the bundle to `/usr/local/pcc` (a stable, root-owned prefix) and installs
+It copies the bundle to `/usr/local/pcc`, where every file belongs to root, and installs
 a LaunchDaemon (`ws.ptrl.pcc.d`, logs `/var/log/pccd.log`) or a systemd
-unit (`pccd.service`, `journalctl -u pccd -f`). Because the install prefix is fixed
-and has no `-w`, the service **updates itself** — UPDATE NOW / `pccd --update` swap
-the binary in place and the supervisor keeps the same PID. Re-run the installer to
-upgrade; `sudo ./install-service.sh --uninstall` removes it.
+unit (`pccd.service`, `journalctl -u pccd -f`). The service **updates itself**: UPDATE NOW
+puts the new program in the same place. Re-run the installer to upgrade by hand. It keeps
+the options and the environment in the service file, so what you add there (`-o`,
+`PCCD_WEB_TRACK`) stays. `sudo ./install-service.sh --uninstall` removes it.
+
+The service runs as root, so only root should be able to change its program. pccd checks
+this when it starts; if another account can, its log shows the command that puts it right.
 
 Then wire chrony (below) for the stratum-1 feed. On macOS also turn off
 **System Settings → General → Date & Time → Set time automatically**.
@@ -143,6 +159,7 @@ Then wire chrony (below) for the stratum-1 feed. On macOS also turn off
 
     make            # clang/gcc; IOKit+CoreFoundation on macOS, no deps on Linux
     make install    # -> /usr/local/bin/pccd
+    make -j8 test   # every test, with a stand-in clock (needs python3; about 15 s)
 
 `make` runs the self-test after compiling.
 
@@ -154,8 +171,8 @@ Then wire chrony (below) for the stratum-1 feed. On macOS also turn off
     ./pccd -d /dev/ttyACM0          # explicit device (Linux)
     ./pccd -s /var/run/chrony.pcc.sock   # explicit chrony SOCK path (this is already the default)
 
-Auto-pick looks for `/dev/cu.usbmodem*` on macOS, and
-`/dev/serial/by-id/*STM32*` then `/dev/ttyACM*` on Linux.
+Without `-d`, pccd opens the clock's own port and no other: it goes by the clock's USB IDs
+(0483:5741) and leaves other boards alone. Name a port that has other IDs with `-d`.
 
 Flags: `-d <device>` serial device, `-s <path>` chrony SOCK socket path,
 `-p <port>` HTTP/WS port (default 4192), `-w <dir>` serve the PCC app from dir
@@ -167,7 +184,9 @@ retention (default 365), `-F <days>` full-stream retention (default 30, `0` off)
 at any directory holding a `config.txt` (development without a clock).
 
 The daemon listens on 127.0.0.1 only. It reconnects automatically when the
-clock re-enumerates (unplug, reboot, firmware flash).
+clock re-enumerates (unplug, reboot, firmware flash). It takes 128 connections at one
+time, tabs and requests together. A tab that stops reading is dropped when half a
+megabyte waits for it; it can connect again.
 
 ## Timing path — what accuracy to expect
 
@@ -271,6 +290,11 @@ an internet pool provides seamless fallback and a falseticker jury, the LAN is
 served (with rate-limiting), and the v0.2 smoothing (`poll 6 filter 128`,
 `corrtimeratio 30`) is applied. Copy the parts you need.
 
+**Set the computer's time roughly right first.** A pulse says where a second begins. More
+than 0.5 s away it could belong to another second, so pccd does not use it. When that
+goes on, the log says so and `/health` shows `far_offset_s`. Set the time once, from an NTP
+server or by hand, and the pulses count again.
+
 **Permissions requisite:** chronyd creates the socket root-owned with no write
 bit for others, so an unprivileged pccd gets `PERMISSION DENIED` (it prints
 this once and keeps retrying). Either
@@ -279,14 +303,11 @@ this once and keeps retrying). Either
 
 or run pccd itself as root. **Beware: every chronyd restart (including config
 changes via ChronyControl) recreates the socket root-only**, so the chmod must
-be repeated — the durable setup is pccd as a root LaunchDaemon:
+be repeated. The durable setup is pccd as a service, which runs as root: see
+[Run it always-on](#run-it-always-on-macos-launchdaemon--linux-systemd). Stop any
+`./pccd` of your own first, because the serial port has one owner.
 
-    sudo make install
-    sudo cp ws.ptrl.pcc.d.plist /Library/LaunchDaemons/
-    sudo launchctl load -w /Library/LaunchDaemons/ws.ptrl.pcc.d.plist
-
-(stop any user-run ./pccd first — the serial port is exclusive-open; logs land
-in /var/log/pccd.log). Without a writable socket, chrony silently falls back to any
+Without a writable socket, chrony silently falls back to any
 `local stratum N` directive and *looks* synced (refid `7F7F0101`) while
 free-running — check `chronyc tracking` shows refid `PCC`, not `7F7F0101`.
 
@@ -319,8 +340,9 @@ Then open **http://localhost:4192** (or `http://127.0.0.1:4192`). The app detect
 that it's served by pccd and points the bridge at its own origin, so the
 WebSocket and `/health` are same-origin — no mixed content, works in Safari,
 Firefox, everything. Web Serial is unaffected: in a Chromium browser the app
-still offers it as the fallback when no daemon is running. The LaunchDaemon plist
-ships with a `-w` line (adjust the path to your checkout).
+still offers it as the fallback when no daemon is running. For a service that serves your
+checkout, `ws.ptrl.pcc.d.plist` in this directory runs `/usr/local/bin/pccd`
+(`sudo make install`) with a `-w` line; set the path in it first.
 
 ## config.txt follows the clock's menu
 
@@ -368,11 +390,16 @@ Where it lives (unless `-H` says otherwise), following each OS's place for daemo
 A pccd older than 0.9 kept it in `history/` next to the binary; 0.9 moves those files on
 first start. Uninstalling the service leaves the history where it is.
 
+The recordings say where the clock is, so other accounts cannot read them. The service's
+are for root and the folder's group (`admin` on macOS). Run by hand, they are for your
+account alone.
+
 Real-only by construction (pccd never sees a simulation); a missing span *is* the
 record of the clock being unplugged. Files rotate at UTC midnight. Days older than 7 are
 gzipped (`YYYY-MM-DD.log.gz`, by the system `gzip` in a niced background process) and read
 back through `gzip -dc`; the last week stays plain, so the app's usual windows read
-without decompressing. Files older than `-R` days (default 365) are pruned. Budget with a
+without decompressing. Files older than `-R` days (default 365) are pruned, but only while
+the clock agrees with the computer's date: on a wrong date every file looks old. Budget with a
 clock streaming: about 3.4 MB a day plain and 0.7 MB compressed, so a year is roughly
 275 MB. `/health` reports what is on disk and the retention window
 (`"history":{"from","days","bytes","retain"}`) and the app's ARCHIVE caption states both.
@@ -423,11 +450,15 @@ Browsers may read these cross-origin only from the app's own origins — the sam
 WebSocket accepts (`https://pcc.ptrl.ws`, `https://peterlewis.github.io`, any loopback
 origin). The daemon echoes that `Origin` back in `Access-Control-Allow-Origin`; any other
 page gets no CORS grant, so it cannot read the clock's config, the recorded position or
-the sky. Same-origin pages and non-browser clients (curl) need no grant.
+the sky. Same-origin pages and non-browser clients (curl) need no grant. The address must
+be this computer's (`localhost`, `127.0.0.1` or `[::1]`, any port); a request to any other
+name is refused.
 
 - `GET /health` — liveness + capabilities JSON: `version`, `device`, `serial_open`,
   sample counters, `updatable`, `webrefresh`, `history` (above), `raw` (pre-gate
-  samples held), `drive` (the mounted CLOCK volume's path, or null).
+  samples held), `drive` (where the clock's drive is mounted, or null; `drive_error` says
+  why it cannot be read), `far_offset_s` (how far this computer's time is from the clock's
+  while pulses are not used for that reason, else null).
 - `GET /history?series=timing|sky|sats|pos|phase&from=E&to=E&points=N` — decimated CSV.
   `timing` and `sky` aggregate per bucket (min/max/mean); `sats`, `pos` and `phase` pass
   the first row of each bucket through unchanged. With `format=` it streams an export
@@ -435,18 +466,21 @@ the sky. Same-origin pages and non-browser clients (curl) need no grant.
   to the retention span.
 - `GET /raw[?n=N]` — the in-memory pre-gate offset samples (SIGNAL PATH's real source).
 - `GET /drive` — the clock drive: `{"mounted":<path>|null,"files":[{name,size,mtime}]}`.
-  `GET /drive?file=config.txt` streams a root-level file (case-insensitive;
-  `X-Mtime` header carries its epoch mtime). `POST /drive?file=config.txt` with the
-  new text as the body rewrites it (temp file + rename, fsync) — **only** `config.txt`,
-  and only from an allowed `Origin` (the same list as the WebSocket). `OPTIONS`
-  answers CORS preflights. The volume is rescanned every 5 s: `/Volumes/CLOCK` on
-  macOS, any mount whose basename is `CLOCK` in `/proc/mounts` on Linux.
+  `GET /drive?file=config.txt` sends a file from its root (any letter case), with the
+  file's time in `X-Mtime` (epoch seconds) and a version of its text in `X-Version`.
+  `POST /drive?file=config.txt` puts the body in place of `config.txt`, the only file that
+  can be written, and only with an allowed `Origin` (the same list as the WebSocket). With
+  `&was=<X-Version>` it answers 409 and writes nothing if the file has changed since you
+  read it, for example from the clock's menu. The file as it was goes into
+  `<history>/config-backups/`; the new one is written beside it and swapped in, so the
+  clock never reads half a file. `OPTIONS` answers CORS preflights. The drive is the FAT
+  volume on the clock's own USB device, whatever its name; pccd looks for it every 5 s.
   **macOS:** macOS does not let a LaunchDaemon read a removable volume, so `/health`
   reports `"drive":null,"drive_error":"Operation not permitted"` and the app reads the
   drive itself (READ CLOCK DRIVE; Chromium remembers the drive). Optional, if you want
   pccd to serve it: System Settings > Privacy & Security > Full Disk Access > add
   `/usr/local/pcc/pccd`, then `sudo launchctl kickstart -k system/ws.ptrl.pcc.d`. The grant
-  lasts across updates only when the release is signed with a Developer ID.
+  lasts across updates, because every release has the same signature.
 
 ## Protocol (WebSocket, text frames)
 
@@ -456,19 +490,26 @@ the sky. Same-origin pages and non-browser clients (curl) need no grant.
 
 ## Releasing (maintainer note)
 
-Push a version tag and CI does the rest — [`.github/workflows/release.yml`](../../.github/workflows/release.yml)
+Push an annotated version tag and CI does the rest — [`.github/workflows/release.yml`](../../.github/workflows/release.yml)
 builds the web app once, then all three tarballs (`dist.sh` per runner) + `SHA256SUMS`,
 and publishes the GitHub release:
 
-    git tag pccd-v0.4 && git push origin pccd-v0.4
+    git tag -a pccd-vX.Y.Z -m 'pccd vX.Y.Z' && git push origin pccd-vX.Y.Z
 
 Release notes come from `host/pccd/RELEASE_NOTES_<version>.md` when present
 (e.g. `RELEASE_NOTES_v0.4.md`), else the changelog is auto-generated.
+
+The macOS job stops when it cannot sign (secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`,
+`MACOS_SIGN_ID`), because an installed pccd takes only a signed release. The signature has
+to come from the same team as before.
 
 To build the tarballs locally (needs macOS for the universal binary + Docker for
 the Linux musl builds), the same recipe runs by hand:
 
     node web/build.mjs          # docs/ — the app the tarballs bundle
+    export PCCD_SIGN_ID='Developer ID Application: …'
     bash host/pccd/dist.sh      # → host/pccd/dist/*.tar.gz + SHA256SUMS
-    gh release create pccd-v0.4 host/pccd/dist/*.tar.gz host/pccd/dist/SHA256SUMS \
-      --title "pccd v0.4" --notes-file host/pccd/RELEASE_NOTES_v0.4.md
+    gh release create pccd-vX.Y.Z host/pccd/dist/*.tar.gz host/pccd/dist/SHA256SUMS \
+      --title "pccd vX.Y.Z" --notes-file host/pccd/RELEASE_NOTES_vX.Y.Z.md
+
+`bash host/pccd/dist.sh local` packs an archive for this machine alone; the tests use it.
