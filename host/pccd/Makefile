@@ -19,11 +19,13 @@ pccd: pccd.c
 
 # Every end-to-end test in test/: a stand-in clock, temporary folders and a free port each, so they can all
 # run at once and none touches the real clock, its drive or a running pccd. `make -j8 test` is quickest.
+# A test that cannot run here says why and ends with 77: that is not a pass, and it is shown.
 TESTS := $(notdir $(wildcard test/*_test.py))
 test: $(TESTS:%=run-%)
-	@echo "all tests pass"
+	@echo "no test failed"
 run-%: pccd
-	@o=$$(python3 test/$* ./pccd 2>&1) && echo "pass  $*" || { echo "$$o"; echo "FAIL  $*"; exit 1; }
+	@o=$$(python3 test/$* ./pccd 2>&1); r=$$?; \
+	if [ $$r = 0 ]; then echo "pass  $*"; elif [ $$r = 77 ]; then echo "$$o  $*"; else echo "$$o"; echo "FAIL  $*"; exit 1; fi
 .PHONY: test
 
 install: pccd
