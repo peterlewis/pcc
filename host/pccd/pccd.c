@@ -816,6 +816,7 @@ static void clean_run(int dated, int wait){
   pid_t k=fork();
   if (k<0) return;
   if (k>0){ if (wait) waitpid(k,NULL,0); else g_clean_child=k; return; }
+  if (!g_rawf) raw_hour_of(time(NULL),g_raw_hour,sizeof g_raw_hour);   // no line yet since the start: the next one goes into this hour's file
   child_init(-1); setpriority(PRIO_PROCESS,0,10);
   char *argv[CLEAN_MAX+5]={ (char*)"sh", (char*)"-c", (char*)STORE, (char*)"sh" }, **list=argv+4; int n=0;
   char dir[4400], old[16]="", week[16]; time_t now=time(NULL); snprintf(dir,sizeof dir,"%s/stream",opt_hist);

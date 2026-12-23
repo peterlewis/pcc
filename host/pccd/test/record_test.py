@@ -27,16 +27,19 @@ def before(hist):
     put(gz(cut), line(cut + 1, "whole") * 500, True); os.truncate(os.path.join(hist, gz(cut)), 40)
     put(gz(done), line(done + 1, "a") + line(done + 2, "b"), True); put(raw(done), line(done + 2, "b"))  # stored, and not yet removed
     put(raw(fresh), line(fresh + 1, "once"))
+    put(raw(NOW), line(NOW, "before the restart"))                                                     # this very hour, from the run before
 
 
 with Pccd(hist=before) as d:
     there = lambda n: os.path.exists(os.path.join(d.hist, n))
     gone = lambda: [n for n in ANCIENT if not there(n) and not there(n + ".gz")]        # compressed is not gone
     read = lambda t: d.get("/history?series=stream&from=%d&to=%d" % (t, t + 3599)).body.decode()
-    # The first line opens a file, so clean-up is due. No pulse yet: the date is not confirmed.
-    d.feed(sentence("GNTXT,hello"))
+    # At the start a file is opened, so clean-up is due. No pulse yet: the date is not confirmed.
     stored = lambda: not any(there(raw(t)) for t in (twice, cut, done, fresh))
     check("closed hours are compressed at once", wait_for(stored, 8), [t for t in ("twice", "cut", "done", "fresh") if there(raw(globals()[t]))])
+    check("the hour that a restart interrupted stays open", there(raw(NOW)) and not there(gz(NOW)))
+    d.feed(sentence("GNTXT,after")); hour_now = NOW - NOW % 3600
+    check("...and holds what came before and after", wait_for(lambda: "before the restart" in read(hour_now) and "GNTXT,after" in read(hour_now), 3), read(hour_now))
     check("an hour that was stored already keeps both parts", read(twice) == line(twice + 1, "first") + line(twice + 2, "second"), read(twice))
     check("a damaged .gz is replaced by the whole file", read(cut) == line(cut + 1, "whole") * 500, len(read(cut)))
     check("what is stored already is not stored twice", read(done) == line(done + 1, "a") + line(done + 2, "b"), read(done))
