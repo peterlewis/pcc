@@ -290,7 +290,6 @@ static int usb_frame(uint64_t *frame, double *host_mono_ns){
 // a hardware sanity check for the microframe path without touching the serial port (safe to run
 // while the daemon owns the tty).
 static int frame_probe(void){
-  init_mono();
   if (usb_open(-1)!=0){ fprintf(stderr,"[pccd] frame probe: no clock found on USB\n"); return 1; }
   fprintf(stderr,"[pccd] frame probe — microframe edge-hunt vs GetBusFrameNumberWithTime:\n");
   fprintf(stderr,"  (delta = edge-hunt anchor minus WithTime anchor for the same frame timeline;\n"
@@ -566,8 +565,8 @@ static void pf_test_sink(double wall, double off){ if (pt_n<16){ pt_wall[pt_n]=w
 //                     like the app's ppsts.js. SysTick is re-pinned every second, so this is the loop's
 //                     per-second residual, not accumulated phase.
 // Real-only by construction: pccd never sees a simulation. A missing span IS the record of the clock
-// being unplugged. Files rotate at UTC midnight; files older than opt_retain days are pruned then, and
-// files older than HIST_GZ_AFTER days are gzipped (YYYY-MM-DD.log.gz), read back through the system gzip.
+// being unplugged. Files rotate at UTC midnight. After that clean-up is due: days older than opt_retain go,
+// and days older than HIST_GZ_AFTER are gzipped (YYYY-MM-DD.log.gz), read back through the system gzip.
 // The app reads it back through GET /history with server-side decimation (hist_query below); the
 // standard-format exports stream from hist_export.
 static const char *opt_hist = NULL;      // -H dir ("off" disables); main() defaults it next to the exe
@@ -596,19 +595,6 @@ static int hist_dayname(const char *n){
   if (l==17 && !strcmp(n+10,".log.gz")) return 2;
   return 0;
 }
-static void hist_prune(void){
-  time_t cutoff = time(NULL) - (time_t)opt_retain*86400;
-  char keep[16]; hist_day_of(cutoff,keep,sizeof keep);
-  DIR *d = opendir(opt_hist); if (!d) return;
-  struct dirent *e;
-  while ((e=readdir(d))){
-    if (!hist_dayname(e->d_name)) continue;
-    if (strncmp(e->d_name,keep,10) < 0){
-      char p[4400]; snprintf(p,sizeof p,"%s/%s",opt_hist,e->d_name); unlink(p);
-    }
-  }
-  closedir(d);
-}
 // gzip, by absolute path: the main loop never runs with a pinned PATH, and a root daemon must not
 // resolve a helper through whatever PATH it inherited.
 static const char *gzip_path(void){
@@ -634,41 +620,7 @@ static FILE *hist_open_day(const char *day, int *piped){
   return open_maybe_gz(p,piped);
 }
 static void hist_close_day(FILE *fp, int piped){ if (piped) pclose(fp); else fclose(fp); }
-// Compress day files older than HIST_GZ_AFTER days, in one detached, niced gzip: the double fork means
-// no zombie and no wait, so the timing loop never pauses for it. The last week stays plain so the
-// app's 6H / 24H / 7D windows read without decompressing. `sync_wait` (self-test) waits for gzip.
-#define HIST_GZ_AFTER 7
-static int g_gz_auto = 1;                                       // rotation compresses; the self-test turns it off
-// One gzip over a list of files (argv[2..n-1], malloc'd; freed here). Detached unless sync_wait.
-static int gzip_files(char **argv, int n, int sync_wait){
-  const char *gz=gzip_path(); int files=n-2;
-  if (gz && files>0){
-    argv[0]=(char*)gz; argv[1]="-f"; argv[n]=NULL;
-    pid_t k=fork();
-    if (k==0){
-      pid_t g = sync_wait ? 0 : fork();
-      if (g==0){ setpriority(PRIO_PROCESS,0,10); execv(gz,argv); _exit(127); }
-      _exit(0);
-    }
-    if (k>0) waitpid(k,NULL,0);
-  }
-  for (int i=2;i<n;i++) free(argv[i]);
-  return gz ? files : 0;
-}
-static int hist_compress_old(int sync_wait){
-  if (!gzip_path() || !opt_hist) return 0;
-  char keep[16]; hist_day_of(time(NULL)-(time_t)HIST_GZ_AFTER*86400,keep,sizeof keep);
-  DIR *d=opendir(opt_hist); if (!d) return 0;
-  char *argv[516]; int n=2;
-  struct dirent *e;
-  while ((e=readdir(d)) && n<514){
-    if (hist_dayname(e->d_name)!=1 || strncmp(e->d_name,keep,10)>=0) continue;
-    char *p=malloc(4400); if (!p) break;
-    snprintf(p,4400,"%s/%s",opt_hist,e->d_name); argv[n++]=p;
-  }
-  closedir(d);
-  return gzip_files(argv,n,sync_wait);
-}
+static int g_clean_due = 0;              // a file was closed: 1 = compress closed hours, 2 = the days, and what is too old
 // Open (or rotate to) the file for `now`. Returns g_histf or NULL when disabled/unwritable.
 static FILE *hist_file(time_t now){
   if (!opt_hist) return NULL;
@@ -678,7 +630,7 @@ static FILE *hist_file(time_t now){
   mkdir(opt_hist,0755);
   char p[4400]; snprintf(p,sizeof p,"%s/%s.log",opt_hist,day);
   g_histf = fopen(p,"a");
-  if (g_histf){ fcntl(fileno(g_histf),F_SETFD,FD_CLOEXEC); setvbuf(g_histf,NULL,_IOLBF,0); snprintf(g_hist_day,sizeof g_hist_day,"%s",day); hist_prune(); if (g_gz_auto) hist_compress_old(0); }   // CLOEXEC: don't leak the log fd across self-update exec / curl subprocs
+  if (g_histf){ fcntl(fileno(g_histf),F_SETFD,FD_CLOEXEC); setvbuf(g_histf,NULL,_IOLBF,0); snprintf(g_hist_day,sizeof g_hist_day,"%s",day); g_clean_due=3; }   // CLOEXEC: don't leak the log fd across self-update exec / curl subprocs
   return g_histf;
 }
 static void hist_T(double wall, double off){
@@ -785,8 +737,7 @@ static void hist_S(double now){
 //   <histdir>/stream/YYYY-MM-DDTHH.nmea   `<epoch_ms> <line>`  and  `<epoch_ms> > <command>`
 // REVIEW replays it through the app's own parser, so a past moment reads exactly as it did live; with
 // the stamps stripped (format=nmea) it is plain NMEA for any GNSS tool. (series=stream, not raw: GET /raw
-// is the pre-gate offset window.) Closed hours are gzipped, hours
-// older than opt_raw_days are pruned. About 12 lines/s: 56 MB a day plain, 9 MB gzipped.
+// is the pre-gate offset window.) Closed hours are gzipped, hours older than opt_raw_days go. About 12 lines/s: 56 MB a day plain, 9 MB gzipped.
 static int  opt_raw_days = 30;           // -F days: full-stream retention; 0 = off
 static FILE *g_rawf = NULL;
 static char g_raw_hour[16] = "";         // "YYYY-MM-DDTHH" the open file belongs to
@@ -805,21 +756,66 @@ static int raw_name(const char *n){
   if (l==21 && !strcmp(n+13,".nmea.gz")) return 2;
   return 0;
 }
-// Prune hours past retention; gzip every closed hour (anything but the one being written).
-static int raw_housekeep(int sync_wait){
-  if (!opt_hist) return 0;
-  char dir[4400]; snprintf(dir,sizeof dir,"%s/stream",opt_hist);
-  char cut[16]; raw_hour_of(time(NULL)-(time_t)opt_raw_days*86400,cut,sizeof cut);
-  DIR *d=opendir(dir); if (!d) return 0;
-  char *argv[516]; int n=2; struct dirent *e;
+// ---- clean-up --------------------------------------------------------------------------------------
+// Due when a file has been closed: a new UTC hour or day. All of it runs in one child, so the timing loop
+// waits neither for a thousand names nor for gzip.
+// Old recordings go only while a pulse from the clock agrees with this computer's date (within an hour, in
+// the last hour). On a wrong date everything here looks old.
+#define HIST_GZ_AFTER 7                  // days: the last week stays plain, so the 6H / 24H / 7D windows read at once
+static int    g_clean_child = 0;
+static double g_date_mono = 0;           // when a pulse last agreed with the date, mono-ns; 0 = the last one did not
+static void date_note(double epoch){ g_date_mono = fabs(epoch-(double)time(NULL))<3600 ? now_mono_ns() : 0; }
+static int  date_ok(void){ return g_date_mono>0 && now_mono_ns()-g_date_mono<3600e9; }
+// One closed file into its .gz, whole or not at all: written under another name, tested, then moved there.
+//   Stored already, and it ends with this very file: only the plain copy was left to remove.
+//   Stored already, with something else: the date was wrong once and this hour came twice. The new part goes
+//   behind the old one; a .gz may hold several.
+//   A .gz that is damaged was cut short while the plain file was still here: it is replaced.
+static const char STORE[] =
+  "PATH=/usr/bin:/bin\n"
+  "for f do z=\"$f.gz\" t=\"$f.gz.new\"; rm -f \"$t\"\n"
+  "  if [ -s \"$z\" ] && gzip -t \"$z\" 2>/dev/null; then\n"
+  "    if gzip -dc \"$z\" | tail -c $(($(wc -c <\"$f\"))) | cmp -s - \"$f\"; then rm -f \"$f\"; continue; fi\n"
+  "    cat \"$z\" >\"$t\" && gzip -c \"$f\" >>\"$t\"\n"
+  "  else gzip -c \"$f\" >\"$t\"\n"
+  "  fi && gzip -t \"$t\" && touch -r \"$f\" \"$t\" && mv -f \"$t\" \"$z\" && rm -f \"$f\" || rm -f \"$t\"\n"
+  "done";
+#define CLEAN_MAX 512                    // files in one go; the rest at the next turn of the hour
+// The recorder's own files in one folder, by name (`kind`), whose first `len` characters are the date. Older
+// than `oldest`: removed. Plain, older than `before` and not the one being written: added to the list.
+static int clean_dir(const char *dir, int (*kind)(const char *), size_t len, const char *oldest, const char *before, const char *open, char **list, int n){
+  DIR *d=opendir(dir); if (!d) return n;
+  struct dirent *e;
   while ((e=readdir(d))){
-    int k=raw_name(e->d_name); if (!k) continue;
-    char p[4500]; snprintf(p,sizeof p,"%s/%s",dir,e->d_name);
-    if (strncmp(e->d_name,cut,13)<0){ unlink(p); continue; }
-    if (k==1 && strncmp(e->d_name,g_raw_hour,13) && n<514){ char *q=malloc(4500); if (q){ snprintf(q,4500,"%s",p); argv[n++]=q; } }
+    int k=kind(e->d_name); if (!k) continue;
+    char p[4700]; snprintf(p,sizeof p,"%s/%s",dir,e->d_name);
+    if (strncmp(e->d_name,oldest,len)<0) unlink(p);
+    else if (k==1 && strncmp(e->d_name,before,len)<0 && strncmp(e->d_name,open,len) && n<CLEAN_MAX && (list[n]=strdup(p))) n++;
   }
-  closedir(d);
-  return gzip_files(argv,n,sync_wait);
+  closedir(d); return n;
+}
+static void child_init(int keep);        // below, with the clock's drive
+// dated: the date is confirmed. wait: for the self-test.
+static void clean_run(int dated, int wait){
+  if (!opt_hist) return;
+  pid_t k=fork();
+  if (k<0) return;
+  if (k>0){ if (wait) waitpid(k,NULL,0); else g_clean_child=k; return; }
+  child_init(-1); setpriority(PRIO_PROCESS,0,10);
+  char *argv[CLEAN_MAX+5]={ (char*)"sh", (char*)"-c", (char*)STORE, (char*)"sh" }, **list=argv+4; int n=0;
+  char dir[4400], old[16]="", week[16]; time_t now=time(NULL); snprintf(dir,sizeof dir,"%s/stream",opt_hist);
+  if (dated) raw_hour_of(now-(time_t)opt_raw_days*86400,old,sizeof old);
+  n=clean_dir(dir,raw_name,13,old,"A",g_raw_hour,list,n);
+  if (dated){
+    hist_day_of(now-(time_t)opt_retain*86400,old,sizeof old); hist_day_of(now-(time_t)HIST_GZ_AFTER*86400,week,sizeof week);
+    n=clean_dir(opt_hist,hist_dayname,10,old,week,g_hist_day,list,n); }
+  if (n && gzip_path()){ list[n]=NULL; execv("/bin/sh",argv); }
+  _exit(0);
+}
+static void clean_when_due(void){
+  if (!g_clean_due || g_clean_child) return;
+  int dated=date_ok(); if (!dated && !(g_clean_due&1)) return;
+  clean_run(dated,0); g_clean_due = dated ? 0 : 2;              // the rest waits for a pulse that confirms the date
 }
 static FILE *raw_file(double ms){
   if (!opt_hist || opt_raw_days<=0) return NULL;
@@ -831,8 +827,7 @@ static FILE *raw_file(double ms){
   g_rawf=fopen(p,"a");
   if (g_rawf){
     fcntl(fileno(g_rawf),F_SETFD,FD_CLOEXEC); setvbuf(g_rawf,NULL,_IOFBF,1<<16);
-    snprintf(g_raw_hour,sizeof g_raw_hour,"%s",hr);
-    if (g_gz_auto) raw_housekeep(0);
+    snprintf(g_raw_hour,sizeof g_raw_hour,"%s",hr); g_clean_due=3;
   }
   return g_rawf;
 }
@@ -1539,7 +1534,6 @@ static int self_test(void){
   // Flight-recorder readout over a temp day of ten minutes (T + S rows every 60 s): series=sats sends
   // the first S row of each 120 s bucket with its satellite list intact; series=sky still aggregates.
   char hdir[] = "/tmp/pccd-selftest-XXXXXX";
-  g_gz_auto = 0;                                                // no background gzip racing the test's own day file
   if (mkdtemp(hdir)){
     const char *keep = opt_hist; opt_hist = hdir;
     char hp[4400]; snprintf(hp,sizeof hp,"%s/1970-01-02.log",hdir);   // the UTC day holding t=90000
@@ -1565,9 +1559,7 @@ static int self_test(void){
       hist_feed_nmea("$GNGSA,A,3,02,05,12,,,,,,,,,,2.10,0.98,1.85*00",90300.0);
       if (fabs(hs_fix.lat-52.2053)>1e-5 || fabs(hs_fix.lon-0.1218)>1e-5 || hs_fix.type!=3 || fabs(hs_fix.pdop-2.10)>1e-6 || fabs(hs_fix.vdop-1.85)>1e-6 || fabs(hs_fix.alt-21.0)>1e-6){
         fprintf(stderr,"history P parse FAIL: lat=%.6f lon=%.6f type=%d pdop=%.2f vdop=%.2f alt=%.1f\n",hs_fix.lat,hs_fix.lon,hs_fix.type,hs_fix.pdop,hs_fix.vdop,hs_fix.alt); fail=1; }
-      int keepR=opt_retain; opt_retain=30000;                       // hist_file prunes on open: keep the 1970 test day
       hist_P(90300.0); hist_P(90310.0);
-      opt_retain=keepR;
       if (g_histf){ fclose(g_histf); g_histf=NULL; g_hist_day[0]=0; }   // the self-test's temp day, not a real one
       b=hist_query("series=pos&from=90000&to=90600&points=600",&n);
       if (!b || strncmp(b,"t,lat,lon,alt,hdop,pdop,vdop,fix,used\n",38) || !strstr(b,"\n90300,52.205300,0.121800,21.0,0.98,2.10,1.85,3,9\n") || !strstr(b,"\n90310,52.205300,")){
@@ -1576,11 +1568,9 @@ static int self_test(void){
       hs_fix.seen=0; hs_fix.fix=0;
       // C rows: the DWT delta needs consecutive seconds; a +1 ms attribution slip folds back; a gap
       // leaves the DWT field empty.
-      opt_retain=30000;
       hist_C(90301, 999, 70, 79999, 1, 1000000000u);                  // first: residual only
       hist_C(90302,   1, 79990, 79999, 1, 1080000123u);               // +123 ticks; 1.0001 ms folds to 112.5 ns
       hist_C(90304,   0, 79990, 79999, 1, 1240000000u);               // gap: no DWT delta
-      opt_retain=keepR;
       if (g_histf){ fclose(g_histf); g_histf=NULL; g_hist_day[0]=0; }
       b=hist_query("series=phase&from=90000&to=90600&points=600",&n);
       if (!b || !strstr(b,"t,dwt_ticks,residual_ns\n90301,,-887.5\n90302,123,112.5\n90304,,112.5\n")){
@@ -1612,7 +1602,9 @@ static int self_test(void){
         raw_line_at(90001000.0,"$PMTXTS,1,90001*00\r",0);
         raw_line_at(93600000.0,"$GNRMC,020000.00,A*00",0);          // the next UTC hour
         if (g_rawf){ fclose(g_rawf); g_rawf=NULL; } g_raw_hour[0]=0;
-        if (gzip_path() && raw_housekeep(1)!=2){ fprintf(stderr,"stream gzip FAIL\n"); fail=1; }
+        clean_run(0,1);
+        { char p[4500]; struct stat z; snprintf(p,sizeof p,"%s/stream/1970-01-02T02.nmea.gz",hdir);
+          if (gzip_path() && stat(p,&z)!=0){ fprintf(stderr,"stream gzip FAIL\n"); fail=1; } }
         static const struct { double from, to; int strip; const char *want; } R[] = {
           { 90000, 90000.6, 0, "90000000 $GNRMC,010000.00,A*00\n90000500 > pps = on\n" },    // the window cuts at 600 ms
           { 90000, 93601, 1, "$GNRMC,010000.00,A*00\n$PMTXTS,1,90001*00\n$GNRMC,020000.00,A*00\n" },
@@ -1635,22 +1627,24 @@ static int self_test(void){
       // gzip: an old day compresses, reads back the same through `gzip -dc`, and counts once.
       if (gzip_path()){
         size_t n0=0; char *b0=hist_query("series=pos&from=90000&to=90600&points=600",&n0);
-        if (hist_compress_old(1)!=1){ fprintf(stderr,"gzip FAIL: day not compressed\n"); fail=1; }
         struct stat gst; char gp[4400]; snprintf(gp,sizeof gp,"%s.gz",hp);
+        clean_run(0,1); if (stat(hp,&gst)!=0){ fprintf(stderr,"clean-up FAIL: a day went without a confirmed date\n"); fail=1; }
+        { int kr=opt_retain; opt_retain=30000; clean_run(1,1); opt_retain=kr; }
         if (stat(hp,&gst)==0 || stat(gp,&gst)!=0){ fprintf(stderr,"gzip FAIL: .log/.log.gz state\n"); fail=1; }
         size_t n1=0; char *b1=hist_query("series=pos&from=90000&to=90600&points=600",&n1);
         if (!b0 || !b1 || n0!=n1 || memcmp(b0,b1,n0)){ fprintf(stderr,"gzip read-back FAIL\n"); fail=1; }
         free(b0); free(b1);
         char hs[256]; int kr=opt_retain; opt_retain=30000; hist_summary(hs,sizeof hs); opt_retain=kr;
         if (!strstr(hs,"\"days\":1,")){ fprintf(stderr,"gzip summary FAIL: %s\n",hs); fail=1; }
-        unlink(gp);
+        clean_run(1,1); if (stat(gp,&gst)==0){ fprintf(stderr,"clean-up FAIL: a day past its retention stayed\n"); fail=1; unlink(gp); }
       }
       unlink(hp);
     }
     rmdir(hdir);
     opt_hist = keep;
   }
-  g_gz_auto = 1;
+  { double t=(double)time(NULL); date_note(t-3000); int a=date_ok(); date_note(t+4000); int b=date_ok();
+    if (!a || b){ fprintf(stderr,"date_ok FAIL: %d %d\n",a,b); fail=1; } }
   // Data dir: the OS's place for daemon state, per platform and privilege.
   { char o[256]; struct { int mac, root; const char *st, *xdg, *home, *want; } D[] = {
       { 1, 1, NULL, NULL, NULL,        "/Library/Application Support/Precision Clock Companion/pccd/history" },
@@ -2313,13 +2307,14 @@ static int parse_pmtxts(const char *line, Pmtxts *o){
 static volatile sig_atomic_t g_stop=0;
 static void on_sig(int s){ (void)s; g_stop=1; }
 // Children that have ended: the web-refresh worker leaves its exit status for the loop, one looked into the
-// clock's drive, one wrote the clock's menu choices, and any other wrote an answer.
+// clock's drive, one wrote the clock's menu choices, one cleaned up the recordings, and any other wrote an answer.
 static int g_web_status = -1;
 static void reap_children(void){
   int st; pid_t p;
   while ((p=waitpid(-1,&st,WNOHANG))>0){
     if (p==g_web_child){ g_web_child=0; g_web_status = WIFEXITED(st) ? WEXITSTATUS(st) : 3; }
     else if (p==g_drive_child){ g_drive_child=0; if (p!=g_drive_skip) drive_probed(WIFEXITED(st) ? WEXITSTATUS(st) : EIO); }
+    else if (p==g_clean_child) g_clean_child=0;
     else if (p==g_cfg_child){ g_cfg_child=0; if (g_cfg_again){ g_cfg_again=0; g_cfg_ask=1; } }
     else if (g_kids>0) g_kids--;
   }
@@ -2632,6 +2627,7 @@ static int web_refresh(int dry, Client *cli){
 }
 
 int main(int argc, char **argv){
+  init_mono();
   g_argv = argv;                          // saved for an execv() relaunch after a standalone self-update
   char devbuf[512]={0};   // roomy: /dev/serial/by-id/ symlinks can be long
   int opt_do_update=0, opt_update_dry=0, opt_do_webref=0, opt_webref_dry=0;
@@ -2724,7 +2720,6 @@ int main(int argc, char **argv){
   char bakpath[4200]=""; double bak_reap_at=0;
   { char self[4096]; if (exe_realpath(self,sizeof self)==0) snprintf(bakpath,sizeof bakpath,"%s.bak",self); }
   pf_sink = pf_emit_chrony;
-  init_mono();
   signal(SIGINT,on_sig); signal(SIGTERM,on_sig); signal(SIGPIPE,SIG_IGN);
   for (int i=0;i<MAXCLI;i++) g_cli[i].fd=-1;
 
@@ -2778,6 +2773,7 @@ int main(int argc, char **argv){
       if (opt_hist && t_iter > next_snap){ hist_S((double)time(NULL)); next_snap = t_iter + 60e9; }
       if (opt_hist && t_iter > next_pos){ hist_P((double)time(NULL)); next_pos = t_iter + 10e9; }
       if (t_iter > next_drive){ drive_scan(); next_drive = t_iter + 5e9; } }
+    clean_when_due();
     // Self-heal the $PMTXTS stream: port open but nothing landing for 60 s → re-assert `pps = on`.
     // Covers a clock reboot (back to the pps=off config default), a reflash, and any app that switched
     // it off behind our back. Costs one 10-byte write a minute in the worst case (no GPS lock).
@@ -2867,6 +2863,7 @@ int main(int argc, char **argv){
             if (parse_pmtxts(line,&x)==0){
               g_nseen++;
               g_last_ppm = x.calerr*1e6/(32768.0*63.0); g_last_temp = x.temp; g_have_tstats = 1;
+              if ((x.flags & 3) == 3) date_note((double)x.epoch);
               if ((x.flags & 3) == 3) hist_C(x.epoch, x.subms, x.systick, x.load, x.ext, x.dwt_pps);   // the clock's own 1 Hz phase
               if (x.ext && havePrev){ int32_t d=(int32_t)(x.dwt_pps-prevDwt);
                 if (d>60000000 && d<100000000){ f_dwt = haveRate ? 0.9*f_dwt+0.1*d : (double)d; haveRate=1; } }
