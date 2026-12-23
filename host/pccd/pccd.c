@@ -108,20 +108,18 @@ static int         opt_webroot_flag = 0; // was -w given? (an explicit webroot m
 // Pages app-overlay: a bundled install can pull a NEWER web app straight from Pages (web-only fixes, no
 // binary change) and serve it from an overlay dir in preference to the bundled app — verified, opt-in, and
 // with the bundle kept intact as fallback. See web_refresh(). (These are the served side; the fetch is below.)
-static char        g_weblive[4096] = {0};// active overlay app dir ("" = serve the bundled app)
+static char        g_weblive[4200] = {0};// active overlay app dir ("" = serve the bundled app)
 static int         g_web_track = 0;      // opt-in (PCCD_WEB_TRACK): periodically pull a newer app from Pages
 static pid_t       g_web_child = 0;      // pid of an in-flight background refresh worker (0 = none)
 static double      g_web_next  = 0;      // next auto-check time (mono ns)
 static int         g_web_manual = 0;     // a UI button asked for a refresh → broadcast the outcome when it finishes
 
 // ---- self-update ---------------------------------------------------------------------------------
-// A running tarball install can pull a newer release over itself. g_platform is the release-asset tag
+// A running tarball install can pull a newer release over itself. PCCD_PLATFORM is the release-asset tag
 // (baked by dist.sh/CI: "macos-universal" / "linux-x86_64" / "linux-aarch64"); a plain `make` build
-// leaves it NULL so self-update stays off. g_updatable is only set when we're a bundled tarball (not -w).
-#ifdef PCCD_PLATFORM
-static const char *g_platform = PCCD_PLATFORM;
-#else
-static const char *g_platform = NULL;
+// leaves it empty, so self-update stays off. g_updatable is only set when we're a bundled tarball (not -w).
+#ifndef PCCD_PLATFORM
+#define PCCD_PLATFORM ""
 #endif
 static int    g_updatable = 0;           // set in main(): platform known AND running a bundled tarball
 // What the program of a release must be signed with before anything in its archive runs (macOS; codesign's
@@ -602,8 +600,7 @@ static int    gsa_sum = 0, gsa_open = 0, gsa_used = 0;
 static double gsa_seen = 0;
 static int hs_used(double now){ return gsa_seen>0 && fabs(now-gsa_seen)<=15 ? gsa_used : hs_fix.used; }
 static void hist_day_of(time_t t, char *out, size_t cap){
-  struct tm tm; gmtime_r(&t,&tm);
-  snprintf(out,cap,"%04d-%02d-%02d",tm.tm_year+1900,tm.tm_mon+1,tm.tm_mday);
+  struct tm tm; gmtime_r(&t,&tm); strftime(out,cap,"%Y-%m-%d",&tm);
 }
 // A recorder day file: strictly YYYY-MM-DD.log, or YYYY-MM-DD.log.gz once compressed. 1 = plain, 2 = gz.
 static int hist_dayname(const char *n){
@@ -771,8 +768,7 @@ static char g_raw_hour[16] = "";         // "YYYY-MM-DDTHH" the open file belong
 static double g_raw_flushed = 0;
 static double wall_ms(void){ struct timeval tv; gettimeofday(&tv,NULL); return (double)tv.tv_sec*1000.0 + (double)tv.tv_usec/1000.0; }
 static void raw_hour_of(time_t t, char *out, size_t cap){
-  struct tm tm; gmtime_r(&t,&tm);
-  snprintf(out,cap,"%04d-%02d-%02dT%02d",tm.tm_year+1900,tm.tm_mon+1,tm.tm_mday,tm.tm_hour);
+  struct tm tm; gmtime_r(&t,&tm); strftime(out,cap,"%Y-%m-%dT%H",&tm);
 }
 // YYYY-MM-DDTHH.nmea (1) or YYYY-MM-DDTHH.nmea.gz (2), else 0.
 static int raw_name(const char *n){
@@ -1039,7 +1035,7 @@ static void hist_summary(char *out, size_t cap){
   DIR *rd = opt_raw_days>0 ? opendir(rdir) : NULL;
   if (rd){ struct dirent *re; while ((re=readdir(rd))){ if (!raw_name(re->d_name)) continue; hours++;
       if (!sfirst[0] || strncmp(re->d_name,sfirst,13)<0) snprintf(sfirst,sizeof sfirst,"%.13s",re->d_name);
-      char p[4500]; struct stat st; snprintf(p,sizeof p,"%s/%s",rdir,re->d_name); if (stat(p,&st)==0) sbytes+=st.st_size; }
+      char p[4700]; struct stat st; snprintf(p,sizeof p,"%s/%s",rdir,re->d_name); if (stat(p,&st)==0) sbytes+=st.st_size; }
     closedir(rd); }
   char stream[160];
   if (hours) snprintf(stream,sizeof stream,",\"stream\":{\"from\":\"%s\",\"hours\":%d,\"bytes\":%lld,\"retain\":%d}",sfirst,hours,sbytes,opt_raw_days);
@@ -1650,13 +1646,13 @@ static int self_test(void){
         if (!strstr(hs,"\"stream\":{\"from\":\"1970-01-02T01\",\"hours\":2,")){ fprintf(stderr,"stream summary FAIL: %s\n",hs); fail=1; }
         char rd[4400]; snprintf(rd,sizeof rd,"%s/stream",hdir);
         DIR *d=opendir(rd); struct dirent *e;
-        if (d){ while ((e=readdir(d))) if (raw_name(e->d_name)){ char p[4500]; snprintf(p,sizeof p,"%s/%s",rd,e->d_name); unlink(p); } closedir(d); }
+        if (d){ while ((e=readdir(d))) if (raw_name(e->d_name)){ char p[4700]; snprintf(p,sizeof p,"%s/%s",rd,e->d_name); unlink(p); } closedir(d); }
         rmdir(rd);
         opt_raw_days=keepF; }
       // gzip: an old day compresses, reads back the same through `gzip -dc`, and counts once.
       if (gzip_path()){
         size_t n0=0; char *b0=hist_query("series=pos&from=90000&to=90600&points=600",&n0);
-        struct stat gst; char gp[4400]; snprintf(gp,sizeof gp,"%s.gz",hp);
+        struct stat gst; char gp[4500]; snprintf(gp,sizeof gp,"%s.gz",hp);
         clean_run(0,1); if (stat(hp,&gst)!=0){ fprintf(stderr,"clean-up FAIL: a day went without a confirmed date\n"); fail=1; }
         { int kr=opt_retain; opt_retain=30000; clean_run(1,1); opt_retain=kr; }
         if (stat(hp,&gst)==0 || stat(gp,&gst)!=0){ fprintf(stderr,"gzip FAIL: .log/.log.gz state\n"); fail=1; }
@@ -1884,7 +1880,7 @@ static void http_simple(Client *c, const char *status, const char *type, const c
 static const char *web_serve_root(void){ return g_weblive[0] ? g_weblive : opt_webroot; }
 static void serve_file(Client *c, const char *reqpath){
   const char *rp = reqpath[1]?reqpath:"/index.html";
-  char full[1600];
+  char full[5200];
   snprintf(full,sizeof full,"%s%s",web_serve_root(), rp);
   int fd = open(full,O_RDONLY|O_NOFOLLOW);
   if (fd<0 && g_weblive[0] && opt_webroot){   // overlay file missing (e.g. the brief mid-swap window) → serve the bundle
@@ -2270,7 +2266,7 @@ static void http_answer(Client *c, const char *method, char *path){
       "\"updatable\":%s,\"platform\":\"%s\",\"webrefresh\":%s,\"history\":%s,\"raw\":%d,\"drive\":%s}",
       g_devpath, (g_chrony>=0)?"true":"false",
       g_serial_open?"true":"false", agebuf, offbuf, farbuf, g_nsent, g_nseen-g_nsent,
-      g_updatable?"true":"false", g_platform?g_platform:"",
+      g_updatable?"true":"false", PCCD_PLATFORM,
       (opt_webroot && !opt_webroot_flag)?"true":"false",   // this build understands pccd:web-refresh (gates the app's button)
       histbuf, raw_cnt, drivebuf);                           // drive: the mounted CLOCK volume (/drive serves it), or null
     // The app's origins only: open, it would tell any page that pccd runs here, and the drive path
@@ -2464,7 +2460,7 @@ static int upd_say(int status, const char *msg){     // in the child: one line, 
 }
 // NULL when this program can be updated and there is a folder to unpack into, else what is wrong.
 static const char *upd_prepare(void){
-  if (!g_updatable) return g_platform ? "error not-a-tarball-install (run the downloaded pccd, no -w)" : "error self-update unavailable in this build";
+  if (!g_updatable) return PCCD_PLATFORM[0] ? "error not-a-tarball-install (run the downloaded pccd, no -w)" : "error self-update unavailable in this build";
   char self[4096]; if (exe_realpath(self,sizeof self)!=0) return "error cannot-locate-self";
   *strrchr(self,'/')=0;
   if (snprintf(g_upd_dir,sizeof g_upd_dir,"%s/.pccd-update-XXXXXX",self)>=(int)sizeof g_upd_dir || !mkdtemp(g_upd_dir)){
@@ -2499,14 +2495,14 @@ static int upd_fetch(int dry){
   // What an update that was cut short (a power cut) left here goes first.
   run_sh("find %s/.. -maxdepth 1 -type d \\( -name '.pccd-update-*' -o -name '.pccd-web-*' \\) -mmin +60 -exec rm -rf {} +",qd);
   upd_say(0,"downloading");
-  if (run_sh("curl -fsSL --proto-redir =https --connect-timeout 10 --max-time 900 --max-filesize 209715200 %s/pccd-%s.tar.gz -o %s/pcc.tgz",qb,g_platform,qd)!=0)
+  if (run_sh("curl -fsSL --proto-redir =https --connect-timeout 10 --max-time 900 --max-filesize 209715200 %s/pccd-%s.tar.gz -o %s/pcc.tgz",qb,PCCD_PLATFORM,qd)!=0)
     return upd_say(2,"error download-failed (need curl + network)");
   // The checksum catches a damaged download. A release always has one, so none means no.
   if (run_sh("curl -fsSL --proto-redir =https --connect-timeout 10 --max-time 30 %s/SHA256SUMS -o %s/SHA256SUMS 2>/dev/null",qb,qd)!=0)
     return upd_say(2,"error sha256sums-unavailable (refusing unverified install)");
   upd_say(0,"verifying");
   if (run_sh("cd %s && H=$(command -v shasum >/dev/null 2>&1 && shasum -a 256 pcc.tgz || sha256sum pcc.tgz) && got=${H%%%% *} && "
-             "want=$(awk '/pccd-%s\\.tar\\.gz/{print $1}' SHA256SUMS) && [ -n \"$want\" ] && [ \"$got\" = \"$want\" ]",qd,g_platform)!=0)
+             "want=$(awk '/pccd-%s\\.tar\\.gz/{print $1}' SHA256SUMS) && [ -n \"$want\" ] && [ \"$got\" = \"$want\" ]",qd,PCCD_PLATFORM)!=0)
     return upd_say(2,"error sha256-mismatch");
   // Owned by whoever runs this, never by the account the archive names, and writable by no one else.
   if (run_sh("cd %s && tar xzf pcc.tgz --no-same-owner && rm -f pcc.tgz && chmod -R a-s,u=rwX,go=rX pcc && [ -f pcc/pccd ] && [ ! -L pcc/pccd ] && chmod 755 pcc/pccd",qd)!=0)
@@ -2662,15 +2658,13 @@ static void web_adopt_overlay(int reverify){
     // locally-tampered overlay persisted from a previous run. A mismatch → ignore it, serve the bundle.
     pin_path();
     char qov[8500]; shq(qov,sizeof qov,ov);
-    char cmd[9000]; snprintf(cmd,sizeof cmd,"cd %s && (shasum -a 256 -c app-manifest.sha256 >/dev/null 2>&1 || sha256sum -c app-manifest.sha256 >/dev/null 2>&1)",qov);
-    if (system(cmd)!=0){ fprintf(stderr,"[pccd] overlay failed re-verification — ignoring it, serving the bundled app\n"); return; }
+    if (run_sh("cd %s && (shasum -a 256 -c app-manifest.sha256 >/dev/null 2>&1 || sha256sum -c app-manifest.sha256 >/dev/null 2>&1)",qov)!=0){ fprintf(stderr,"[pccd] overlay failed re-verification — ignoring it, serving the bundled app\n"); return; }
   }
   if (strcmp(g_weblive,ov)){ snprintf(g_weblive,sizeof g_weblive,"%s",ov); fprintf(stderr,"[pccd] serving the Pages-tracked app overlay: %s\n",ov); }
 }
 // Pull a newer app from Pages, verify, atomically swap the overlay dir. dry stops before the swap. Returns
-// 0 = refreshed (or dry-run OK), 1 = already-current (no-op), <0 = error (install untouched). Blocking: the
-// manual button calls it inline (user-initiated, brief, live progress); the auto path calls it in a forked
-// child so the poll loop never waits on the network.
+// 0 = refreshed (or dry-run OK), 1 = already-current (no-op), <0 = error (install untouched). Blocking, so
+// the daemon runs it in a child process (worker); `pccd --web-refresh` runs it in the foreground.
 static int web_refresh(int dry, Client *cli){
   const char *cur = web_serve_root();
   if (!opt_webroot || opt_webroot_flag || !cur){
@@ -2684,14 +2678,12 @@ static int web_refresh(int dry, Client *cli){
   if (!mkdtemp(tmp)){ web_progress(cli,"error mkdtemp"); return -1; }
   const char *base=getenv("PCCD_WEB_BASE"); if(!base||!*base) base="https://peterlewis.github.io/pcc";
   char qbase[8500],qtmp[8500],qcur[8500]; shq(qbase,sizeof qbase,base); shq(qtmp,sizeof qtmp,tmp); shq(qcur,sizeof qcur,cur);
-  char cmd[16384]; int rc=-1, nfiles=0;
+  int rc=-1, nfiles=0;
   do {
     web_progress(cli,"checking");
-    snprintf(cmd,sizeof cmd,"curl -fsSL --connect-timeout 10 --max-time 30 --max-filesize 5242880 %s/app-manifest.sha256 -o %s/manifest",qbase,qtmp);
-    if (system(cmd)!=0){ web_progress(cli,"error manifest-unavailable (need network)"); break; }
+    if (run_sh("curl -fsSL --connect-timeout 10 --max-time 30 --max-filesize 5242880 %s/app-manifest.sha256 -o %s/manifest",qbase,qtmp)!=0){ web_progress(cli,"error manifest-unavailable (need network)"); break; }
     // Already serving this exact app? Its manifest is byte-identical → cheap no-op.
-    snprintf(cmd,sizeof cmd,"cmp -s %s/manifest %s/app-manifest.sha256",qtmp,qcur);
-    if (system(cmd)==0){ web_progress(cli,"already-current"); rc=1; break; }
+    if (run_sh("cmp -s %s/manifest %s/app-manifest.sha256",qtmp,qcur)==0){ web_progress(cli,"already-current"); rc=1; break; }
     { char mpath[4300]; snprintf(mpath,sizeof mpath,"%s/manifest",tmp);
       nfiles=validate_manifest(mpath);
       if (nfiles<0){ web_progress(cli,"error bad-manifest (refusing)"); break; } }
@@ -2699,7 +2691,7 @@ static int web_refresh(int dry, Client *cli){
     // Stage the app: reuse a current file whose hash already matches (skips re-fetching the 12 MB tz map for
     // a one-line UI change), else download it. Paths are C-validated and shell-quoted; each fetch is size-
     // and time-capped. C=current app dir, B=Pages base — set once as shell vars.
-    snprintf(cmd,sizeof cmd,
+    if (run_sh(
       "cd %s && C=%s && B=%s && mkdir -p app && ok=1 && tot=0 && "
       "sz(){ stat -f%%z \"$1\" 2>/dev/null || stat -c%%s \"$1\" 2>/dev/null || echo 0; } && "
       "while read h p; do "
@@ -2711,27 +2703,23 @@ static int web_refresh(int dry, Client *cli){
         "fi; "
         "tot=$((tot + $(sz \"app/$p\"))); [ \"$tot\" -gt 67108864 ] && { ok=0; break; }; "  /* aggregate cap: 64 MiB */
       "done < manifest; [ \"$ok\" = 1 ]",
-      qtmp, qcur, qbase);
-    if (system(cmd)!=0){ web_progress(cli,"error download-failed"); break; }
+      qtmp, qcur, qbase)!=0){ web_progress(cli,"error download-failed"); break; }
     web_progress(cli,"verifying");
-    snprintf(cmd,sizeof cmd,"cd %s/app && (shasum -a 256 -c ../manifest >/dev/null 2>&1 || sha256sum -c ../manifest >/dev/null 2>&1)",qtmp);
-    if (system(cmd)!=0){ web_progress(cli,"error verify-failed (sha mismatch)"); break; }
-    snprintf(cmd,sizeof cmd,"cp %s/manifest %s/app/app-manifest.sha256",qtmp,qtmp);   // carry manifest for next diff
-    if (system(cmd)!=0){ web_progress(cli,"error stage-manifest-failed"); break; }
+    if (run_sh("cd %s/app && (shasum -a 256 -c ../manifest >/dev/null 2>&1 || sha256sum -c ../manifest >/dev/null 2>&1)",qtmp)!=0){ web_progress(cli,"error verify-failed (sha mismatch)"); break; }
+    if (run_sh("cp %s/manifest %s/app/app-manifest.sha256",qtmp,qtmp)!=0){ web_progress(cli,"error stage-manifest-failed"); break; }
     if (dry){ char m[160]; snprintf(m,sizeof m,"dry-run OK — %d files, would refresh from Pages",nfiles); web_progress(cli,m); rc=0; break; }
     // ---- atomic swap: <tmp>/app -> pcc-web-live (same filesystem). The bundled app is never touched. ----
     web_progress(cli,"installing");
-    char overold[4300], qoverold[8600]; snprintf(overold,sizeof overold,"%s.old",overlay); shq(qoverold,sizeof qoverold,overold);
-    snprintf(cmd,sizeof cmd,"rm -rf %s",qoverold); if(system(cmd)){}
+    char overold[4300]; snprintf(overold,sizeof overold,"%s.old",overlay); rm_rf(overold,1);
     struct stat st; int had=(stat(overlay,&st)==0);
     if (had && rename(overlay,overold)!=0){ web_progress(cli,"error overlay-stash-failed"); break; }
     char napp[4300]; snprintf(napp,sizeof napp,"%s/app",tmp);
     if (rename(napp,overlay)!=0){ if(had) rename(overold,overlay); web_progress(cli,"error overlay-swap-failed"); break; }
-    snprintf(cmd,sizeof cmd,"rm -rf %s",qoverold); if(system(cmd)){}
+    rm_rf(overold,1);
     snprintf(g_weblive,sizeof g_weblive,"%s",overlay);
     rc=0;
   } while(0);
-  snprintf(cmd,sizeof cmd,"rm -rf %s",qtmp); if(system(cmd)){}   // clear staging (whatever's left)
+  rm_rf(tmp,1);                                                  // whatever is left of the staging
   if (rc==0 && !dry) web_progress(cli,"done — reload the app to load it");
   return rc;
 }
@@ -2822,7 +2810,7 @@ int main(int argc, char **argv){
   }
   // Self-update is allowed only for a real downloaded tarball: platform baked in, app bundled alongside,
   // and no explicit -w (which marks a dev checkout). This keeps a developer's -w daemon untouched.
-  g_updatable = (g_platform!=NULL) && !opt_webroot_flag && (opt_webroot!=NULL);
+  g_updatable = PCCD_PLATFORM[0]!=0 && !opt_webroot_flag && (opt_webroot!=NULL);
   if (opt_do_update) return upd_now(opt_update_dry);
   if (opt_do_webref) return web_refresh(opt_webref_dry,NULL) < 0 ? 1 : 0;   // one-shot app refresh (cron/manual)
   // As root: whoever can write this file, or the folder it is in, is root too at the next start. Say so.

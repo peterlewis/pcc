@@ -74,12 +74,14 @@ INST = os.path.join(INST, "pcc"); OLD = os.path.join(INST, "pccd")
 
 
 def listing():
-    """Every file of the install with its contents, so that any change shows."""
+    """Every file of the install with its contents, so that any change shows. A download that was refused is
+    cleared in the background: a file that goes while this reads is a difference too, and the caller looks again."""
     out = {}
     for b, ds, fs in os.walk(INST):
         for f in fs + ds:
             p = os.path.join(b, f)
-            out[os.path.relpath(p, INST)] = hashlib.sha1(open(p, "rb").read()).hexdigest() if os.path.isfile(p) else "dir"
+            try: out[os.path.relpath(p, INST)] = hashlib.sha1(open(p, "rb").read()).hexdigest() if os.path.isfile(p) else "dir"
+            except FileNotFoundError: out[os.path.relpath(p, INST)] = "gone"
     return out
 
 
