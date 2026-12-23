@@ -1,5 +1,7 @@
 // Stand-ins for the two ways to a clock: a Web Serial port and pccd's WebSocket. Each keeps the commands
 // the app sent and lets a test play the clock's side. Nothing here opens a port or a socket.
+import { existsSync } from 'node:fs';
+import { MODE_NAMES } from '../js/settings-bin.js';
 
 /// `body` as the firmware sends it: `$body*HH`, with the real checksum.
 export function frame(body) {
@@ -91,4 +93,28 @@ export function fakeBridge({ running = true, health = {}, routes = {}, ...rest }
 export async function newSession() {
     const { createSession } = await import('../js/sim.js');
     return createSession();
+}
+
+/// A clock of its own: the firmware, compiled from the clock's source. `load` is a config.txt written to its
+/// drive, `serial` a line from the USB port, `peek` one of its settings.
+export async function firmware() {
+    const file = new URL('../emu/clock-fw.mjs', import.meta.url);
+    if (!existsSync(file)) throw new Error('emu/clock-fw.mjs is not built: run `node build.mjs` first');
+    const M = await (await import(file.href)).default();
+    const w = (name, ret = 'void', args = []) => M.cwrap(name, ret, args);
+    const put = w('emu_register_file', 'void', ['string', 'number', 'number']), stamp = w('emu_file_mtime', 'void', ['number', 'number']), read = w('emu_read_config');
+    let at = 100;
+    w('emu_boot_cold', 'void', ['number'])(1798027200);
+    const clock = {
+        peek: w('emu_cfg_peek', 'number', ['string']), serial: w('emu_config_line', 'void', ['string']), mode: w('emu_mode', 'number'), modeId: w('emu_mode_id', 'number', ['string']),
+        load(text) {
+            const bytes = new TextEncoder().encode(text), ptr = M._malloc(bytes.length || 1);
+            M.HEAPU8.set(bytes, ptr); put('/CONFIG.TXT', ptr, bytes.length); at++; stamp(at, at); read();
+        },
+        settle: w('emu_config_done'),            // what the main loop does after the last line (the temperature seed)
+        /// Is the mode on the display one of those that are switched on?
+        modeIsOn() { const m = clock.mode(); return MODE_NAMES.some((n) => clock.modeId(n) === m && clock.peek('MODE:' + n) === 1); },
+    };
+    clock.load('MODE_ISO8601_STD = on');         // it booted without a file and switched this on: now a file owns it, and the next one can drop it
+    return clock;
 }
