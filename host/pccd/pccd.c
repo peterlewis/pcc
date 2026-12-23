@@ -576,12 +576,19 @@ static FILE *g_histf = NULL;
 static char g_hist_day[16] = "";         // "YYYY-MM-DD" the open file belongs to
 static double g_last_ppm = 0, g_last_temp = 0; static int g_have_tstats = 0;
 
-// Live satellite table fed by GSV; snapshotted (not streamed) so cadence stays fixed.
+// Live satellite table fed by GSV; snapshotted (not streamed) so cadence stays fixed. A place is free again
+// when its satellite has not been seen for HS_OLD seconds.
+#define HS_OLD 90
 #define HS_MAX 96
 static struct { char tk[3]; int prn, az, el, cn0; double seen; } hs_sat[HS_MAX];
 static int hs_n = 0;
 static struct { int fix, used, type; double hdop, pdop, vdop, lat, lon, alt; double seen; } hs_fix = {0,0,0,0,0,0,0,0,0,0};
 
+// Satellites used in the fix, as the last second's GSA lines list them (12 in each, one line or more for each
+// system). GGA has room for 12 in all: it counts only when there is no GSA.
+static int    gsa_sum = 0, gsa_open = 0, gsa_used = 0;
+static double gsa_seen = 0;
+static int hs_used(double now){ return gsa_seen>0 && fabs(now-gsa_seen)<=15 ? gsa_used : hs_fix.used; }
 static void hist_day_of(time_t t, char *out, size_t cap){
   struct tm tm; gmtime_r(&t,&tm);
   snprintf(out,cap,"%04d-%02d-%02d",tm.tm_year+1900,tm.tm_mon+1,tm.tm_mday);
@@ -651,9 +658,10 @@ static double nmea_deg(const char *s, int neg){
   double v=atof(s); int d=(int)(v/100.0); double deg=d+(v-d*100.0)/60.0; return neg?-deg:deg;
 }
 static void hist_feed_nmea(const char *line, double now){
-  if (line[0]!='$' || strlen(line)<10) return;
+  if (line[0]!='$' || line[1]=='P' || strlen(line)<10) return;   // $P...: the firmware's own lines, in between the receiver's
   const char *typ = line+3;                                  // after "$GP"/"$GN"/...
   char f[24];
+  if (gsa_open && strncmp(typ,"GSA,",4)){ gsa_used=gsa_sum; gsa_seen=now; gsa_open=0; }   // the last of this second's GSA lines has been
   if (!strncmp(typ,"GGA,",4)){
     char la[24]="", ns[4]="", lo[24]="", ew[4]="";
     if (hist_tok(line,5,f,sizeof f)==0) hs_fix.fix  = atoi(f);        // quality
@@ -667,6 +675,8 @@ static void hist_feed_nmea(const char *line, double now){
     hs_fix.seen = now;
   } else if (!strncmp(typ,"GSA,",4)){
     // Fix TYPE (1 none / 2 2D / 3 3D) and the PDOP/VDOP the P row carries — GGA only has HDOP.
+    if (!gsa_open){ gsa_open=1; gsa_sum=0; }
+    for (int i=2;i<14;i++) if (hist_tok(line,i,f,sizeof f)==0 && f[0]) gsa_sum++;
     if (hist_tok(line,1,f,sizeof f)==0 && f[0])  hs_fix.type = atoi(f);
     if (hist_tok(line,14,f,sizeof f)==0 && f[0]) hs_fix.pdop = atof(f);
     if (hist_tok(line,16,f,sizeof f)==0 && f[0]) hs_fix.vdop = atof(f);
@@ -676,11 +686,16 @@ static void hist_feed_nmea(const char *line, double now){
     for (int s=0;s<4;s++){
       char prn[8]="", el[8]="", az[8]="", cn[8]="";
       if (hist_tok(line,3+s*4,prn,sizeof prn)!=0 || !prn[0]) break;
-      hist_tok(line,4+s*4,el,sizeof el); hist_tok(line,5+s*4,az,sizeof az); hist_tok(line,6+s*4,cn,sizeof cn);
+      hist_tok(line,4+s*4,el,sizeof el); hist_tok(line,5+s*4,az,sizeof az);
+      if (hist_tok(line,6+s*4,cn,sizeof cn)!=0) break;       // fewer than four fields left: that was the signal number (NMEA 4.10+)
       int p_=atoi(prn); if (p_<=0) continue;
       int i;
       for (i=0;i<hs_n;i++) if (hs_sat[i].prn==p_ && !strcmp(hs_sat[i].tk,tk)) break;
-      if (i==hs_n){ if (hs_n>=HS_MAX) continue; hs_n++; snprintf(hs_sat[i].tk,3,"%s",tk); hs_sat[i].prn=p_; }
+      if (i==hs_n){                                          // new: an old one's place, else one at the end
+        for (i=0;i<hs_n;i++) if (now-hs_sat[i].seen>HS_OLD) break;
+        if (i>=HS_MAX) continue;
+        if (i==hs_n) hs_n++;
+        snprintf(hs_sat[i].tk,3,"%s",tk); hs_sat[i].prn=p_; }
       hs_sat[i].el=atoi(el); hs_sat[i].az=atoi(az); hs_sat[i].cn0=cn[0]?atoi(cn):-1; hs_sat[i].seen=now;
     }
   }
@@ -691,7 +706,7 @@ static void hist_P(double now){
   FILE *f = hist_file((time_t)now); if (!f) return;
   if (now - hs_fix.seen > 15 || hs_fix.fix <= 0) return;      // no fresh fix -> nothing real to record
   fprintf(f,"P,%.0f,%.6f,%.6f,%.1f,%.2f,%.2f,%.2f,%d,%d\n", now, hs_fix.lat, hs_fix.lon, hs_fix.alt,
-          hs_fix.hdop, hs_fix.pdop, hs_fix.vdop, hs_fix.type, hs_fix.used);
+          hs_fix.hdop, hs_fix.pdop, hs_fix.vdop, hs_fix.type, hs_used(now));
 }
 // C row: one per $PMTXTS second with valid+pps. Keeps its own previous-second state for the DWT delta
 // and the 1 ms fold; that state advances even with the recorder off, so a later file starts consistent.
@@ -723,10 +738,10 @@ static void hist_C(unsigned long epoch, unsigned long subms, unsigned long systi
 static void hist_S(double now){
   FILE *f = hist_file((time_t)now); if (!f) return;
   if (now - hs_fix.seen > 90 ) return;                        // no live NMEA → nothing real to record
-  fprintf(f,"S,%.0f,%d,%d,%.2f,", now, hs_fix.fix, hs_fix.used, hs_fix.hdop);
+  fprintf(f,"S,%.0f,%d,%d,%.2f,", now, hs_fix.fix, hs_used(now), hs_fix.hdop);
   int first=1;
   for (int i=0;i<hs_n;i++){
-    if (now - hs_sat[i].seen > 90) continue;                  // aged out of view
+    if (now - hs_sat[i].seen > HS_OLD) continue;              // aged out of view
     fprintf(f,"%s%s%d:%d:%d:%d", first?"":";", hs_sat[i].tk, hs_sat[i].prn, hs_sat[i].az, hs_sat[i].el, hs_sat[i].cn0);
     first=0;
   }
@@ -1643,6 +1658,28 @@ static int self_test(void){
     rmdir(hdir);
     opt_hist = keep;
   }
+  // Satellites. A last message with two of them ends in a signal number, which is not a satellite. A place is
+  // free again 90 s after its satellite was last seen. "Used" is what the GSA lines list, up to 12 in each;
+  // GGA stops at 12, and counts only when there is no GSA.
+  { hs_n=0; memset(&hs_fix,0,sizeof hs_fix);
+    hist_feed_nmea("$GPGSV,1,1,02,05,30,180,40,12,60,270,,1*00",1000);
+    if (hs_n!=2 || hs_sat[0].prn!=5 || hs_sat[0].cn0!=40 || hs_sat[1].prn!=12 || hs_sat[1].cn0!=-1){ fprintf(stderr,"GSV FAIL: %d satellites, want 2\n",hs_n); fail=1; }
+    char b[80]; hs_n=0;
+    for (int i=1;i<=HS_MAX;i++){ snprintf(b,sizeof b,"$GPGSV,1,1,01,%d,30,180,40,1*00",i); hist_feed_nmea(b,1000+(i>1)*80); }
+    hist_feed_nmea("$GAGSV,1,1,01,36,50,100,45,7*00",1080);              // every place taken, none of them old
+    int full=hs_n; hist_feed_nmea("$GAGSV,1,1,01,36,50,100,45,7*00",1095);    // the first one was last seen 95 s ago
+    if (full!=HS_MAX || hs_n!=HS_MAX || strcmp(hs_sat[0].tk,"GA") || hs_sat[0].prn!=36){ fprintf(stderr,"satellite table FAIL: %d places, first %s%d\n",hs_n,hs_sat[0].tk,hs_sat[0].prn); fail=1; }
+    hist_feed_nmea("$GNGGA,120000.00,,,,,1,12,0.98,21.0,M,45.3,M,,*00",2000);
+    if (hs_used(2000)!=12){ fprintf(stderr,"used FAIL: %d from GGA, want 12\n",hs_used(2000)); fail=1; }
+    for (int turn=0;turn<2;turn++){                                      // twice: a second does not add to the one before
+      hist_feed_nmea("$GNGSA,A,3,02,05,12,15,18,24,25,29,,,,,2.10,0.98,1.85,1*00",2000+turn);
+      hist_feed_nmea("$GNGSA,A,3,04,11,19,27,36,,,,,,,,2.10,0.98,1.85,3*00",2000+turn);
+      hist_feed_nmea("$PMBRIT,1,2,3*00",2000+turn);                      // the firmware's own lines come between the receiver's
+      hist_feed_nmea("$GNGSA,A,3,68,69,78,,,,,,,,,,2.10,0.98,1.85,2*00",2000+turn);
+      hist_feed_nmea("$GPGSV,1,1,00,1*00",2000+turn); }
+    if (hs_used(2001)!=16){ fprintf(stderr,"used FAIL: %d from GSA, want 16\n",hs_used(2001)); fail=1; }
+    if (hs_used(2060)!=12){ fprintf(stderr,"used FAIL: %d long after the last GSA, want GGA's 12\n",hs_used(2060)); fail=1; }
+    hs_n=0; memset(&hs_fix,0,sizeof hs_fix); }
   { double t=(double)time(NULL); date_note(t-3000); int a=date_ok(); date_note(t+4000); int b=date_ok();
     if (!a || b){ fprintf(stderr,"date_ok FAIL: %d %d\n",a,b); fail=1; } }
   // Data dir: the OS's place for daemon state, per platform and privilege.
