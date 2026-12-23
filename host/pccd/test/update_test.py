@@ -85,6 +85,11 @@ def listing():
     return out
 
 
+def unfinished():
+    """What a download has left beside the install. pccd clears it in the background, so give it a moment."""
+    return [f for f in os.listdir(INST) if f.startswith(".") or f.endswith(".old")]
+
+
 def ask(d, seconds=20):
     """Press UPDATE NOW: the progress lines, up to the one that ends it."""
     w = d.ws(); w.lines(0.2); w.send("pccd:update")
@@ -142,19 +147,18 @@ with Pccd(binary=OLD, env={"PCCD_UPDATE_BASE": url}) as d:
     check("...with its own app", d.get("/").body == b"<!DOCTYPE html>new app", d.get("/").body)
     rows = "".join(open(os.path.join(b, f)).read() for b, _, fs in os.walk(d.hist) for f in fs if f.endswith(".nmea"))
     check("nothing is missing from the recording", all("GNTXT,n%d*" % i in rows for i in range(1, n + 1)), ["%d of %d" % (i, n) for i in range(1, n + 1) if "GNTXT,n%d*" % i not in rows])
-    left = [f for f in os.listdir(INST) if f.startswith(".") or f.endswith(".old")]
-    check("no unfinished download is left", wait_for(lambda: not [f for f in os.listdir(INST) if f.startswith(".") or f.endswith(".old")], 3), left)
+    check("no unfinished download is left", wait_for(lambda: not unfinished(), 3), unfinished())
     check("the one before is kept until the new one has proved itself", os.path.exists(OLD + ".bak"))
     offer(made["new"]); got, w = ask(d)
     check("the same release again changes nothing", got and got[-1].startswith("already-current"), got)
 
 # Stopped in the middle of a download: it ends at once, and leaves nothing.
-shutil.rmtree(INST); offer(made["new"], slow=8.0)
+wait_for(lambda: not unfinished(), 3); shutil.rmtree(INST); offer(made["new"], slow=8.0)
 with tarfile.open(made["old"]) as t: t.extractall(os.path.dirname(INST), filter="fully_trusted") if sys.version_info >= (3, 12) else t.extractall(os.path.dirname(INST))
 with Pccd(binary=OLD, env={"PCCD_UPDATE_BASE": url}) as d:
     w = d.ws(); w.lines(0.2); w.send("pccd:update"); w.lines(3, lambda o: any("downloading" in l for l in o)); time.sleep(0.3)
     check("a stop request ends a download", d.stop(1.0))
-    check("...and it leaves nothing", wait_for(lambda: not [f for f in os.listdir(INST) if f.startswith(".")], 2), os.listdir(INST))
+    check("...and it leaves nothing", wait_for(lambda: not unfinished(), 2), os.listdir(INST))
 
 # From the command line.
 offer(made["new"])

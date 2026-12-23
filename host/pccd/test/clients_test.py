@@ -29,7 +29,17 @@ with Pccd() as d:
     check("the client that never reads is dropped, once", d.log().count("stopped reading") == 1, d.log().count("stopped reading"))
     back = d.ws(); l = sentence("GPTXT,01,01,02,after"); d.feed(l)
     check("it can connect again and gets whole lines", back.status == 101 and l in back.lines(2, until=lambda o: l in o) and back.bad == 0)
+    d.feed(sentence("GPTXT,01,01,02,last")); time.sleep(0.05)
     check("a stop request is obeyed in under a second", d.stop(1.0))
+    check("...and is not taken for a lost port", "serial lost" not in d.log(), d.log()[-200:])
+
+# ---- the port is still taken at the start: just after an update, a child of the old program may hold it ----
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(); port = s.getsockname()[1]
+with Pccd("-p", str(port), port_dev=False, wait=False) as d:
+    d.port = port; time.sleep(0.6); s.close()
+    check("a port that is taken for a moment is waited for", wait_for(lambda: d.get("/health", timeout=0.5).status == 200, 2), d.log()[-200:])
+    with Pccd("-p", str(port), port_dev=False, wait=False) as e:
+        check("one that stays taken is said, and ends it", wait_for(lambda: e.p.poll() == 1, 6) and "cannot listen on 127.0.0.1:%d: " % port in e.log(), e.log()[-200:])
 
 # ---- downloads that nobody reads ----
 web = tempfile.mkdtemp(prefix="pccd-web-")

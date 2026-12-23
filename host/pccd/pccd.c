@@ -517,7 +517,7 @@ static double pf_last_sig=0;              // latest MAD-derived sigma (s) — th
 static struct { uint32_t t; float off_us; } raw_ring[RAW_N];
 static int raw_head=0, raw_cnt=0;
 static void raw_capture(double wall, double off){
-  raw_ring[raw_head].t = (uint32_t)wall;
+  raw_ring[raw_head].t = (uint32_t)llround(wall+off);          // the second the pulse names, also when this computer is a little behind
   raw_ring[raw_head].off_us = (float)(off*1e6);
   raw_head = (raw_head+1)%RAW_N; if (raw_cnt<RAW_N) raw_cnt++;
 }
@@ -1827,7 +1827,7 @@ static int listen_open(int port){
   struct sockaddr_in a; memset(&a,0,sizeof a);
   a.sin_family=AF_INET; a.sin_port=htons((uint16_t)port);
   a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);             // localhost ONLY — never exposed to the LAN
-  if (bind(fd,(struct sockaddr*)&a,sizeof a)<0 || listen(fd,128)<0){ close(fd); return -1; }
+  if (bind(fd,(struct sockaddr*)&a,sizeof a)<0 || listen(fd,128)<0){ int e=errno; close(fd); errno=e; return -1; }
   fcntl(fd,F_SETFL,O_NONBLOCK);                         // a caller that gives up before accept() must not hold the loop
   return fd;
 }
@@ -2830,8 +2830,9 @@ int main(int argc, char **argv){
   for (int i=0;i<MAXCLI;i++) g_cli[i].fd=-1;
 
   { char t[]="/tmp/pccd-lock-XXXXXX"; g_lock=mkstemp(t); if (g_lock>=0){ unlink(t); fcntl(g_lock,F_SETFD,FD_CLOEXEC); } }   // drive_lock()
-  g_listen = listen_open(opt_port);
-  if (g_listen<0){ fprintf(stderr,"[pccd] cannot listen on 127.0.0.1:%d\n",opt_port); return 1; }
+  // Just after an update, a child of the old program can hold the port for some milliseconds more: try for 3 s.
+  for (int i=0; (g_listen=listen_open(opt_port))<0 && errno==EADDRINUSE && i<150 && !g_stop; i++) usleep(20000);
+  if (g_listen<0){ fprintf(stderr,"[pccd] cannot listen on 127.0.0.1:%d: %s\n",opt_port,strerror(errno)); return 1; }
   if (bakpath[0]) bak_reap_at = now_mono_ns() + 15e9;   // port bound → arm the rollback-copy reap
   fprintf(stderr,"[pccd] v" PCCD_VERSTR " — http/ws on http://127.0.0.1:%d  (health: /health)%s\n",opt_port,opt_dry?"  [DRY RUN]":"");
   if (opt_webroot) fprintf(stderr,"[pccd] serving the PCC app from %s\n[pccd]   -> open http://localhost:%d in ANY browser, then CONNECT DEVICE\n",opt_webroot,opt_port);
@@ -2915,7 +2916,7 @@ int main(int argc, char **argv){
     pf[np].fd=g_listen; pf[np].events=POLLIN; iLis=np++;
     int cmap[MAXCLI];
     for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0){ cmap[np-(iLis+1)]=i; pf[np].fd=g_cli[i].fd; pf[np].events=POLLIN; np++; }
-    if (poll(pf,np,500)<0 && errno!=EINTR) break;
+    if (poll(pf,np,500)<0){ if (errno==EINTR) continue; break; }   // interrupted: pf still holds what the last wait found
 
     // client traffic
     for (int p=iLis+1;p<np;p++){

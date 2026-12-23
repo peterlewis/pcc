@@ -33,4 +33,13 @@ with Pccd() as d:
     for i in range(4): d.pulse(early() - 3600, seq=20 + i)
     v = wait_for(far, 2)
     check("an hour ahead is said too", isinstance(v, float) and -3600.5 < v < -3599.5 and "3600" in d.log() and "ahead" in d.log(), v)
+
+with Pccd() as d:
+    # This computer is a little behind: each pulse falls just before its second here.
+    named = []
+    for i in range(2):
+        while time.time() % 1 < 0.75: time.sleep(0.005)
+        named.append(int(time.time()) + 1); d.pulse(named[-1], seq=i + 1); time.sleep(0.3)
+    rows = [l.split(",") for l in d.get("/raw").body.decode().split()[1:]]
+    check("each pulse is listed under the second it names", [int(r[0]) for r in rows] == named and all(0 < float(r[1]) < 260e3 for r in rows), (rows, named))
 finish()
