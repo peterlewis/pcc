@@ -7,10 +7,12 @@ import * as ASTRO from './astro-fw.js?v=90';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=6';
 import { prepReview, drawReview, tAtX } from './review.js?v=3';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=4';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=5';
 import { subSatellitePoint } from './satpass.js?v=2';
 import { parsePMSTAR, parsePMADEV } from './pmext.mjs?v=2';
-import { DEFAULT_CONFIG, configToState, stateToConfig } from './default-config.js?v=9';
+import { DEFAULT_CONFIG, configToState } from './default-config.js?v=9';
+import { setLines } from './clock-settings.js?v=1';
+import { SettingsEditor, valueText } from './settings-editor.js?v=1';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 
@@ -57,7 +59,7 @@ class Component extends DcLite {
     brightSrc: 'slider',
     // config.txt editor. Write-gate defaults OFF (matches macOS AppSettings.configWriteEnabled),
     // persisted to localStorage. The textarea is uncontrolled (ref) so editing never fights re-renders.
-    cfgName: '', cfgDirty: false, cfgWrite: (typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.cfgWrite') === '1'),
+    cfgName: '', cfgSaid: '', cfgWrite: (typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.cfgWrite') === '1'),
     // REST data sources (persisted to localStorage). dsMode = the add-form's extract mode.
     dataSources: (() => { try { return JSON.parse(localStorage.getItem('pccweb.dataSources') || '[]'); } catch (e) { return []; } })(),
     dsMode: 'json',
@@ -130,7 +132,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=101'), import('./charts.js?v=111'), import('./realdev.js?v=124'), import('./emu-driver.js?v=45'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=5')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=101'), import('./charts.js?v=111'), import('./realdev.js?v=125'), import('./emu-driver.js?v=45'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { localStorage.removeItem('pccweb.cuckoo'); } catch (e) {}   // parked feature's persisted setting — clear the ghost
       this.session = SIM.createSession({ preroll: 1560 });
@@ -182,7 +184,6 @@ class Component extends DcLite {
         const cd = CONFIG_DEFAULTS;
         if (d.setTolerances && (cd.tol1 !== 1000 || cd.tol10 !== 10000 || cd.tol100 !== 100000)) d.setTolerances(cd.tol1, cd.tol10, cd.tol100);
         // populate any already-mounted emulator controls now that the driver exists
-        if (this.els.emuCfg && !this.els.emuCfg.value) this.els.emuCfg.value = d.getConfig();
         const est = d.state();
         if (this.els.emuLat && !this.els.emuLat.value) this.els.emuLat.value = est.lat.toFixed(4);
         if (this.els.emuLon && !this.els.emuLon.value) this.els.emuLon.value = est.lon.toFixed(4);
@@ -316,19 +317,14 @@ class Component extends DcLite {
       return;
     }
     if (name === 'hwJson') { el.value = JSON.stringify(this.hwConfig, null, 2); return; }
-    if (name === 'emuCfg') { if (this.emu && !el.value) el.value = this.emu.getConfig(); return; }
-    if (name === 'emuCfgFile') {
-      el.addEventListener('change', (e) => {
+    if (name === 'cfgEditor') { el.value = this.cfgEd.text; return; }
+    if (name === 'cfgFile') {
+      el.addEventListener('change', async (e) => {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          const txt = String(reader.result);
-          if (this.els.emuCfg) this.els.emuCfg.value = txt;
-          if (this.emu) this.emu.applyConfig(txt);   // align the emulator to the imported config
-        };
-        reader.readAsText(file);
-        e.target.value = ''; // allow re-importing the same filename
+        this.cfgEd.edit(await file.text());          // the list shows its whole difference; nothing is sent yet
+        e.target.value = '';                         // the same file can be picked again
+        this.fillCfgEditor(); this.setState({ cfgSaid: '' });
       });
       return;
     }
@@ -849,9 +845,98 @@ class Component extends DcLite {
     if (this.emu && this.emu.configLine) {
       // Skip zone_override (emu-driver's tz engine owns it) and MODE_STANDBY (emu standby is the
       // face opacity fade above, so the firmware stays in its live mode and waking is instant).
-      for (const cmd of this.devCmdsFor(patch)) if (!/^(zone_override|MODE_STANDBY)\b/.test(cmd)) this.emu.configLine(cmd);
+      for (const cmd of this.devCmdsFor(patch)) { this.settingSent(cmd); if (!/^(zone_override|MODE_STANDBY)\b/.test(cmd)) this.emu.configLine(cmd); }
     }
     this.devApply(patch);
+  }
+
+  // ---------- config.txt (settings-editor.js) ----------
+  // DEVICE > CONFIG holds one text: the clock's while the app is with a clock, else the one the emulator
+  // runs. Every control that changes a setting changes the text too, so SAVE and EXPORT have it.
+  cfgEd = new SettingsEditor(DEFAULT_CONFIG);
+  fillCfgEditor() { const el = this.els.cfgEditor; if (el && el.value !== this.cfgEd.text) el.value = this.cfgEd.text; }
+  settingSent(line) { if (this.cfgEd.sent(line)) this.fillCfgEditor(); }
+  // With a clock: its settings are not known until its drive is read. `again` is the same visit going on
+  // after a lost connection, so edits stay.
+  editClock(again) {
+    clearTimeout(this._brTimer);                       // a slider that moved just before is not for this clock
+    if (this.cfgEd.from === 'app') this._appCfg = this.cfgEd.text;
+    if (again && this.cfgEd.from !== 'app') this.cfgEd.unread();
+    else this.cfgEd.load(DEFAULT_CONFIG, 'unread');
+    this.cfgHandle = null; this._cfgVia = null; this._cfgRead = null; this._menuOvr = this._menuOvrParsed = null;
+    this.fillCfgEditor(); this.setState({ cfgName: '', cfgSaid: '' });
+  }
+  editApp() {
+    if (this.cfgEd.from === 'app') return;
+    this.cfgEd.load(this._appCfg || DEFAULT_CONFIG, 'app');
+    this.cfgHandle = null; this._cfgVia = null; this._cfgRead = null; this._menuOvr = this._menuOvrParsed = null;
+    this.fillCfgEditor(); this.setState({ cfgName: '', cfgSaid: '' });
+  }
+  // SEND (a clock) and APPLY (the emulator).
+  sendSettings() {
+    const ed = this.cfgEd, S = this.session && this.session.S;
+    if (ed.from === 'app') {
+      ed.apply();
+      if (this.emu) this.emu.applyConfig(ed.text);     // the emulator restarts with it, as a clock would
+      this.setState({ ...configToState(ed.text), cfgSaid: 'The emulator runs this text.' }, () => this.syncFaces());
+      return;
+    }
+    if (!(S && S.real && S.connected)) return;
+    const { send, needFile } = ed.apply();
+    for (const line of send) { this.devSend(line); if (this.emu && this.emu.configLine) this.emu.configLine(line); }
+    this.setState({ ...configToState(ed.runningText), cfgSaid: `${send.length} sent.` + (ed.edited ? ' SAVE TO CLOCK keeps the changes after a restart.' : '')
+      + (needFile.length ? ` ${needFile.join(', ')}: with SAVE only.` : '') }, () => this.syncFaces());
+  }
+  cfgCanSave() { return this.cfgEd.from === 'clock' && !this.state.linkLost && !!(this.cfgHandle || (this._cfgVia === 'bridge' && this.bridgeDrive())); }
+  async saveSettings() {
+    const ed = this.cfgEd, st = this.state, log = (m, bad) => { if (this.session && this.session.log) this.session.log('tx', m, bad); };
+    if (!this.cfgCanSave() || !st.cfgWrite || !ed.edited || this._cfgSaving) return;
+    this._cfgSaving = true;
+    const text = ed.text, viaBridge = !this.cfgHandle;
+    try {
+      const version = viaBridge ? await this.realdev.writeConfigBridge(text, this._cfgRead) : (await this.realdev.writeConfigFile(this.cfgHandle, text, this._cfgRead), null);
+      this._cfgRead = { text, version };
+      ed.text = text; ed.saved();
+      this.fillCfgEditor();
+      log(`[config] wrote ${st.cfgName} (${text.length} bytes) to the CLOCK drive` + (viaBridge ? ' via pccd' : ''));
+      this.setState({ ...configToState(ed.runningText), cfgSaid: 'Saved. The clock reads the file now.' }, () => this.syncFaces());
+    } catch (e) {
+      log('config write failed: ' + ((e && e.message) || e), true);
+      this.setState({ cfgSaid: 'Not saved: ' + ((e && e.message) || e) });
+      if (e && e.changed) {
+        if (viaBridge) await this.readClockDrive('auto');
+        else { const now = await (await this.cfgHandle.getFile()).text(); this._cfgRead = { text: now, version: null }; ed.load(now, 'clock', [], true); }
+        this.setState({ cfgSaid: 'config.txt changed on the drive. Check the list, then save again.' });
+      }
+    } finally { this._cfgSaving = false; }
+  }
+  exportSettings() {
+    const url = URL.createObjectURL(new Blob([this.cfgEd.text], { type: 'text/plain' })), a = document.createElement('a');
+    a.href = url; a.download = 'config.txt'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  rvConfig() {
+    const st = this.state, ed = this.cfgEd, S = this.session && this.session.S, clock = ed.from !== 'app';
+    const here = st.section === 'devconfig', list = here ? ed.list() : [], n = list.filter((c) => c.on === 'both' || c.on === 'send').length;
+    const NOTE = { save: 'CLOCK HAS IT', send: 'FILE HAS IT', file: 'SAVE ONLY', both: '' }, live = !!(S && S.real && S.connected);
+    return {
+      cfgOfClock: clock, cfgTitle: 'config.txt · ' + (clock ? 'CLOCK' : 'EMULATOR'),
+      cfgStat: ed.edited && ed.from !== 'unread' ? (clock ? 'NOT SAVED' : 'NOT APPLIED') : !clock ? '' : ed.from === 'unread' ? 'NOT READ' : 'READ' + (this._cfgVia === 'bridge' ? ' VIA pccd' : ''),
+      cfgStatSt: ed.edited && ed.from !== 'unread' ? 'sim' : ed.from === 'clock' ? 'live' : '',
+      onCfgInput: () => { ed.edit(this.els.cfgEditor.value); this.setState({ cfgSaid: '' }); },
+      cfgListOn: list.length > 0, cfgListTitle: 'WILL CHANGE' + (!clock ? '' : !n ? ' IN config.txt' : n === list.length ? ' ON THE CLOCK' : ''),
+      cfgList: list.map((c) => ({ k: JSON.stringify(c), key: c.key, from: valueText(c.key, c.from), to: valueText(c.key, c.to), note: clock ? NOTE[c.on] : '' })),
+      cfgSendLabel: clock ? (n ? `SEND ${n} CHANGE${n === 1 ? '' : 'S'}` : 'SEND') : 'APPLY',
+      cfgSendOff: clock ? !(n && live) : !ed.edited, onCfgSend: () => this.sendSettings(),
+      cfgSaveDisabled: !(this.cfgCanSave() && st.cfgWrite && ed.edited), onCfgSave: () => this.saveSettings(),
+      cfgRevertOff: !ed.edited, onCfgRevert: () => { ed.revert(); this.fillCfgEditor(); this.setState({ cfgSaid: '' }); },
+      onCfgImport: () => { if (this.els.cfgFile) this.els.cfgFile.click(); }, onCfgExport: () => this.exportSettings(),
+      cfgSaid: st.cfgSaid || (!clock ? 'APPLY restarts the emulator with this text.'
+        : ed.from === 'unread' ? 'The clock\'s config.txt is not read. SEND sends only the lines that you edit.'
+        : 'SEND changes the clock until it restarts. SAVE writes config.txt, and the clock reads it at once.'),
+      onCfgWriteToggle: () => { const v = !st.cfgWrite; try { localStorage.setItem('pccweb.cfgWrite', v ? '1' : '0'); } catch (e) {} this.setState({ cfgWrite: v }); },
+      cbCfgWrite: this.cb(st.cfgWrite),
+    };
   }
 
   // ---------- device fidelity: mirror a control onto the connected Mk IV ----------
@@ -863,6 +948,7 @@ class Component extends DcLite {
   // reproducing what we commanded, not by reading the device back.
   devSend(cmd) {
     const S = this.session && this.session.S;
+    this.settingSent(cmd);
     if (S && S.real && this.realdev) {
       this.realdev.send(cmd);
       if (this.session.log) this.session.log('tx', cmd);
@@ -871,39 +957,14 @@ class Component extends DcLite {
     }
   }
 
+  // To the clock when there is one. The text on DEVICE > CONFIG follows in any case.
+  toClock(line) { const S = this.session && this.session.S; if (S && S.real && this.realdev) this.devSend(line); else this.settingSent(line); }
+
   // Only real hardware is commanded; the sim's face is already updated by set2.
   devApply(patch) {
     const S = this.session && this.session.S;
     if (!(S && S.real && this.realdev)) return;
     for (const cmd of this.devCmdsFor(patch)) this.devSend(cmd);
-  }
-
-  // STAGE E — hardware sync. Mirror the emulator's config.txt onto a connected Mk IV.
-  // Each `key = value` line goes over serial through the SAME write-only protocol the
-  // twiddles use (devSend). This is command-authoritative and RUNTIME-ONLY: the firmware
-  // applies the setting live but never rewrites its config.txt (verified over serial —
-  // the file is the boot-time store, changed only by editing the USB drive). So Apply
-  // makes the physical clock *look* like the emulator immediately; to persist across a
-  // power-cycle, EXPORT the config.txt and drop it on the clock's drive.
-  // Returns the number of settings pushed (0 if no clock is attached).
-  mirrorConfigToDevice(txt) {
-    const S = this.session && this.session.S;
-    if (!(S && S.real && this.realdev)) return 0;
-    const lines = String(txt || '').split('\n').map((s) => s.trim())
-      // Drop zone_override from the raw mirror — a stale/foreign one would disagree with the app's
-      // own timezone. We re-append a fresh one below, recomputed from current app/emulator state.
-      .filter((s) => s && !s.startsWith('#') && !/^reboot\b/i.test(s) && !/^zone_override\b/i.test(s));
-    let n = 0;
-    for (const line of lines) { this.devSend(line); n++; }
-    const tz = this.emu && this.emu.tz ? this.emu.tz() : null;
-    const zone = tz && tz.utc ? 'Etc/UTC' : (tz && tz.zone) || null;
-    if (zone) { this.devSend('zone_override = ' + zone); n++; }
-    // Enabling modes over serial jumps the device through them, landing on the LAST enabled one.
-    // Re-assert the config's OWN last-enabled mode (NOT a hardcoded ISO) so the physical face lands
-    // on the mode the config actually selects — matching the emulator, instead of overriding it.
-    const modeLines = lines.filter((l) => /^MODE_[A-Z0-9_]+\s*=\s*(enabled|on|1|yes|true)\b/i.test(l));
-    if (modeLines.length) this.devSend(modeLines[modeLines.length - 1].split('=')[0].trim() + ' = enabled');
-    return n;
   }
 
   // Map an emulator state patch to the firmware config commands that reproduce it.
@@ -963,10 +1024,8 @@ class Component extends DcLite {
   // Brightness is a continuous slider — debounce the serial write so dragging it
   // doesn't flood the link; the local face updates every frame regardless.
   devBright(b) {
-    const S = this.session && this.session.S;
-    if (!(S && S.real && this.realdev)) return;
     clearTimeout(this._brTimer);
-    this._brTimer = setTimeout(() => this.devSend('brightness = ' + b.toFixed(3)), 200);
+    this._brTimer = setTimeout(() => this.toClock('brightness = ' + b.toFixed(3)), 200);
   }
 
   // LOCK = the firmware's manual override (config.brightness_override) holds the rail; UNLOCK hands
@@ -976,9 +1035,8 @@ class Component extends DcLite {
   toggleBrightLock() {
     const on = !this.state.brightLock;
     this.setState({ brightLock: on, brightSrc: 'slider' });
-    const S = this.session && this.session.S;
     if (on) this.devBright(this.state.brightness);
-    else { clearTimeout(this._brTimer); if (S && S.real && this.realdev) this.devSend('brightness = '); }
+    else { clearTimeout(this._brTimer); this.toClock('brightness = '); }
     this.emuBright(on ? this.state.brightness : -1);
     this.drawChart('dacCurve');
   }
@@ -2887,7 +2945,7 @@ class Component extends DcLite {
   // ---------- renderVals ----------
   renderVals() {
     return Object.assign({},
-      this.rvShell(), this.rvDisplay(), this.rvConnect(), this.rvSats(),
+      this.rvShell(), this.rvDisplay(), this.rvConnect(), this.rvConfig(), this.rvSats(),
       this.rvSignal(), this.rvPosition(), this.rvTiming(), this.rvGlobe(),
       this.rvWeather(), this.rvMonitor(), this.rvExport(), this.rvFirmware(), this.rvArchive(), this.rvSignalPath());
   }
@@ -3015,7 +3073,7 @@ class Component extends DcLite {
         + ';border:0;box-shadow:' + (on ? 'inset 0 -2px 0 var(--led)' : 'none')
         + ';color:' + (on ? 'var(--txt-hi)' : 'var(--txt2)') + ';cursor:pointer;white-space:nowrap';
     }
-    for (const r of ['EntryBg', 'FoldStage', 'TimeHalf', 'DateHalf', 'LinkWrap', 'LinkPlate', 'PinTop', 'PinBot', 'EntryTime', 'EntryDate', 'Hint', 'EntryCap', 'FloorShadow', 'DockSlot', 'HdrDate', 'HdrTime', 'Main', 'Drawer', 'DispWrap', 'DispBar', 'DispDateHalf', 'DispTimeHalf', 'DispDate', 'DispTime', 'DispLink', 'DispPinA', 'DispPinB', 'GammaCurve', 'TextInput', 'CdInput', 'LatIn', 'LonIn', 'EmuLat', 'EmuLon', 'EmuCfg', 'EmuCfgFile', 'Sky', 'Cn0elev', 'Cn0time', 'PosScatter', 'Dop', 'Cont', 'Phase', 'Stair', 'Ppmtemp', 'Adev', 'Globe', 'Map', 'MonLog', 'MonFilter', 'Cmd', 'ReviewCanvas', 'Datalink', 'Tol1In', 'Tol10In', 'Tol100In', 'DacPresetName']) {
+    for (const r of ['EntryBg', 'FoldStage', 'TimeHalf', 'DateHalf', 'LinkWrap', 'LinkPlate', 'PinTop', 'PinBot', 'EntryTime', 'EntryDate', 'Hint', 'EntryCap', 'FloorShadow', 'DockSlot', 'HdrDate', 'HdrTime', 'Main', 'Drawer', 'DispWrap', 'DispBar', 'DispDateHalf', 'DispTimeHalf', 'DispDate', 'DispTime', 'DispLink', 'DispPinA', 'DispPinB', 'GammaCurve', 'TextInput', 'CdInput', 'LatIn', 'LonIn', 'EmuLat', 'EmuLon', 'CfgFile', 'Sky', 'Cn0elev', 'Cn0time', 'PosScatter', 'Dop', 'Cont', 'Phase', 'Stair', 'Ppmtemp', 'Adev', 'Globe', 'Map', 'MonLog', 'MonFilter', 'Cmd', 'ReviewCanvas', 'Datalink', 'Tol1In', 'Tol10In', 'Tol100In', 'DacPresetName']) {
       out['ref' + r] = this.ref(r[0].toLowerCase() + r.slice(1));
     }
     return out;
@@ -3391,41 +3449,6 @@ class Component extends DcLite {
         });
       },
       // CUCKOO schedule segmented control (persisted)
-      // Emulator config.txt: APPLY through the real firmware parser + reboot; EXPORT/IMPORT a file.
-      // Stage E — when a real Mk IV is attached, APPLY also mirrors every setting onto the
-      // physical clock live over serial (runtime-only; see mirrorConfigToDevice).
-      emuCfgSync: (() => {
-        if (this._emuCfgNote) return this._emuCfgNote;
-        const S = this.session && this.session.S;
-        return (S && S.real && this.realdev)
-          ? 'APPLY ALSO SENDS THESE TO THE CLOCK (RAM ONLY). TO KEEP THEM, EXPORT TO THE CLOCK DRIVE.'
-          : 'EMULATOR ONLY. CONNECT A MK IV TO ALSO SEND APPLY TO THE CLOCK.';
-      })(),
-      onEmuCfgApply: () => {
-        if (!this.emu || !this.els.emuCfg) return;
-        const txt = this.els.emuCfg.value;
-        this.emu.applyConfig(txt);                    // reboot the emulator with the new config.txt
-        // config.txt is the source of truth: reflect the applied config back into the UI controls
-        // (toggles/selectors) via the one table, so editing the text drives the whole app, not just
-        // the emulator. syncFaces reconciles the face rendering with the new state.
-        this.setState(configToState(txt), () => this.syncFaces());
-        const n = this.mirrorConfigToDevice(txt);     // 0 if no clock attached
-        this._emuCfgNote = n
-          ? ('✓ SENT ' + n + ' SETTINGS TO THE CLOCK (RAM ONLY). EXPORT config.txt TO KEEP THEM.')
-          : '';
-        this.setState({ tick: this.state.tick });     // re-render the sync note
-      },
-      onEmuCfgExport: () => {
-        // The curated golden config.txt (every firmware option, annotated) with the CURRENT UI
-        // settings substituted in — drop straight on the CLOCK drive. Single source of truth.
-        const txt = stateToConfig(this.state);
-        const blob = new Blob([txt], { type: 'text/plain' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url; a.download = 'config.txt'; a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      },
-      onEmuCfgImport: () => { if (this.els.emuCfgFile) this.els.emuCfgFile.click(); },
       cbBrightLock: this.cb(st.brightLock), oBrightLock: () => this.toggleBrightLock(),
       brightLockNote: st.brightLock ? 'UNLOCK RESTORES AUTO (SENSOR)' : 'LOCK TO HOLD THIS VALUE ON THE CLOCK',
       gammaVal: st.gamma, gammaLabel: st.gamma.toFixed(2),
@@ -3536,6 +3559,7 @@ class Component extends DcLite {
     else {
       this.setLeft(true);
       if (S && S.real && this.realdev) this.realdev.disconnect();
+      this.editApp();
     }
     if (this.session) this.session.log('tx', 'CLOSE');
     this.setState({ linkLost: null, scenario: 'locked' }); this.syncFaces();
@@ -3560,6 +3584,7 @@ class Component extends DcLite {
     try {
       await this.realdev.connect({ quiet });
       clearTimeout(this._retry);
+      this.editClock(this.state.linkLost === 'lost');
       if (this.state.linkLost) this.setState({ linkLost: null });
       try { localStorage.setItem('pcc.realDeviceSeen', '1'); } catch (e) { /* private mode */ }
       this.restoreSkyHistory('real');   // reload/unplug continuity — a real sky only restores into a real session
@@ -3614,7 +3639,7 @@ class Component extends DcLite {
         // Which transport carries the real clock: 'bridge' (pccd) or 'serial' (Web Serial); null when none.
         const via = (conn && real && this.realdev && this.realdev.transport) ? this.realdev.transport() : null;
         // config.txt as adoptClockVolume left it (any route: pccd, a remembered drive, the picker).
-        const cfg = (conn && real && st.cfgName) ? this.cfgKeyCount(this._cfgOriginal) : 0;
+        const cfg = (conn && real && st.cfgName) ? this.cfgKeyCount(this.cfgEd.text) : 0;
         return {
           vLinkSt: conn ? (real ? 'live' : 'sim') : 'absent',
           vLinkV: conn ? '115200' : '—',
@@ -3692,25 +3717,6 @@ class Component extends DcLite {
       // accurate-init path — and it mostly happens by itself now (readClockDrive): through pccd when it
       // sees the drive, else a remembered handle; this button is the picker, or the one-click RE-OPEN.
       onReadConfig: () => this.readClockDrive(st.cfgReopen && !this.bridgeDrive() ? 'reopen' : 'pick'),
-      onCfgInput: () => { const t = this.els.cfgEditor ? this.els.cfgEditor.value : ''; const d = t !== (this._cfgOriginal || ''); if (d !== st.cfgDirty) this.setState({ cfgDirty: d }); },
-      onCfgRevert: () => { if (this.els.cfgEditor) this.els.cfgEditor.value = this._cfgOriginal || ''; this.setState({ cfgDirty: false }); },
-      onCfgWriteToggle: () => { const v = !st.cfgWrite; try { localStorage.setItem('pccweb.cfgWrite', v ? '1' : '0'); } catch (e) {} this.setState({ cfgWrite: v }); },
-      onCfgSave: async () => {
-        const t = this.els.cfgEditor && this.els.cfgEditor.value;
-        const viaBridge = this._cfgVia === 'bridge' && this.bridgeDrive();
-        if (!(this.cfgHandle || viaBridge) || t == null || !st.cfgWrite || !st.cfgDirty) return;
-        try {
-          if (viaBridge) await this.realdev.writeConfigBridge(t);
-          else await this.realdev.writeConfigFile(this.cfgHandle, t);
-          this._cfgOriginal = t;
-          if (this.session && this.session.log) this.session.log('tx', `[config] wrote ${st.cfgName} (${t.length} bytes) to the CLOCK drive` + (viaBridge ? ' via pccd' : ''));
-          this.setState({ cfgDirty: false });
-        } catch (e) {
-          if (this.session) this.session.log('tx', 'config write failed: ' + ((e && e.message) || e), true);
-        }
-      },
-      cbCfgWrite: this.cb(st.cfgWrite),
-      cfgHasFile: !!(this.cfgHandle || this._cfgVia === 'bridge'),
       cfgReadLabel: (st.cfgReopen && !this.bridgeDrive()) ? 'RE-OPEN CLOCK DRIVE' : 'READ CLOCK DRIVE',
       cfgDriveNote: this.cfgDriveNote(),
       // MENU OVERRIDES — the on-device menu edits recovered from SETTINGS.BIN (≥v0.0.5), with the
@@ -3719,46 +3725,23 @@ class Component extends DcLite {
       menuOvrRows: this._menuOvr ? [
         ...this._menuOvr.entries.map((e) => ({
           k: 'e' + e.id, label: e.label, value: e.value,
-          tag: e.wins ? (e.cfgHasIt ? 'OVERRIDES config.txt' : 'MENU-OWNED') : 'SUPERSEDED BY config.txt',
-          tagColor: e.wins ? 'var(--lock)' : 'var(--txt3)',
+          tag: e.wins ? (e.cfgHasIt ? 'OVERRIDES config.txt' : 'MENU ONLY') : 'config.txt OVERRIDES IT', st: e.wins ? 'live' : '',
         })),
         ...this._menuOvr.modes.map((m) => ({
           k: 'm' + m.ordinal, label: m.name.replace(/^MODE_/, '').replace(/_/g, ' '), value: m.on ? 'ENABLED' : 'DISABLED',
           tag: m.known === false ? 'NOT IN THIS FIRMWARE · IGNORED'
-            : m.wins ? (m.cfgHasIt ? 'OVERRIDES config.txt' : 'MENU-OWNED') : 'SUPERSEDED BY config.txt',
-          tagColor: m.wins ? 'var(--lock)' : 'var(--txt3)',
+            : m.wins ? (m.cfgHasIt ? 'OVERRIDES config.txt' : 'MENU ONLY') : 'config.txt OVERRIDES IT',
+          st: m.wins ? 'live' : '',
         })),
       ] : [],
-      menuOvrNote: this._menuOvr ? (this._menuOvr.perSetting
-        ? `Menu values apply. A config.txt line that changes takes its setting back · store gen ${this._menuOvr.gen}`
-        : this._menuOvr.stampOk
-        ? `Menu values apply. config.txt is unchanged since the menu edit · store gen ${this._menuOvr.gen}`
-        : `config.txt applies where both set a key. It was saved after the menu edit · store gen ${this._menuOvr.gen}`) : '',
-      // Transpose the on-device menu state into the config.txt editor as key = value lines. Existing
-      // lines for those keys are commented out and the block is APPENDED — the firmware parses top to
-      // bottom, last write wins, so the appended block is authoritative and the history stays visible.
-      // Saving then re-stamps config.txt's mtime, which is exactly right: config re-asserts these keys.
+      menuOvrNote: 'Puts the values that the clock uses into the text. SAVE TO CLOCK keeps them.',
+      // The choices of the clock's menu that stand, on their lines in the text. The list then shows what SAVE changes.
       onMenuOvrMerge: () => {
-        const p = this._menuOvrParsed, ovr = this._menuOvr, SB = this.SB;
-        if (!p || !ovr || !SB || !this.els.cfgEditor) return;
-        const kv = SB.menuToConfigLines(p, ovr);   // [key, value|null]; null = menu says AUTO → the key must be ABSENT (comment out only)
-        if (!kv.length) return;
-        const keys = new Set(kv.map(([k]) => k.toLowerCase()));
-        const lines = this.els.cfgEditor.value.split(/\r?\n/).map((ln) => {
-          const mm = ln.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/);   // uncommented definitions only
-          return (mm && keys.has(mm[1].toLowerCase())) ? '#' + ln : ln;
-        });
-        while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-        if (lines.length) lines.push('', '');   // spacer only when there is existing content above
-        lines.push('## as set in the on-device menu — transposed by PCC');
-        for (const [k, v] of kv) lines.push(v == null ? `# ${k}: AUTO in the menu — key left unset` : `${k} = ${v}`);
-        lines.push('');
-        this.els.cfgEditor.value = lines.join('\n');
-        if (this.session && this.session.log) this.session.log('tx', `[config] ${kv.length} menu value${kv.length === 1 ? '' : 's'} added to the editor. SAVE TO CLOCK to write.`);
-        this.setState({ cfgDirty: this.els.cfgEditor.value !== (this._cfgOriginal || '') });
+        const p = this._menuOvrParsed, ovr = this._menuOvr;
+        if (!p || !ovr || !this.SB) return;
+        this.cfgEd.edit(setLines(this.cfgEd.text, this.SB.menuToConfigLines(p, ovr, true)));
+        this.fillCfgEditor(); this.setState({ cfgSaid: '' });
       },
-      cfgSaveDisabled: !(st.cfgDirty && st.cfgWrite && (this.cfgHandle || (this._cfgVia === 'bridge' && this.bridgeDrive()))),
-      cfgSaveStyle: this.btn(false, !(st.cfgDirty && st.cfgWrite && (this.cfgHandle || (this._cfgVia === 'bridge' && this.bridgeDrive())))),
       // Readable when something can read it: the picker (Chromium) or pccd's view of the drive (any browser).
       readCfgDisabled: this.appMode() === 'standby' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window))),
       readCfgStyle: this.btn(false, this.appMode() === 'standby' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window)))),
@@ -4219,13 +4202,14 @@ class Component extends DcLite {
     this.applyDeviceConfig(r.cfg);
     this._menuOvr = ovr;                                // panel model (not serialisable state)
     this._menuOvrParsed = parsedKeep;                   // raw SETTINGS.BIN fields for the transpose
-    this.cfgHandle = r.fh || null; this._cfgVia = r.via || 'picker'; this._cfgOriginal = r.text; // handle/original are not serialisable state
-    if (this.els.cfgEditor) this.els.cfgEditor.value = r.text;
+    this.cfgHandle = r.fh || null; this._cfgVia = r.via || 'picker'; this._cfgRead = { text: r.text, version: r.version || null };
+    this.cfgEd.load(r.text, 'clock', ovr && parsedKeep ? this.SB.menuToConfigLines(parsedKeep, ovr, true) : [], true);
+    this.fillCfgEditor();
     const en = Object.values(r.cfg.modes || {}).filter(Boolean).length;
     const ovrN = ovr ? ovr.entries.length + ovr.modes.filter((m) => m.known !== false).length : 0;
     const how = r.via === 'bridge' ? 'via pccd' : r.via === 'remembered' ? 'remembered drive' : 'picked';
     if (this.session.log) this.session.log('rx', `[config] ${r.name} (${how}): colon=${r.cfg.colon || '?'} · ${en} modes enabled${ovrN ? ` · ${ovrN} menu override${ovrN === 1 ? '' : 's'} merged (SETTINGS.BIN gen ${ovr.gen})` : (r.settings ? ' · SETTINGS.BIN: no menu edits stored' : '')} — applied to face`);
-    this.setState({ cfgName: r.name, cfgDirty: false, cfgReopen: false, cfgNote: '' });
+    this.setState({ cfgName: r.name, cfgReopen: false, cfgNote: '' });
   }
 
   // ---- flight-recorder archive (pccd /history, else the browser log) ------------------------------

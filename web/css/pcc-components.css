@@ -399,3 +399,19 @@
 /* A button that erases: the none (orange) accent, as the old CLEAR LOG wore it inline. */
 .btn--danger { color: var(--none); border-color: var(--none); }
 .btn--danger:hover { color: var(--none); border-color: var(--none); background: var(--led-fill); }
+
+/* ---- the change list -------------------------------------------------------
+   What a button is about to change, before it does: the key, its value now, the
+   new one, and a note. DEVICE > CONFIG uses it for SEND and SAVE, and for the
+   choices made on the clock's own menu. */
+.chg { max-height: 236px; overflow: auto; margin-top: var(--sp-1); }
+.chg__row { display: grid; grid-template-columns: minmax(130px, 190px) 1fr auto; gap: var(--sp-3); align-items: baseline;
+  padding: 3px 0; font-family: var(--mono); font-size: var(--fs-data-sm); }
+.chg__row + .chg__row { border-top: 1px solid var(--line-soft); }
+.chg__k { color: var(--txt2); overflow-wrap: anywhere; }
+.chg__v { color: var(--txt-hi); overflow-wrap: anywhere; }
+.chg__was { color: var(--txt3); }
+.chg__n { font-size: var(--fs-nano); letter-spacing: var(--ls-micro); color: var(--txt3); }
+.chg__n[data-state="live"] { color: var(--lock); }
+.chg__acts { margin-top: var(--sp-2); }
+.cfgtext { width: 100%; height: 320px; resize: vertical; padding: 10px; line-height: 1.55; white-space: pre; overflow: auto; }

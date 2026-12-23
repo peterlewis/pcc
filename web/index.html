@@ -8,7 +8,7 @@
 <meta name="description" content="Precision Clock Mk IV companion — emulator, GNSS sky, and GPS timing analytics. Static, offline-capable.">
 <link rel="stylesheet" href="css/base.css?v=96">
 <link rel="stylesheet" href="css/pcc-tokens.css?v=5">
-<link rel="stylesheet" href="css/pcc-components.css?v=14">
+<link rel="stylesheet" href="css/pcc-components.css?v=15">
 </head>
 <body>
 <div id="root">
@@ -478,64 +478,60 @@
         <sc-if value="{{sec_devconfig}}" hint-placeholder-val="{{false}}">
           <div data-screen-label="devconfig" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;max-width:1000px">
             <section class="mod">
-              <div style="display:flex;align-items:center;justify-content:space-between;height:27px;padding:0 11px;background:var(--strip);border-bottom:1px solid var(--line)">
-                <span class="lbl">config.txt — DEVICE USB VOLUME</span>
-                <span class="meta meta--wide">{{cfgName}}</span>
+              <div class="mod__strip">
+                <span class="lbl mod__stat--case">{{cfgTitle}}</span>
+                <span class="mod__stat mod__stat--case" data-state="{{cfgStatSt}}">{{cfgStat}}</span>
               </div>
-              <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:10px">
-                <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-                  <button onClick="{{onReadConfig}}" disabled="{{readCfgDisabled}}" style="{{readCfgStyle}}">{{cfgReadLabel}}</button>
-                  <button onClick="{{onCfgWriteToggle}}" class="cbtn"><span style="{{cbCfgWrite}}"></span>ALLOW WRITE-BACK</button>
-                  <span class="meta meta--wide">{{cfgDriveNote}}</span>
-                  <span class="spacer"></span>
-                  <sc-if value="{{cfgDirty}}" hint-placeholder-val="{{false}}"><span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.1em;color:var(--beta);background:var(--beta-fill);border:1px solid var(--beta);border-radius:var(--r-1);padding:2px 7px">UNSAVED CHANGES</span></sc-if>
-                </div>
+              <div class="mod__field mod__field--col">
+                <sc-if value="{{cfgOfClock}}" hint-placeholder-val="{{false}}">
+                  <div class="ctl">
+                    <button class="btn" onClick="{{onReadConfig}}" disabled="{{readCfgDisabled}}">{{cfgReadLabel}}</button>
+                    <button onClick="{{onCfgWriteToggle}}" class="cbtn"><span style="{{cbCfgWrite}}"></span>ALLOW SAVE TO CLOCK</button>
+                    <span class="meta meta--wide">{{cfgDriveNote}}</span>
+                  </div>
+                </sc-if>
                 <sc-if value="{{menuOvrOn}}" hint-placeholder-val="{{false}}">
-                  <div style="border:1px solid var(--line2);background:var(--well)">
-                    <div style="display:flex;align-items:center;justify-content:space-between;height:24px;padding:0 10px;border-bottom:1px solid var(--line)">
-                      <span style="font-family:var(--mono);font-size:var(--fs-micro);letter-spacing:var(--ls-micro);color:var(--txt2)">AS SET IN MENU · SETTINGS.BIN</span>
-                    </div>
-                    <div style="padding:8px 10px;display:flex;flex-direction:column;gap:2px">
-                      <sc-for list="{{menuOvrRows}}" as="o">
-                        <div style="display:grid;grid-template-columns:118px 1fr auto;gap:10px;align-items:baseline;font-family:var(--mono);font-size:var(--fs-data-sm);padding:2px 0">
-                          <span style="color:var(--txt3);font-size:var(--fs-micro);letter-spacing:.08em">{{o.label}}</span>
-                          <span style="color:var(--txt)">{{o.value}}</span>
-                          <span style="font-size:var(--fs-meta);letter-spacing:.08em;color:{{o.tagColor}}">{{o.tag}}</span>
-                        </div>
-                      </sc-for>
-                      <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2);line-height:var(--lh-body);margin-top:6px">{{menuOvrNote}}</span>
-                      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px">
-                        <button onClick="{{onMenuOvrMerge}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">MERGE INTO config.txt</button>
-                        <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2);line-height:var(--lh-body)">Adds these values to the editor. Then click SAVE TO CLOCK.</span>
+                  <div class="well">
+                    <span class="lbl lbl--micro">SET ON THE CLOCK'S OWN MENU</span>
+                    <sc-for list="{{menuOvrRows}}" as="o">
+                      <div class="chg__row">
+                        <span class="chg__k">{{o.label}}</span>
+                        <span class="chg__v">{{o.value}}</span>
+                        <span class="chg__n" data-state="{{o.st}}">{{o.tag}}</span>
                       </div>
+                    </sc-for>
+                    <div class="ctl chg__acts">
+                      <button class="btn" onClick="{{onMenuOvrMerge}}">MERGE INTO config.txt</button>
+                      <span class="mod__legend">{{menuOvrNote}}</span>
                     </div>
                   </div>
                 </sc-if>
-                <textarea ref="{{refCfgEditor}}" onInput="{{onCfgInput}}" spellCheck="false" placeholder="config.txt loads from the CLOCK drive. If it does not, click READ CLOCK DRIVE." style="width:100%;height:320px;resize:vertical;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:10px;line-height:1.55;white-space:pre;overflow:auto"></textarea>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <button onClick="{{onCfgSave}}" disabled="{{cfgSaveDisabled}}" style="{{cfgSaveStyle}}">SAVE TO CLOCK</button>
-                  <button onClick="{{onCfgRevert}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--line2);color:var(--txt2);cursor:pointer" style-hover="border-color:var(--txt3);color:var(--txt)">REVERT</button>
-                  <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2);line-height:var(--lh-body)">The clock reads config.txt at boot. After SAVE, re-plug or reboot the clock.</span>
+                <textarea ref="{{refCfgEditor}}" onInput="{{onCfgInput}}" class="inp cfgtext" spellcheck="false" aria-label="config.txt"></textarea>
+                <sc-if value="{{cfgListOn}}" hint-placeholder-val="{{false}}">
+                  <div class="well">
+                    <span class="lbl lbl--micro">{{cfgListTitle}}</span>
+                    <div class="chg">
+                      <sc-for list="{{cfgList}}" as="c">
+                        <div class="chg__row">
+                          <span class="chg__k">{{c.key}}</span>
+                          <span class="chg__v"><span class="chg__was">{{c.from}}</span> → {{c.to}}</span>
+                          <span class="chg__n">{{c.note}}</span>
+                        </div>
+                      </sc-for>
+                    </div>
+                  </div>
+                </sc-if>
+                <div class="ctl">
+                  <button class="btn btn--primary" onClick="{{onCfgSend}}" disabled="{{cfgSendOff}}">{{cfgSendLabel}}</button>
+                  <sc-if value="{{cfgOfClock}}" hint-placeholder-val="{{false}}"><button class="btn" onClick="{{onCfgSave}}" disabled="{{cfgSaveDisabled}}">SAVE TO CLOCK</button></sc-if>
+                  <button class="btn" onClick="{{onCfgRevert}}" disabled="{{cfgRevertOff}}">REVERT</button>
+                  <span class="spacer"></span>
+                  <button class="btn" onClick="{{onCfgImport}}">IMPORT</button>
+                  <button class="btn" onClick="{{onCfgExport}}">EXPORT</button>
+                  <input ref="{{refCfgFile}}" type="file" accept=".txt,text/plain" style="display:none">
                 </div>
               </div>
-            </section>
-
-            <section class="mod">
-              <div style="display:flex;align-items:center;gap:9px;height:27px;padding:0 11px;background:var(--strip);border-bottom:1px solid var(--line)">
-                <span class="lbl">EMULATOR config.txt · FIRMWARE PARSER</span>
-                <span class="badge">BETA</span>
-              </div>
-              <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:10px">
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <button onClick="{{onEmuCfgApply}}" style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.06em;color:var(--face-led,#ff3b2e);background:transparent;border:1px solid var(--face-led,#ff3b2e);border-radius:var(--r-1);padding:7px 14px;cursor:pointer">APPLY &amp; REBOOT</button>
-                  <button onClick="{{onEmuCfgExport}}" style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.06em;color:var(--txt);background:var(--well);border:1px solid var(--line2);padding:7px 12px;cursor:pointer">EXPORT config.txt</button>
-                  <button onClick="{{onEmuCfgImport}}" style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.06em;color:var(--txt);background:var(--well);border:1px solid var(--line2);padding:7px 12px;cursor:pointer">IMPORT config.txt</button>
-                  <input ref="{{refEmuCfgFile}}" type="file" accept=".txt,text/plain" style="display:none">
-                </div>
-                <textarea ref="{{refEmuCfg}}" spellCheck="false" style="width:100%;height:240px;resize:vertical;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:10px;line-height:1.55;white-space:pre;overflow:auto"></textarea>
-                <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.05em;color:var(--txt3);line-height:1.6">APPLY parses each line and reboots the emulator. IMPORT loads a clock's config.txt.</span>
-                <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.05em;color:var(--txt2);line-height:1.6;border-left:2px solid var(--face-led,#ff3b2e);padding-left:9px">{{emuCfgSync}}</span>
-              </div>
+              <div class="mod__legend">{{cfgSaid}}</div>
             </section>
           </div>
         </sc-if>
@@ -1946,6 +1942,6 @@
   </div>
 </div>
 </div>
-<script type="module" src="js/app-controller.js?v=303"></script>
+<script type="module" src="js/app-controller.js?v=304"></script>
 </body>
 </html>

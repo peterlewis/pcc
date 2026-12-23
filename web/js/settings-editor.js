@@ -1,0 +1,123 @@
+// settings-editor.js: the text of config.txt in the app, and what sending it or saving it would change.
+//
+// Three things are kept apart: what the clock runs (its file, the choices of its own menu that stand, and
+// what this app has sent), what the file on its drive holds, and the text in the editor. SEND is the
+// difference to the first, SAVE the difference to the second. No page and no clock in here.
+import { changes, commandsFor, effective, isSetting, meaning, readSettings, running, setLines } from './clock-settings.js?v=1';
+
+// Shown for a moment, or asked for by the app itself: these come and go without being the clock's settings.
+const PASSING = /^(text|countdown_to|mode_(text|countdown|standby|satview|displaytest|vbat|ttff|firmware_crc|debug_\w+)|nmea|pps|brightness_report)$/;
+const lower = (s) => s.toLowerCase();
+
+export class SettingsEditor {
+    constructor(text = '') { this.load(text, 'app'); }
+
+    /// Start from a text. `from` is 'clock' (its config.txt; `menuLines` are the choices of its menu that
+    /// stand), 'app' (what the emulator runs) or 'unread' (a clock whose settings are not known: the text is
+    /// only a form to fill in). With `keep` this is the same visit going on: what was sent still runs, and
+    /// edited settings go onto the new text. A text with other edits (a comment) stays whole.
+    load(text, from = 'clock', menuLines = [], keep = false) {
+        const before = this._file, base = before ?? this._start, edited = keep && this.edited;
+        const lines = edited ? changes(base, this.text).map((e) => [e.key, e.to]) : [];
+        const whole = edited && before != null && setLines(base, lines) !== this.text;
+        if (!keep) this._sent = new Map();
+        this.from = from;
+        this._menu = menuLines;
+        this._start = String(text);
+        this._file = from === 'clock' ? this._start : null;
+        this._runs = from === 'unread' ? null : readSettings(running(this._start, menuLines));
+        let start = this._start;
+        if (this._runs) for (const s of this._sent.values()) {
+            if (this._start !== before && this._runs.has(lower(s.key))) continue;  // the clock has read the new file, and that names the key
+            put(this._runs, s.key, s.value);
+            if (before == null) start = lay(start, s.key, s.value);
+        }
+        if (!whole) this.text = setLines(start, lines);
+    }
+
+    /// The text as edited. A text box has \n alone, so the line ends of the file go back in.
+    edit(text) {
+        const base = this._file ?? this._start, plain = (t) => String(t).replace(/\r\n/g, '\n'), now = plain(text);
+        this.text = now === plain(base) ? base : base.includes('\r\n') ? now.replace(/\n/g, '\r\n') : now;
+    }
+    /// The connection went, and with it what is known about the clock: a restart may have undone what was sent.
+    unread() { this.from = 'unread'; this._runs = null; this._sent.clear(); if (this._file != null) this._start = this._file; }
+    /// Back to the file, or to the text that the emulator runs.
+    revert() { this.text = this._file ?? this._start; }
+    /// The text differs from the file (or from where it started), be it by a comment.
+    get edited() { return this.text !== (this._file ?? this._start); }
+
+    /// The settings that run (as far as they are known), as plain lines.
+    get runningText() { return [...(this._runs || readSettings(this.text)).values()].map((s) => `${s.key} = ${s.value}`).join('\n'); }
+
+    /// What SEND changes on the clock: [{ key, from, to, fileOnly }]. null is "not set". `from` is undefined
+    /// when the clock's settings are not known. fileOnly: a serial line cannot make this change.
+    rows() {
+        const edits = changes(this._start, this.text);
+        let list = edits.map((e) => ({ key: e.key, from: undefined, to: e.to }));
+        if (this._runs) {
+            const want = new Map(this._runs);
+            for (const e of edits) put(want, e.key, e.to);
+            list = changes(this._runs, want);
+        }
+        return list.map((r) => ({ ...r, fileOnly: commandsFor([r]).needFile.length > 0 }));
+    }
+    /// What SAVE changes in config.txt: [{ key, from, to }], empty without a file.
+    fileRows() { return this._file == null ? [] : changes(this._file, this.text); }
+
+    /// Both together, for the page: [{ key, from, to, on }]. `on` says where the change goes: 'both', 'send'
+    /// (the file has it already), 'save' (the clock has it already) or 'file' (serial cannot make it).
+    list() {
+        const out = new Map(this.fileRows().map((r) => [r.key, { ...r, on: 'save' }]));
+        for (const { fileOnly, ...r } of this.rows()) out.set(r.key, { ...r, on: fileOnly ? 'file' : this._file == null || out.has(r.key) ? 'both' : 'send' });
+        return [...out.values()];
+    }
+
+    /// SEND: the serial lines, and the keys that only config.txt can change. From now on the clock runs them.
+    apply() {
+        const rows = this.rows(), out = commandsFor(rows);
+        for (const r of rows) if (!r.fileOnly) this._note(r.key, r.to);
+        this._start = this.text;
+        return out;
+    }
+
+    /// Another control, or a typed command, sent this line. The clock runs it, and the text follows, so SAVE
+    /// can keep it. Returns true when the text changed.
+    sent(line) {
+        const m = /^\s*([^=\s]+)\s*=\s*(.*?)\s*$/.exec(String(line));
+        if (!m || !isSetting(m[1]) || PASSING.test(lower(m[1]))) return false;
+        const [, key, value] = m, before = this.text;
+        this._note(key, value);
+        this.text = lay(this.text, key, value);
+        this._start = lay(this._start, key, value);
+        return this.text !== before;
+    }
+    _note(key, value) {
+        this._sent.set(lower(key), { key, value });
+        if (this._runs) put(this._runs, key, value);
+    }
+
+    /// SAVE went well. The clock reads the file again at once: a line that changed takes its setting back
+    /// from the clock's menu, and the other choices of the menu stand.
+    saved() {
+        const changed = new Set(this.fileRows().map((r) => lower(r.key)));
+        this.load(this.text, 'clock', this._menu.filter(([key]) => !changed.has(lower(key))));
+    }
+}
+
+/// A value for the page. undefined: not known. null: no line sets the key.
+export function valueText(key, value) {
+    if (value === undefined) return '?';
+    if (!value && /^(brightness|zone_override)$/i.test(key)) return 'AUTO';
+    return value == null ? 'DEFAULT' : value === '' ? '(EMPTY)' : value;
+}
+
+// The text with this value in force: as it is, when it says the same already.
+function lay(text, key, value) {
+    return Object.is(effective(readSettings(text), key), meaning(key, value)) ? text : setLines(text, [[key, value === '' ? null : value]]);
+}
+
+function put(settings, key, value) {
+    if (value == null) settings.delete(lower(key));
+    else settings.set(lower(key), { key, value });
+}

@@ -27,6 +27,8 @@ export const POWER_ON = Object.freeze({
     Tolerance_time_1ms: '1000', Tolerance_time_10ms: '10000', Tolerance_time_100ms: '100000', MATRIX_FREQUENCY: null,
 });
 const OWN = new Map(Object.entries(POWER_ON).map(([key, value]) => [key.toLowerCase(), { key, value }]));
+/// Is this a key that a config.txt can set?
+export const isSetting = (key) => OWN.has(key.toLowerCase());
 const isSwitch = new Set([...MODES, ...SWITCHES].map((k) => k.toLowerCase()));
 
 // Commands for the serial port. In a file they do nothing, so they are no settings.
@@ -103,9 +105,9 @@ export function readSettings(text) {
 }
 
 const asSettings = (x) => (x instanceof Map ? x : readSettings(x));
-// What a key means in these settings: its line, else the power-on value.
-function effective(settings, k) {
-    const own = OWN.get(k), s = settings.get(k);
+/// What a key means in these settings: its line, else the power-on value.
+export function effective(settings, key) {
+    const k = key.toLowerCase(), own = OWN.get(k), s = settings.get(k);
     return s ? meaning(k, s.value) : own && own.value != null ? meaning(k, own.value) : undefined;
 }
 

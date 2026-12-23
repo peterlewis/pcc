@@ -12,7 +12,7 @@
 //
 // Chromium only (Web Serial). Gate the connect button on isSupported().
 
-import { Clock, BridgeClock } from './serial.js?v=26';
+import { Clock, BridgeClock } from './serial.js?v=27';
 import { ClockSession } from './clock-session.js?v=1';
 import { parseGGA, parseRMC, parseGSA, GSVBuffer } from './nmea.js?v=3';
 import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms } from './ppsts.js?v=15';
@@ -850,19 +850,28 @@ export function createRealDevice(session, opts = {}) {
             const text = new TextDecoder().decode(cfg.bytes);
             let settings = null;
             try { const sb = await BridgeClock.driveRead('SETTINGS.BIN'); if (sb) settings = sb.bytes; } catch (e) { /* stock firmware: none */ }
-            return { name: 'config.txt', cfg: parseDeviceConfig(text), text, fh: null, mtime: cfg.mtime, settings, via: 'bridge' };
+            return { name: 'config.txt', cfg: parseDeviceConfig(text), text, fh: null, mtime: cfg.mtime, version: cfg.version, settings, via: 'bridge' };
         },
         /// Rewrite config.txt on the clock's drive through pccd (origin-gated there; temp file + rename on disk).
-        async writeConfigBridge(text) { return BridgeClock.driveWrite('config.txt', text); },
+        /// `was` is what was read: { text, version }. Rejects with `.changed` when the file is not that any more
+        /// (the clock's own menu writes it too). Resolves the new version.
+        async writeConfigBridge(text, was) {
+            if (!was.version) {                       // an older pccd cannot compare: look first
+                const now = await BridgeClock.driveRead('config.txt');
+                if (now && new TextDecoder().decode(now.bytes) !== was.text) throw Object.assign(new Error('config.txt changed on the drive since it was read'), { changed: true });
+            }
+            return (await BridgeClock.driveWrite('config.txt', text, was.version)).version || null;
+        },
 
         /// Write edited text back to a config.txt file handle (from readConfigFile). Re-checks
-        /// readwrite permission (may re-prompt), then truncates + writes. User-gesture + gated.
-        async writeConfigFile(fh, text) {
+        /// readwrite permission (may re-prompt), then truncates + writes. User-gesture + gated. `was` as above.
+        async writeConfigFile(fh, text, was) {
             if (!fh || !fh.createWritable) throw new Error('No writable file handle. Read config.txt first.');
             const opt = { mode: 'readwrite' };
             let perm = await fh.queryPermission(opt);
             if (perm !== 'granted') perm = await fh.requestPermission(opt);
             if (perm !== 'granted') throw new Error('Write permission denied');
+            if (await (await fh.getFile()).text() !== was.text) throw Object.assign(new Error('config.txt changed on the drive since it was read'), { changed: true });
             const w = await fh.createWritable();
             await w.write(text);
             await w.close();

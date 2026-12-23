@@ -207,11 +207,16 @@ export function winningOverrides(parsed, cfgText, cfgMtimeMs, modeName) {
 /// firmware has (a stored bit past its last mode has no config.txt key and is left out). A null
 /// value means the menu holds AUTO brightness, which config.txt spells by leaving the key out. Values
 /// are in config.txt's own units — BRIGHT is stored as the rail (0 brightest), and `brightness = N` is
-/// read inverted, so the line carries 4095 - N.
-export function menuToConfigLines(parsed, ovr) {
+/// read inverted, so the line carries 4095 - N. With `standing`, only the choices that the clock runs: the
+/// ones config.txt does not beat.
+export function menuToConfigLines(parsed, ovr, standing = false) {
   if (!parsed || !parsed.found) return [];
   const f = parsed.fields;
-  const has = (id) => { const k = KIDS.find((x) => x.id === id); return !!(k && (parsed.simpleMask & (1 << k.kid))); };
+  const has = (id) => {
+    const k = KIDS.find((x) => x.id === id);
+    if (!k || !(parsed.simpleMask & (1 << k.kid))) return false;
+    return !standing || !!(ovr && ovr.entries.some((e) => e.id === id && e.wins));
+  };
   const kv = [];
   if (has('brightness')) kv.push(['brightness', f.brightness < 0 ? null : String(4095 - f.brightness)]);
   if (has('colon')) kv.push(['colon_mode', COLON_NAMES[f.colon] || 'slowfade']);
@@ -227,6 +232,6 @@ export function menuToConfigLines(parsed, ovr) {
   if (has('brit')) kv.push(['brightness_report', f.brit ? 'on' : 'off']);
   if (has('freqHold')) kv.push(['freq_hold', f.freqHold ? 'on' : 'off']);
   if (has('watchdog')) kv.push(['watchdog', f.watchdog ? 'on' : 'off']);
-  for (const m of (ovr ? ovr.modes : [])) if (m.known && m.name.startsWith('MODE_')) kv.push([m.name, m.on ? 'on' : 'off']);   // never a `MODE #34` line
+  for (const m of (ovr ? ovr.modes : [])) if (m.known && m.name.startsWith('MODE_') && (!standing || m.wins)) kv.push([m.name, m.on ? 'on' : 'off']);   // never a `MODE #34` line
   return kv;
 }
