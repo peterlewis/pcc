@@ -24,8 +24,7 @@
 //
 // Build:  make            (clang/gcc; IOKit + CoreFoundation on macOS, no dependencies on Linux)
 // Run:    ./pccd [-d /dev/...] [-p 4192] [-s /var/run/chrony.pcc.sock] [-o secs] [-n] [-v]
-//           -d  serial device (default: first /dev/cu.usbmodem* on macOS,
-//               /dev/serial/by-id/*STM32* then /dev/ttyACM* on Linux)
+//           -d  serial device (default: the clock's own port, found by its USB IDs)
 //           -p  HTTP/WebSocket port on 127.0.0.1 (default 4192)
 //           -s  chrony SOCK path (default /var/run/chrony.pcc.sock; skipped if absent)
 //           -w  serve the PCC web app from this dir at http://localhost:<port> (same-origin bridge;
@@ -88,6 +87,7 @@
 #ifdef __APPLE__
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOCFPlugIn.h>
+#include <IOKit/serial/IOSerialKeys.h>
 #include <IOKit/usb/IOUSBLib.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach_time.h>
@@ -159,21 +159,69 @@ static double wall_of_mono_ns(double mono_ns){
   return wall_now + (mono_ns - now_mono_ns())*1e-9;
 }
 
+// ---- which USB device is it ------------------------------------------------------------------------
+// The clock's port, its drive and its frame counter are found by the USB device they belong to. Names prove
+// nothing: any STM32 board has a modem port, and any disk can be called CLOCK.
+#define CLOCK_VID 0x0483                     // the firmware's USB IDs (usbd_desc.c): ST's, for a composite device
+#define CLOCK_PID 0x5741
+typedef struct { char path[256]; long vid, pid, loc; } Port;   // a USB serial port; loc = the device's place on the bus (macOS)
+#ifdef __APPLE__
+static long usb_prop(io_service_t s, CFStringRef key){         // of s itself, or of the nearest device above it; -1 = none
+  long v=-1; CFTypeRef p=IORegistryEntrySearchCFProperty(s,kIOServicePlane,key,kCFAllocatorDefault,kIORegistryIterateRecursively|kIORegistryIterateParents);
+  if (p){ if (CFGetTypeID(p)==CFNumberGetTypeID()) CFNumberGetValue(p,kCFNumberLongType,&v); CFRelease(p); }
+  return v;
+}
+static int serial_ports(Port *out, int max){
+  io_iterator_t it; io_service_t s; int k=0;
+  if (IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching(kIOSerialBSDServiceValue),&it)!=kIOReturnSuccess) return 0;
+  while ((s=IOIteratorNext(it))){
+    CFTypeRef p=IORegistryEntryCreateCFProperty(s,CFSTR(kIOCalloutDeviceKey),kCFAllocatorDefault,0);
+    if (p && k<max && CFGetTypeID(p)==CFStringGetTypeID() && CFStringGetCString(p,out[k].path,sizeof out[k].path,kCFStringEncodingUTF8)){
+      out[k].vid=usb_prop(s,CFSTR("idVendor")); out[k].pid=usb_prop(s,CFSTR("idProduct")); out[k].loc=usb_prop(s,CFSTR("locationID"));
+      if (out[k].vid>=0) k++; }
+    if (p) CFRelease(p);
+    IOObjectRelease(s);
+  }
+  IOObjectRelease(it); return k;
+}
+#else
+static long sys_hex(const char *dir, const char *name){
+  char p[4200], b[16]=""; snprintf(p,sizeof p,"%s/%s",dir,name);
+  FILE *f=fopen(p,"r"); if (!f) return -1;
+  char *got=fgets(b,sizeof b,f); fclose(f); return got ? strtol(b,NULL,16) : -1;
+}
+static int sys_usb(const char *entry, long *vid, long *pid){   // an entry in /sys -> its place in the device tree -> the USB device above it
+  char p[4096]; if (!realpath(entry,p)) return 0;
+  for (char *e; (e=strrchr(p,'/')) && e>p; *e=0) if ((*vid=sys_hex(p,"idVendor"))>=0){ *pid=sys_hex(p,"idProduct"); return 1; }
+  return 0;
+}
+static int serial_ports(Port *out, int max){
+  DIR *d=opendir("/dev"); if (!d) return 0;
+  struct dirent *e; int k=0;
+  while (k<max && (e=readdir(d))){
+    if (strncmp(e->d_name,"ttyACM",6) || strlen(e->d_name)>200) continue;
+    char sys[300]; snprintf(sys,sizeof sys,"/sys/class/tty/%.200s/device",e->d_name);
+    snprintf(out[k].path,sizeof out[k].path,"/dev/%.200s",e->d_name); out[k].loc=-1;
+    if (sys_usb(sys,&out[k].vid,&out[k].pid)) k++; }
+  closedir(d); return k;
+}
+#endif
+
 // ---- USB bus frame clock --------------------------------------------------------------------------
 // macOS: IOKit places a named SOF frame on the host clock in hardware (lifted from the proven
 // harness). Linux: no userspace equivalent exists (usbfs has no frame-time ioctl) — stubs keep the
 // call sites identical and the main loop falls back to arrival timestamping.
 #ifdef __APPLE__
 static IOUSBDeviceInterface500 **g_usb = NULL;
-static int usb_open(long wantV, long wantP){
+// Open the frame counter of the device at `loc`, the one the serial port belongs to: each controller counts
+// on its own. A port that is not on USB (a relay) has no place on the bus; then it is the clock's, by its IDs.
+static int usb_open(long loc){
   io_iterator_t it;
   if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOUSBDeviceClassName), &it)!=kIOReturnSuccess) return -1;
   io_service_t dev;
   while ((dev = IOIteratorNext(it))){
-    UInt16 dv=0,dp=0; CFTypeRef v,p;
-    if ((v=IORegistryEntryCreateCFProperty(dev,CFSTR("idVendor"), kCFAllocatorDefault,0))){ CFNumberGetValue(v,kCFNumberSInt16Type,&dv); CFRelease(v);}
-    if ((p=IORegistryEntryCreateCFProperty(dev,CFSTR("idProduct"),kCFAllocatorDefault,0))){ CFNumberGetValue(p,kCFNumberSInt16Type,&dp); CFRelease(p);}
-    if (wantV>=0 && (dv!=wantV || (wantP>=0 && dp!=wantP))){ IOObjectRelease(dev); continue; }
+    int it_is = loc>=0 ? usb_prop(dev,CFSTR("locationID"))==loc : usb_prop(dev,CFSTR("idVendor"))==CLOCK_VID && usb_prop(dev,CFSTR("idProduct"))==CLOCK_PID;
+    if (!it_is){ IOObjectRelease(dev); continue; }
     IOCFPlugInInterface **pi=NULL; SInt32 sc;
     if (IOCreatePlugInInterfaceForService(dev,kIOUSBDeviceUserClientTypeID,kIOCFPlugInInterfaceID,&pi,&sc)==kIOReturnSuccess && pi){
       (*pi)->QueryInterface(pi, CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID500),(LPVOID*)&g_usb);
@@ -243,7 +291,7 @@ static int usb_frame(uint64_t *frame, double *host_mono_ns){
 // while the daemon owns the tty).
 static int frame_probe(void){
   init_mono();
-  if (usb_open(0x0483,-1)!=0){ fprintf(stderr,"[pccd] frame probe: no STM32 USB device found\n"); return 1; }
+  if (usb_open(-1)!=0){ fprintf(stderr,"[pccd] frame probe: no clock found on USB\n"); return 1; }
   fprintf(stderr,"[pccd] frame probe — microframe edge-hunt vs GetBusFrameNumberWithTime:\n");
   fprintf(stderr,"  (delta = edge-hunt anchor minus WithTime anchor for the same frame timeline;\n"
                  "   a stable delta means both clocks agree, its scatter shows which is cleaner)\n");
@@ -270,7 +318,7 @@ static int frame_probe(void){
   return 0;
 }
 #else
-static int  usb_open(long wantV, long wantP){ (void)wantV; (void)wantP; return -1; }
+static int  usb_open(long loc){ (void)loc; return -1; }
 static void usb_close(void){}
 static int  usb_frame(uint64_t *frame, double *host_mono_ns){ (void)frame; (void)host_mono_ns; return -1; }
 static int  frame_probe(void){ fprintf(stderr,"[pccd] frame probe: no USB frame clock on this platform (macOS only)\n"); return 1; }
@@ -291,36 +339,21 @@ static int serial_open(const char *path){
   snprintf(g_devpath,sizeof g_devpath,"%s",path);
   return fd;
 }
-// Default device: the Mk IV enumerates as CDC ACM.
-#ifdef __APPLE__
-static int serial_autopick(char *out, size_t n){
-  DIR *d = opendir("/dev"); if (!d) return -1;
-  struct dirent *e; int ok=-1;
-  while ((e=readdir(d))){
-    if (strncmp(e->d_name,"cu.usbmodem",11)==0){ snprintf(out,n,"/dev/%s",e->d_name); ok=0; break; }
-  }
-  closedir(d); return ok;
+// The clock's own port, by its USB IDs. Another board's port is left alone: opening one resets some boards, and
+// this one would be sent commands. -d names a port that this does not know.
+static int serial_autopick(char *out, size_t n, int *others){
+  Port p[32]; int k=serial_ports(p,32), hit=-1;
+  for (int i=0;i<k;i++) if (p[i].vid==CLOCK_VID && p[i].pid==CLOCK_PID && (hit<0 || strcmp(p[i].path,p[hit].path)<0)) hit=i;   // two clocks: always the same one
+  *others = k-(hit>=0);
+  if (hit<0) return -1;
+  snprintf(out,n,"%s",p[hit].path); return 0;
 }
-#else
-static int serial_autopick(char *out, size_t n){
-  // Prefer the stable by-id symlink for an STM32 CDC device, else the first ttyACM.
-  DIR *d = opendir("/dev/serial/by-id");
-  if (d){
-    struct dirent *e;
-    while ((e=readdir(d))){
-      if (e->d_name[0]=='.') continue;
-      if (strcasestr(e->d_name,"STM32")){ snprintf(out,n,"/dev/serial/by-id/%s",e->d_name); closedir(d); return 0; }
-    }
-    closedir(d);
-  }
-  d = opendir("/dev"); if (!d) return -1;
-  struct dirent *e; int ok=-1;
-  while ((e=readdir(d))){
-    if (strncmp(e->d_name,"ttyACM",6)==0){ snprintf(out,n,"/dev/%s",e->d_name); ok=0; break; }
-  }
-  closedir(d); return ok;
+static long serial_location(const char *dev){                  // -1 = not on USB, or not known
+  char real[4096]; Port p[32]; int k=serial_ports(p,32);
+  const char *a = realpath(dev,real) ? strchr(real,'.') : NULL;  // /dev/cu.usbmodem1 and /dev/tty.usbmodem1 are one port
+  for (int i=0;i<k && a;i++){ const char *b=strchr(p[i].path,'.'); if (b && !strcmp(a,b)) return p[i].loc; }
+  return -1;
 }
-#endif
 
 // Assert `pps = on` on the clock's serial port. See g_last_ppson above: the firmware only emits the
 // $PMTXTS we feed chrony with when this is on, the config default is off, and any app that sends
@@ -379,6 +412,25 @@ static void chrony_send(double wall_of_pps, double offset){
     close(g_chrony); g_chrony=-1;
   }
   g_chrony_full = 0;
+}
+
+// ---- is this pulse usable ------------------------------------------------------------------------
+// The message that names a pulse comes just after it: in 2.5 million of them, half within 1 ms, 99.9% within
+// 64 ms and one in 7500 later than 200 ms. A pulse placed further away than that was placed by a counter
+// that isn't this clock's, or by the wrong turn of the 11-bit frame number (2048 ms).
+static int pulse_on_time(double pps_mono, double rx_mono){ double late=(rx_mono-pps_mono)*1e-6; return late>=-2 && late<=200; }
+static int g_strays=0;                       // pulses in a row that were not
+// Pulses more than 0.5 s from the system's time are not used: the clock may name the wrong second. When they
+// keep coming it is the computer that is out, and chrony cannot correct it from here. Say so, once each time.
+#define FAR_MIN 3                            // in a row: one odd pulse is not an outage
+static int g_far_n=0; static double g_far=0, g_far_mono=0;
+static void far_note(double offset){
+  g_far=offset; g_far_mono=now_mono_ns();
+  if (++g_far_n==FAR_MIN) fprintf(stderr,"[pccd] this computer's time is %.1f s %s the clock's — its pulses are not used until that is under 0.5 s. Set the computer's time once, from an NTP server or by hand.\n",fabs(offset),offset>0?"behind":"ahead of");
+}
+static void far_over(void){
+  if (g_far_n>=FAR_MIN) fprintf(stderr,"[pccd] this computer's time is within 0.5 s again\n");
+  g_far_n=0;
 }
 
 // ---- SOF-clock regression (Linux [sof]-class path; validated against IOKit on macOS) --------------
@@ -1061,8 +1113,6 @@ static void child_init(int keep){
 // Any disk image can be named CLOCK.
 // The loop looks every 5 s, since the volume comes and goes with the clock. It asks the mount table and the
 // USB tree only: a volume that has stopped answering holds whoever opens it. A child process does that.
-#define CLOCK_VID 0x0483                     // the firmware's USB IDs (usbd_desc.c): ST's, for a composite device
-#define CLOCK_PID 0x5741
 typedef struct { char mp[1024], dev[256]; } Vol;
 static Vol  g_vol;                           // the clock's volume in the mount table
 static char g_drive[1024] = "";              // its mount point once config.txt has been seen there; "" = no drive
@@ -1077,11 +1127,6 @@ static int fat_volumes(Vol *v, int max){
   for (int i=0;i<n && k<max;i++) if (!strcmp(m[i].f_fstypename,"msdos")){
     snprintf(v[k].mp,sizeof v[k].mp,"%s",m[i].f_mntonname); snprintf(v[k].dev,sizeof v[k].dev,"%s",m[i].f_mntfromname); k++; }
   return k;
-}
-static long usb_prop(io_service_t s, CFStringRef key){         // of the nearest device above s
-  long v=-1; CFTypeRef p=IORegistryEntrySearchCFProperty(s,kIOServicePlane,key,kCFAllocatorDefault,kIORegistryIterateRecursively|kIORegistryIterateParents);
-  if (p){ if (CFGetTypeID(p)==CFNumberGetTypeID()) CFNumberGetValue(p,kCFNumberLongType,&v); CFRelease(p); }
-  return v;
 }
 static int volume_is_clock(const char *dev){
   if (strncmp(dev,"/dev/",5)) return 0;
@@ -1104,20 +1149,11 @@ static int fat_volumes(Vol *v, int max){
   }
   fclose(m); return k;
 }
-static long sys_hex(const char *dir, const char *name){
-  char p[4200], b[16]=""; snprintf(p,sizeof p,"%s/%s",dir,name);
-  FILE *f=fopen(p,"r"); if (!f) return -1;
-  char *got=fgets(b,sizeof b,f); fclose(f); return got ? strtol(b,NULL,16) : -1;
-}
-static int volume_is_clock(const char *dev){                   // /dev/sda1 -> its place in the device tree -> the USB device above it
-  char real[4096], link[4200], p[4096];
+static int volume_is_clock(const char *dev){
+  char real[4096], sys[4200];
   if (!realpath(dev,real) || strncmp(real,"/dev/",5)) return 0;
-  snprintf(link,sizeof link,"/sys/class/block/%s",real+5);
-  if (!realpath(link,p)) return 0;
-  for (char *e; (e=strrchr(p,'/')) && e>p; *e=0){
-    long v=sys_hex(p,"idVendor");
-    if (v>=0) return v==CLOCK_VID && sys_hex(p,"idProduct")==CLOCK_PID; }
-  return 0;
+  snprintf(sys,sizeof sys,"/sys/class/block/%s",real+5);
+  long v,p; return sys_usb(sys,&v,&p) && v==CLOCK_VID && p==CLOCK_PID;
 }
 #endif
 static int same_vol(const Vol *a, const Vol *b){ return !strcmp(a->mp,b->mp) && !strcmp(a->dev,b->dev); }
@@ -1643,6 +1679,9 @@ static int self_test(void){
     } }
   // Who may read the recordings: root and one group as a service, one user when run by hand.
   if (rec_mode(1,1)!=0750 || rec_mode(1,0)!=0640 || rec_mode(0,1)!=0700 || rec_mode(0,0)!=0600){ fprintf(stderr,"rec_mode FAIL\n"); fail=1; }
+  // A pulse has to be placed close to its message: from 2 ms after it to 200 ms before.
+  { static const struct { double late; int ok; } P[] = { {0,1},{1,1},{199,1},{201,0},{-1,1},{-3,0},{1024,0},{-1000,0},{2048,0} };
+    for (unsigned i=0;i<sizeof P/sizeof *P;i++) if (pulse_on_time(5e12-P[i].late*1e6,5e12)!=P[i].ok){ fprintf(stderr,"pulse_on_time FAIL: %g ms\n",P[i].late); fail=1; } }
   // The clock's drive is known by its USB device, never by its name.
   { static const char *other[] = { "", "devfs", "/dev/", "/dev/null", "/dev/disk0", "/dev/../etc", "/Volumes/CLOCK" };
     for (unsigned i=0;i<sizeof other/sizeof *other;i++) if (volume_is_clock(other[i])){ fprintf(stderr,"volume_is_clock FAIL: accepted '%s'\n",other[i]); fail=1; } }
@@ -2169,7 +2208,8 @@ static void http_answer(Client *c, const char *method, char *path){
     // liveness, not just presence: is the tty open, when did the last accepted PPS land, what was
     // it, and how many samples have flowed vs been rejected — so the app can tell a streaming clock
     // from one that unplugged (serial_open:false) or went quiet (last_sample_age_s grows unbounded).
-    char json[3000], agebuf[32], offbuf[32], histbuf[320], drivebuf[2100];
+    char json[4096], agebuf[32], offbuf[32], farbuf[32]="null", histbuf[320], drivebuf[2100];
+    if (g_far_n>=FAR_MIN && now_mono_ns()-g_far_mono<10e9) snprintf(farbuf,sizeof farbuf,"%.3f",g_far);   // the computer is out by this much: no pulse is used
     if (g_last_sample_mono>0){
       snprintf(agebuf,sizeof agebuf,"%.3f",(now_mono_ns()-g_last_sample_mono)*1e-9);
       snprintf(offbuf,sizeof offbuf,"%.9f",g_last_offset);
@@ -2180,17 +2220,17 @@ static void http_answer(Client *c, const char *method, char *path){
     else snprintf(drivebuf,sizeof drivebuf,"null");
     snprintf(json,sizeof json,
       "{\"pccd\":1,\"version\":\"" PCCD_VERSTR "\",\"device\":\"%s\",\"chrony\":%s,"
-      "\"serial_open\":%s,\"last_sample_age_s\":%s,\"last_offset_s\":%s,\"sent\":%ld,\"rejected\":%ld,"
+      "\"serial_open\":%s,\"last_sample_age_s\":%s,\"last_offset_s\":%s,\"far_offset_s\":%s,\"sent\":%ld,\"rejected\":%ld,"
       "\"updatable\":%s,\"platform\":\"%s\",\"webrefresh\":%s,\"history\":%s,\"raw\":%d,\"drive\":%s}",
       g_devpath, (g_chrony>=0)?"true":"false",
-      g_serial_open?"true":"false", agebuf, offbuf, g_nsent, g_nseen-g_nsent,
+      g_serial_open?"true":"false", agebuf, offbuf, farbuf, g_nsent, g_nseen-g_nsent,
       g_updatable?"true":"false", g_platform?g_platform:"",
       (opt_webroot && !opt_webroot_flag)?"true":"false",   // this build understands pccd:web-refresh (gates the app's button)
       histbuf, raw_cnt, drivebuf);                           // drive: the mounted CLOCK volume (/drive serves it), or null
     // The app's origins only: open, it would tell any page that pccd runs here, and the drive path
     // (/media/<user>/CLOCK on Linux) names the account.
     char acao[300]; cors_allow(c,acao,sizeof acao);
-    char resp[3700];
+    char resp[4800];
     int n=snprintf(resp,sizeof resp,
       "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n%s"
       "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",acao,strlen(json),json);
@@ -2597,7 +2637,7 @@ int main(int argc, char **argv){
   int opt_do_update=0, opt_update_dry=0, opt_do_webref=0, opt_webref_dry=0;
   static const char USAGE[] =
     "usage: pccd [-d dev] [-p port] [-s chrony.sock] [-w webroot] [-o trim_s] [-n] [-v] [-r] [-t] [-T] [-h]\n"
-    "  -d dev    serial device (default: auto-pick cu.usbmodem* / STM32 by-id / ttyACM*)\n"
+    "  -d dev    serial device (default: the clock's own port, found by its USB IDs)\n"
     "  -p port   HTTP/WebSocket port on 127.0.0.1, 1..65535 (default 4192)\n"
     "  -s path   chrony SOCK path (default /var/run/chrony.pcc.sock)\n"
     "  -w dir    serve the PCC web app from this dir (same-origin bridge)\n"
@@ -2700,7 +2740,7 @@ int main(int argc, char **argv){
   if (opt_hist) fprintf(stderr,"[pccd] flight recorder: %s (retain %d days; full stream %d days%s; -H off to disable)\n",opt_hist,opt_retain,opt_raw_days,opt_raw_days?"":" = off");
   else fprintf(stderr,"[pccd] no bundled app found next to this binary — open the hosted app in a Chromium\n[pccd]   browser (it will use this bridge), or pass -w <web-dir> to serve the app same-origin\n");
 
-  int sfd=-1; double next_retry=0;
+  int sfd=-1, others=0; double next_retry=0;            // others: USB serial ports that are not the clock's
   char line[512]; int li=0, overrun=0;
   double f_dwt=80e6; int haveRate=0; uint32_t prevDwt=0; int havePrev=0;
 
@@ -2748,13 +2788,13 @@ int main(int argc, char **argv){
     // so treat disconnection as routine and retry quietly.
     if (sfd<0 && now_mono_ns()>next_retry){
       const char *dev = opt_dev;
-      if (!dev && serial_autopick(devbuf,sizeof devbuf)==0) dev=devbuf;
+      if (!dev && serial_autopick(devbuf,sizeof devbuf,&others)==0) dev=devbuf;
       if (dev && (sfd=serial_open(dev))>=0){
         if (g_nodev_warned){ fprintf(stderr,"[pccd] clock reappeared: %s\n",dev); g_nodev_warned=0; }
         g_serial_open=1;
         pps_assert(sfd);                               // our feed, our switch — the clock boots with pps=off
         g_cfg_ask = 1;                                 // a (re)connected clock may hold menu choices config.txt lacks
-        usb_close(); usb_open(0x0483,-1);               // STM32 VID; frame clock rides the same bus
+        usb_close(); usb_open(serial_location(dev)); g_strays=0; g_far_n=0;   // the frame counter of this same device
 #ifdef __APPLE__
         fprintf(stderr,"[pccd] serial open: %s%s\n",dev,g_usb?"":"  (no USB frame clock — arrival timestamps, ~ms accuracy)");
 #else
@@ -2769,11 +2809,8 @@ int main(int argc, char **argv){
           if (opt_dev)
             fprintf(stderr,"[pccd] waiting for %s (cannot open yet) — retrying every 2s\n",opt_dev);
           else
-#ifdef __APPLE__
-            fprintf(stderr,"[pccd] no clock found (looked for /dev/cu.usbmodem*) — retrying every 2s\n");
-#else
-            fprintf(stderr,"[pccd] no clock found (looked for /dev/serial/by-id/*STM32* then /dev/ttyACM*) — retrying every 2s\n");
-#endif
+            fprintf(stderr,"[pccd] no clock found on USB (%04x:%04x)%s — retrying every 2s\n",CLOCK_VID,CLOCK_PID,
+                    others ? ", only other serial ports: name one with -d to use it" : "");
         }
         next_retry = now_mono_ns()+2e9;
       }
@@ -2835,7 +2872,7 @@ int main(int argc, char **argv){
                 if (d>60000000 && d<100000000){ f_dwt = haveRate ? 0.9*f_dwt+0.1*d : (double)d; haveRate=1; } }
               if (x.ext){ prevDwt=x.dwt_pps; havePrev=1; }
               if ((x.flags & 3) == 3){                   // require valid(b0)+pps(b1); rtc(b2) NOT required
-                double pps_wall; const char *how;
+                double pps_wall; const char *how; double late=0; int stray=0;   // late: ms from the pulse to its message
                 // Portable SOF-regression anchor (runs on every platform when the SOF fields + a
                 // DWT-rate estimate are present). NAN until it has REG_MIN history.
                 double reg_mono = (x.ext && haveRate)
@@ -2848,8 +2885,8 @@ int main(int argc, char **argv){
                   if (dframe>1024) dframe-=2048;
                   double sof_mono = hmono + (double)dframe*1.0e6;             // 1 frame = 1 ms
                   double pps_mono = sof_mono + (double)(int32_t)(x.dwt_pps-x.dwt_sof)/f_dwt*1e9;
-                  pps_wall = wall_of_mono_ns(pps_mono); how="sof";
-                  if (!isnan(reg_mono)){ double d=pps_mono-reg_mono; reg_dsum+=d; reg_dsq+=d*d; reg_dn++; }
+                  pps_wall = wall_of_mono_ns(pps_mono); how="sof"; late=(rx_mono-pps_mono)*1e-6; stray=!pulse_on_time(pps_mono,rx_mono);
+                  if (!isnan(reg_mono) && !stray){ double d=pps_mono-reg_mono; reg_dsum+=d; reg_dsq+=d*d; reg_dn++; }
                 } else if (!isnan(reg_mono)){
                   // No hardware frame clock (Linux) but the regression is warm — reconstruct the edge.
                   pps_wall = wall_of_mono_ns(reg_mono); how="reg";
@@ -2858,7 +2895,12 @@ int main(int argc, char **argv){
                   pps_wall = wall_of_mono_ns(rx_mono); how="arr";
                 }
                 double offset = (double)x.epoch - pps_wall + opt_trim;        // true - system
-                if (offset>-0.5 && offset<0.5){
+                g_strays = stray ? g_strays+1 : 0;
+                if (g_strays==10){ usb_close(); fprintf(stderr,"[pccd] the USB frame counter does not fit this clock — using arrival times (~ms accuracy)\n"); }
+                if (stray){
+                  if (opt_verb) fprintf(stderr,"[pccd] pps seq=%lu REJECTED (its message came %.0f ms after it)\n",x.seq,late);
+                } else if (offset>-0.5 && offset<0.5){
+                  far_over();
                   if (opt_raw){ if (!opt_dry) chrony_send(pps_wall,offset); }
                   else pf_push(pps_wall,offset);
                   g_nsent++;
@@ -2868,8 +2910,10 @@ int main(int argc, char **argv){
                     fprintf(stderr,"[pccd] pps seq=%lu offset=%+11.6fs [%s] (host %s chrony)%s\n",
                             x.seq, offset, how, (g_chrony>=0&&!opt_dry)?"->":"-x",
                             opt_dry?"  [dry]":"");
-                } else if (opt_verb)
-                  fprintf(stderr,"[pccd] pps seq=%lu offset=%+.3fs [%s] REJECTED (sanity: check epoch/NTP)\n",x.seq,offset,how);
+                } else {
+                  far_note(offset);
+                  if (opt_verb) fprintf(stderr,"[pccd] pps seq=%lu offset=%+.3fs [%s] REJECTED (more than 0.5 s from the system's time)\n",x.seq,offset,how);
+                }
               } else if (opt_verb){
                 // distinct from the sanity/range reject above: the sample failed the flags gate
                 fprintf(stderr,"[pccd] pps seq=%lu flags=0x%lx REJECTED (need valid+pps; b0=%ld b1=%ld b2=%ld)\n",
