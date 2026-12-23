@@ -339,6 +339,7 @@ struct sock_sample { struct timeval tv; double offset; int pulse; int leap; int 
 #define SOCK_MAGIC 0x534f434b
 static int g_chrony = -1;
 static int g_chrony_warned = 0;
+static int g_chrony_full = 0;            // chronyd has stopped reading: said once
 static void chrony_try_connect(void){
   if (g_chrony >= 0 || opt_dry) return;
   int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
@@ -367,10 +368,15 @@ static void chrony_send(double wall_of_pps, double offset){
   s.tv.tv_usec = (suseconds_t)((wall_of_pps - (double)s.tv.tv_sec)*1e6);
   s.offset = offset;                                    // true - system
   s.pulse = 0; s.leap = 0; s.magic = SOCK_MAGIC;
-  if (send(g_chrony,&s,sizeof s,0) < 0){
+  if (send(g_chrony,&s,sizeof s,MSG_DONTWAIT) < 0){
+    if (errno==EAGAIN || errno==EWOULDBLOCK || errno==ENOBUFS){   // chronyd is not reading: lose this sample, keep the loop going
+      if (!g_chrony_full) fprintf(stderr,"[pccd] chronyd is not reading its socket — samples are dropped until it does\n");
+      g_chrony_full = 1; return;
+    }
     fprintf(stderr,"[pccd] chrony SOCK send failed (%s) — feed lost, reconnecting (did chronyd restart?)\n",strerror(errno));
     close(g_chrony); g_chrony=-1;
   }
+  g_chrony_full = 0;
 }
 
 // ---- SOF-clock regression (Linux [sof]-class path; validated against IOKit on macOS) --------------
@@ -1164,7 +1170,12 @@ static void sha1(const unsigned char *msg, size_t len, unsigned char out[20]){
 }
 
 // ---- WebSocket / HTTP server (RFC 6455, text frames, localhost only) ------------------------------
-#define MAXCLI 8
+// No client may hold the timing loop. Every client socket is non-blocking. What the loop sends itself is
+// short and goes out in one call; a client with no room left for it has stopped reading, and is dropped.
+// Everything else (files, the record, the clock's drive) is answered by a child process: respond_detached().
+#define MAXCLI 128          // connections at one time: tabs and requests
+#define MAXWS  64           // tabs among them, so a request always finds a place
+#define MAXKID 32           // answers being written by child processes at one time
 // ---- config.txt follows the clock's menu ($PMCFG) --------------------------------------------------
 // A setting changed with the clock's own buttons is kept in SETTINGS.BIN, where config.txt cannot show
 // it: the file says one thing and the clock runs another. Firmware from 2026-11 sends its menu choices
@@ -1316,8 +1327,9 @@ static void cfg_ask(int sfd){
 }
 
 // buf holds one HTTP request INCLUDING a POST /drive body (config.txt is a few KB; 64 KB is the cap).
-typedef struct { int fd; int ws; char buf[65536]; int len; char lb[256]; int li; double t0; } Client;
+typedef struct { int fd; int ws; char buf[65536]; int len; double t0; } Client;
 static Client g_cli[MAXCLI];
+static int g_kids = 0;                                           // child processes writing answers now
 static void cors_allow(const Client *c, char *out, size_t cap);   // defined with the HTTP helpers; self-tested
 static int hist_export(Client *c, const char *series, const char *format, double from, double to);   // ditto
 static int g_listen = -1;
@@ -1564,13 +1576,27 @@ static int self_test(void){
   fprintf(stderr,"[pccd] self-test %s\n",fail?"FAILED":"OK");
   return fail;
 }
-static void ws_send_text(Client *c, const char *msg, int n){
-  if (!c->ws) return;
-  unsigned char hdr[4]; int hl;
-  if (n < 126){ hdr[0]=0x81; hdr[1]=(unsigned char)n; hl=2; }
-  else { hdr[0]=0x81; hdr[1]=126; hdr[2]=(unsigned char)(n>>8); hdr[3]=(unsigned char)n; hl=4; }
-  if (write(c->fd,hdr,hl)<0 || write(c->fd,msg,n)<0){ close(c->fd); c->fd=-1; }
+static void cli_close(Client *c){ if (c->fd>=0) close(c->fd); c->fd=-1; }
+// One unmasked frame (RFC 6455 5.1: a server never masks), header and text in one call. A frame that does
+// not go out whole would leave the client out of step, so that client is dropped. A browser tab that was
+// put to sleep ends here; it connects again when it wakes.
+static void ws_send(Client *c, int op, const void *msg, int n){
+  if (!c->ws || c->fd<0) return;
+  unsigned char f[4+1024]; int h=2;
+  if (n > 1024) n = 1024;                                        // the longest line we send is under 600
+  f[0]=(unsigned char)(0x80|op);
+  if (n < 126) f[1]=(unsigned char)n;
+  else { f[1]=126; f[2]=(unsigned char)(n>>8); f[3]=(unsigned char)n; h=4; }
+  memcpy(f+h,msg,(size_t)n);
+  ssize_t w=send(c->fd,f,(size_t)(h+n),MSG_DONTWAIT);
+  if (w==h+n) return;
+  if (w>=0 || errno==EAGAIN || errno==EWOULDBLOCK || errno==ENOBUFS){
+    fprintf(stderr,"[pccd] a client stopped reading — dropped it\n");
+    struct linger now={1,0}; setsockopt(c->fd,SOL_SOCKET,SO_LINGER,&now,sizeof now);   // free what it never read
+  }
+  cli_close(c);
 }
+static void ws_send_text(Client *c, const char *msg, int n){ ws_send(c,0x1,msg,n); }
 static void broadcast_line(const char *line){
   char msg[600]; int n=snprintf(msg,sizeof msg,"%s",line); if (n<=0) return;
   for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0 && g_cli[i].ws) ws_send_text(&g_cli[i],msg,n);
@@ -1582,8 +1608,25 @@ static int listen_open(int port){
   struct sockaddr_in a; memset(&a,0,sizeof a);
   a.sin_family=AF_INET; a.sin_port=htons((uint16_t)port);
   a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);             // localhost ONLY — never exposed to the LAN
-  if (bind(fd,(struct sockaddr*)&a,sizeof a)<0 || listen(fd,4)<0){ close(fd); return -1; }
+  if (bind(fd,(struct sockaddr*)&a,sizeof a)<0 || listen(fd,128)<0){ close(fd); return -1; }
+  fcntl(fd,F_SETFL,O_NONBLOCK);                         // a caller that gives up before accept() must not hold the loop
   return fd;
+}
+// Take the connections that are waiting. When every place is in use, the ones that have sent no whole
+// request in 250 ms make room; if there is none, the new ones wait in the queue.
+static void accept_clients(void){
+  double now=now_mono_ns();
+  for (int round=0; round<MAXCLI; round++){
+    Client *c=NULL;
+    for (int i=0;i<MAXCLI && !c;i++) if (g_cli[i].fd<0) c=&g_cli[i];
+    if (!c && round==0) for (int i=0;i<MAXCLI;i++) if (!g_cli[i].ws && now-g_cli[i].t0>250e6){ cli_close(&g_cli[i]); c=&g_cli[i]; }
+    if (!c) return;
+    int fd=accept(g_listen,NULL,NULL);
+    if (fd<0) return;
+    int one=1; setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&one,sizeof one);   // a line reaches the tab when it is sent
+    fcntl(fd,F_SETFD,FD_CLOEXEC); fcntl(fd,F_SETFL,O_NONBLOCK);
+    c->fd=fd; c->ws=0; c->len=0; c->t0=now;
+  }
 }
 // ---- optional static file server (-w) -------------------------------------------------------------
 // Serve the PCC web app from a local directory so it loads over http://localhost:<port> — SAME ORIGIN
@@ -1605,13 +1648,14 @@ static const char *mime_of(const char *path){
   return "application/octet-stream";                       // .bin (tzmap/tzrules) etc.
 }
 static void http_simple(Client *c, const char *status, const char *type, const char *body){
-  char h[256]; int n=snprintf(h,sizeof h,
+  char h[512]; int n=snprintf(h,sizeof h,
     "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
     status,type,strlen(body),body);
-  write(c->fd,h,n); close(c->fd); c->fd=-1;
+  if (n>0 && n<(int)sizeof h && send(c->fd,h,(size_t)n,MSG_DONTWAIT)<0){ /* it has gone */ }
+  cli_close(c);
 }
 // GET <reqpath> from opt_webroot. reqpath is caller-validated (leading '/', no ".."). Streams so the
-// 12 MB tzmap doesn't need buffering. Blocking writes are fine on loopback.
+// 12 MB tzmap doesn't need buffering. Runs in the answering child, where the socket may block.
 // Serve the verified Pages overlay if one is active, else the bundled app. ONE switch, so every asset
 // (index.html + emu/*) always comes from the SAME tree — a request never mixes overlay and bundle.
 static const char *web_serve_root(void){ return g_weblive[0] ? g_weblive : opt_webroot; }
@@ -1632,14 +1676,11 @@ static void serve_file(Client *c, const char *reqpath){
     "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %lld\r\n%sConnection: close\r\n\r\n",
     mime_of(full),(long long)st.st_size,
     strstr(full,".html")?"Cache-Control: no-cache\r\n":"");   // index stays fresh; assets are ?v-versioned
-  if (write(c->fd,hdr,hn)>0){
+  if (write_all(c->fd,hdr,(size_t)hn)==0){
     char buf[65536]; ssize_t r;
-    while ((r=read(fd,buf,sizeof buf))>0){
-      for (ssize_t off=0; off<r; ){ ssize_t w=write(c->fd,buf+off,r-off); if (w<=0){ r=-1; break; } off+=w; }
-      if (r<0) break;
-    }
+    while ((r=read(fd,buf,sizeof buf))>0 && write_all(c->fd,buf,(size_t)r)==0){}
   }
-  close(fd); close(c->fd); c->fd=-1;
+  close(fd); cli_close(c);
 }
 
 // A WebSocket handshake is NOT gated by the same-origin policy — any web page can open ws://127.0.0.1,
@@ -1690,8 +1731,8 @@ static void http_cors(Client *c, const char *status, const char *type, const cha
   char h[900]; int n=snprintf(h,sizeof h,
     "HTTP/1.1 %s\r\nContent-Type: %s\r\n%sAccess-Control-Expose-Headers: X-Mtime\r\n"
     "Cache-Control: no-store\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n",status,type,acao,extra?extra:"",blen);
-  if (write(c->fd,h,n)>0) for (size_t off=0; off<blen; ){ ssize_t w=write(c->fd,body+off,blen-off); if (w<=0) break; off+=(size_t)w; }
-  close(c->fd); c->fd=-1;
+  if (write_all(c->fd,h,(size_t)n)==0) write_all(c->fd,body,blen);
+  cli_close(c);
 }
 static int write_all(int fd, const char *b, size_t n){
   while (n){ ssize_t w=write(fd,b,n); if (w<=0) return -1; b+=w; n-=(size_t)w; }
@@ -1761,21 +1802,26 @@ static int hist_export(Client *c, const char *series, const char *format, double
   free(buf); close(c->fd); c->fd=-1;
   return 0;
 }
+// A posted body: where it starts and how long it says it is (-1: it does not say, or it cannot fit).
+static long req_body(const Client *c, size_t *at){
+  const char *he=strstr(c->buf,"\r\n\r\n"); *at = he ? (size_t)(he-c->buf)+4 : 0;
+  const char *clh=strcasestr(c->buf,"Content-Length:"); long cl = clh ? atol(clh+15) : -1;
+  return (!he || cl<0 || cl > (long)(sizeof c->buf - *at - 1)) ? -1 : cl;
+}
+// 1 while part of it is still on its way (the 8 s limit on a request bounds the wait).
+static int body_missing(const Client *c){ size_t at; long cl=req_body(c,&at); return cl>=0 && (long)c->len-(long)at < cl; }
 // /drive?file=<name>: GET streams the file (X-Mtime = its epoch mtime); POST rewrites config.txt from the
 // request body. The write is origin-gated (a foreign page must never rewrite the clock's config) and lands
-// via temp file + rename so the clock never sees a half-written config.txt. Returns 1 once the request is
-// answered, 0 while a POST body is still arriving (the 8 s slow-loris reaper bounds the wait).
-static int drive_request(Client *c, const char *method, const char *want){
+// via temp file + rename so the clock never sees a half-written config.txt.
+static void drive_request(Client *c, const char *method, const char *want){
   char full[1400];
-  if (drive_resolve(want,full,sizeof full)!=0){ http_cors(c,"404 Not Found","text/plain",NULL,"no such file on the clock drive\n",31); return 1; }
+  if (drive_resolve(want,full,sizeof full)!=0){ http_cors(c,"404 Not Found","text/plain",NULL,"no such file on the clock drive\n",32); return; }
   if (!strcmp(method,"POST")){
     char o[200]; req_origin(c,o,sizeof o);
-    if (!origin_ok(o)){ fprintf(stderr,"[pccd] rejected drive write from origin %s\n",o); http_cors(c,"403 Forbidden","text/plain",NULL,"cross-origin write rejected\n",28); return 1; }
-    if (strcasecmp(want,"config.txt")){ http_cors(c,"403 Forbidden","text/plain",NULL,"only config.txt is writable\n",28); return 1; }
-    char *he=strstr(c->buf,"\r\n\r\n"); size_t hl=(size_t)(he-c->buf)+4;
-    char *clh=strcasestr(c->buf,"Content-Length:"); long cl = clh ? atol(clh+15) : -1;
-    if (cl<0 || cl > (long)(sizeof c->buf - hl - 1)){ http_cors(c,"413 Payload Too Large","text/plain",NULL,"config.txt body too large\n",26); return 1; }
-    if ((long)(c->len - hl) < cl) return 0;                   // body still arriving
+    if (!origin_ok(o)){ fprintf(stderr,"[pccd] rejected drive write from origin %s\n",o); http_cors(c,"403 Forbidden","text/plain",NULL,"cross-origin write rejected\n",28); return; }
+    if (strcasecmp(want,"config.txt")){ http_cors(c,"403 Forbidden","text/plain",NULL,"only config.txt is writable\n",28); return; }
+    size_t hl; long cl=req_body(c,&hl);
+    if (cl<0){ http_cors(c,"413 Payload Too Large","text/plain",NULL,"config.txt body too large\n",26); return; }
     char tmp[1400]; snprintf(tmp,sizeof tmp,"%s/config.txt.pccd-new",g_drive);
     int ok=0;
     FILE *f=fopen(tmp,"wb");
@@ -1786,40 +1832,36 @@ static int drive_request(Client *c, const char *method, const char *want){
       f=fopen(full,"wb");
       if (f){ ok = fwrite(c->buf+hl,1,(size_t)cl,f)==(size_t)cl && fflush(f)==0 && fsync(fileno(f))==0; fclose(f); }
     }
-    if (!ok){ http_cors(c,"500 Internal Server Error","text/plain",NULL,"write failed\n",13); return 1; }
+    if (!ok){ http_cors(c,"500 Internal Server Error","text/plain",NULL,"write failed\n",13); return; }
     fprintf(stderr,"[pccd] wrote %ld bytes to %s\n",cl,full);
     char body[96]; int bn=snprintf(body,sizeof body,"{\"ok\":true,\"bytes\":%ld}",cl);
-    http_cors(c,"200 OK","application/json",NULL,body,(size_t)bn); return 1;
+    http_cors(c,"200 OK","application/json",NULL,body,(size_t)bn); return;
   }
   int fd=open(full,O_RDONLY); struct stat st;
-  if (fd<0 || fstat(fd,&st)!=0 || !S_ISREG(st.st_mode) || st.st_size>4*1024*1024){ if (fd>=0) close(fd); http_cors(c,"404 Not Found","text/plain",NULL,"unreadable\n",11); return 1; }
+  if (fd<0 || fstat(fd,&st)!=0 || !S_ISREG(st.st_mode) || st.st_size>4*1024*1024){ if (fd>=0) close(fd); http_cors(c,"404 Not Found","text/plain",NULL,"unreadable\n",11); return; }
   char *body=malloc((size_t)st.st_size+1); size_t got=0;
   if (body){ while (got<(size_t)st.st_size){ ssize_t r=read(fd,body+got,(size_t)st.st_size-got); if (r<=0) break; got+=(size_t)r; } }
   close(fd);
-  if (!body){ http_cors(c,"500 Internal Server Error","text/plain",NULL,"oom\n",4); return 1; }
+  if (!body){ http_cors(c,"500 Internal Server Error","text/plain",NULL,"oom\n",4); return; }
   char extra[64]; snprintf(extra,sizeof extra,"X-Mtime: %lld\r\n",(long long)st.st_mtime);
   const char *dot=strrchr(full,'.');
   http_cors(c,"200 OK",(dot && !strcasecmp(dot,".txt"))?"text/plain; charset=utf-8":"application/octet-stream",extra,body,got);
-  free(body); return 1;
+  free(body);
 }
-// One HTTP request per plain connection: /health JSON (CORS-allowed to the app's origins so it can probe us),
-// a WebSocket upgrade, the archive/raw/drive readouts, an optional served file (-w), or a short status page.
-// Fork a grandchild to answer one client, so a long read or a slow client never holds up the timing
-// loop. Returns 1 in the grandchild (answer, then _exit), 0 in the parent (its copy of the socket is
-// closed; nothing more to do), -1 when the fork failed (answer inline, as before). The same double
-// fork as the web-refresh worker and gzip: the middle child exits at once, so no zombie and no wait.
+// Fork a child to answer one client, so a long read or a slow client never holds up the timing loop.
+// Returns 1 in the child (answer, then _exit) and 0 in the parent, where nothing is left to do: the child
+// has the socket, or the client was told to try again. The child starts with a copy of everything the
+// loop knows, so /health and /raw are as good from there. A client that takes nothing for 30 s is left.
 static int respond_detached(Client *c){
-  raw_flush(); if (g_histf) fflush(g_histf);                 // the grandchild reads files the parent writes
-  pid_t k=fork();
-  if (k<0) return -1;
-  if (k==0){
-    if (fork()!=0) _exit(0);
-    for (int fd=3; fd<1024; fd++) if (fd!=c->fd) close(fd);  // not the port, the listener or the other tabs
-    g_rawf=NULL; g_histf=NULL;                               // their fds are gone here; the parent still owns them
-    return 1;
-  }
-  waitpid(k,NULL,0);
-  close(c->fd); c->fd=-1; return 0;
+  pid_t k = g_kids<MAXKID ? fork() : -1;
+  if (k<0){ http_simple(c,"503 Service Unavailable","text/plain","busy: try again\n"); return 0; }
+  if (k>0){ g_kids++; cli_close(c); return 0; }
+  signal(SIGTERM,SIG_DFL); signal(SIGINT,SIG_DFL);           // a stop request ends this one at once
+  for (int fd=3; fd<1024; fd++) if (fd!=c->fd) close(fd);    // not the port, the listener or the other tabs
+  g_rawf=NULL; g_histf=NULL;                                 // their fds are gone here; the parent still owns them
+  fcntl(c->fd,F_SETFL,0);
+  struct timeval tv={30,0}; setsockopt(c->fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
+  return 1;
 }
 // GET /history: the stream (series=stream), an export (format=), or the decimated rows. Always answers
 // and closes c->fd.
@@ -1867,12 +1909,12 @@ static void history_respond(Client *c, const char *q){
     int hn=snprintf(hdr,sizeof hdr,
       "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\n%s"
       "Content-Length: %zu\r\nConnection: close\r\n\r\n",acao,blen);
-    if (write(c->fd,hdr,hn)>0){
-      for (size_t off=0; off<blen; ){ ssize_t w=write(c->fd,body+off,blen-off); if (w<=0) break; off+=(size_t)w; }
-    }
-    free(body); close(c->fd); c->fd=-1; return;
+    if (write_all(c->fd,hdr,(size_t)hn)==0) write_all(c->fd,body,blen);
+    free(body); cli_close(c); return;
   }
 }
+static void http_answer(Client *c, const char *method, char *path);
+// One HTTP request per plain connection. The loop does the WebSocket upgrade itself; a child answers the rest.
 static void http_or_upgrade(Client *c){
   c->buf[c->len]=0;
   if (!strstr(c->buf,"\r\n\r\n")) return;               // wait for full headers
@@ -1900,7 +1942,9 @@ static void http_or_upgrade(Client *c){
     int n=snprintf(resp,sizeof resp,
       "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
       "Sec-WebSocket-Accept: %s\r\n\r\n",acc);
-    if (write(c->fd,resp,n)<0){ close(c->fd); c->fd=-1; return; }
+    int tabs=0; for (int j=0;j<MAXCLI;j++) if (g_cli[j].fd>=0 && g_cli[j].ws) tabs++;
+    if (tabs>=MAXWS){ http_simple(c,"503 Service Unavailable","text/plain","too many tabs\n"); return; }
+    if (send(c->fd,resp,(size_t)n,MSG_DONTWAIT)!=n){ cli_close(c); return; }
     c->ws=1; c->len=0;
     char hello[600]; snprintf(hello,sizeof hello,"#PCCD v1 device=%s",g_devpath);
     ws_send_text(c,hello,(int)strlen(hello));
@@ -1916,6 +1960,15 @@ static void http_or_upgrade(Client *c){
       int len = sp2 ? (int)(sp2-p2) : 0;
       if (len>0 && len<(int)sizeof path){ memcpy(path,p2,(size_t)len); path[len]=0; }
     } }
+  if (!strcmp(method,"POST") && body_missing(c)) return;    // the rest of the body is still on its way
+  if (!strncmp(path,"/history",8)){ raw_flush(); if (g_histf) fflush(g_histf); }   // the child reads what we have written
+  if (!respond_detached(c)) return;
+  http_answer(c,method,path);
+  _exit(0);                                                 // not exit(): the stdio buffers belong to the parent
+}
+// Any answer but a WebSocket: /health, the record, /raw, the clock's drive, a served file (-w), or a short
+// status page. Runs in the child that respond_detached() made, and always closes c->fd.
+static void http_answer(Client *c, const char *method, char *path){
   char *q=strchr(path,'?'); if (q) *q++=0;                  // split off the query string (q = params or NULL)
   if (!strcmp(method,"OPTIONS")){                           // CORS preflight (a browser may send one before POST /drive)
     char acao[300]; cors_allow(c,acao,sizeof acao);         // only the app's own origins get a yes
@@ -1923,27 +1976,17 @@ static void http_or_upgrade(Client *c){
       "Access-Control-Allow-Headers: Content-Type\r\n%sAccess-Control-Max-Age: 600\r\n"
       "Content-Length: 0\r\nConnection: close\r\n\r\n", acao,
       strstr(acao,"Allow-Origin") ? "Access-Control-Allow-Private-Network: true\r\n" : "");
-    write(c->fd,r,rn); close(c->fd); c->fd=-1; return;
+    write_all(c->fd,r,(size_t)rn); cli_close(c); return;
   }
   if (!strcmp(path,"/drive")){
     const char *fn=qval(q,"file"); char want[80]="";
     if (fn){ size_t n=0; while (fn[n] && fn[n]!='&' && n<sizeof want-1){ want[n]=fn[n]; n++; } want[n]=0; }
     if (!want[0]){ char body[12288]; drive_list_json(body,sizeof body); http_cors(c,"200 OK","application/json",NULL,body,strlen(body)); return; }
-    drive_request(c,method,want);                            // 0 = POST body still arriving: keep the slot, read more
-    return;
+    drive_request(c,method,want); return;
   }
-
-  if (!strncmp(path,"/history",8)){
-    // Any /history answer may read a lot (a day of the stream, a year of C rows, ARCHIVE · ALL through
-    // 70-odd gzips) and write a lot: 0.2–0.9 s on a Mac, several seconds on a Pi. The timing loop can't
-    // wait that long (chrony starves; the SOF path rejects samples past ~1 s), so a grandchild answers
-    // and the loop carries on at once.
-    int det=respond_detached(c);
-    if (det==0) return;                                      // the grandchild answers
-    history_respond(c,q);
-    if (det==1) _exit(0);                                    // grandchild: done. _exit — the stdio buffers are the parent's
-    return;
-  }
+  // Any /history answer may read a lot (a day of the stream, a year of C rows, ARCHIVE · ALL through 70-odd
+  // gzips) and write a lot: 0.2-0.9 s on a Mac, several seconds on a Pi.
+  if (!strncmp(path,"/history",8)){ history_respond(c,q); return; }
   if (!strncmp(path,"/raw",4)){
     // In-memory pre-gate raw samples, oldest->newest CSV `t,off_us`. Feeds the SIGNAL PATH panel's
     // REAL source. n=<count> caps the window (default = all held, ~600). The app's origins only, like /history.
@@ -1963,8 +2006,8 @@ static void http_or_upgrade(Client *c){
     int hn=snprintf(hdr,sizeof hdr,
       "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\n%s"
       "Content-Length: %zu\r\nConnection: close\r\n\r\n",acao,o);
-    if (write(c->fd,hdr,hn)>0){ for (size_t off=0; off<o; ){ ssize_t w=write(c->fd,body+off,o-off); if (w<=0) break; off+=(size_t)w; } }
-    free(body); close(c->fd); c->fd=-1; return;
+    if (write_all(c->fd,hdr,(size_t)hn)==0) write_all(c->fd,body,o);
+    free(body); cli_close(c); return;
   }
   if (!strncmp(path,"/health",7)){
     // liveness, not just presence: is the tty open, when did the last accepted PPS land, what was
@@ -1995,7 +2038,7 @@ static void http_or_upgrade(Client *c){
     int n=snprintf(resp,sizeof resp,
       "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n%s"
       "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",acao,strlen(json),json);
-    write(c->fd,resp,n); close(c->fd); c->fd=-1; return;
+    write_all(c->fd,resp,(size_t)n); cli_close(c); return;
   }
   if (web_serve_root() && path[0]=='/' && !strstr(path,"..")){   // serve the app (same-origin; overlay or bundle)
     serve_file(c,path); return;
@@ -2013,17 +2056,15 @@ static void ws_read(Client *c, int serial_fd){
   while (c->len >= 2){
     int op = b[0] & 0x0F, masked = b[1]&0x80, plen = b[1]&0x7F, off=2;
     if (plen==126){ if (c->len<4) return; plen=(b[2]<<8)|b[3]; off=4; }
-    else if (plen==127){ close(c->fd); c->fd=-1; return; }      // no 64-bit frames here
+    else if (plen==127){ cli_close(c); return; }                // no 64-bit frames here
     unsigned char *mask = b+off; if (masked) off+=4;
     if (c->len < off+plen) return;                              // partial frame — wait
-    if (op==0x8){ close(c->fd); c->fd=-1; return; }             // close
-    if (op==0x9){                                               // ping -> pong
-      // RFC 6455 §5.1: server->client frames MUST NOT be masked. Build a fresh unmasked pong
-      // (control frames carry <=125 bytes) rather than echoing the client's masked frame back.
-      unsigned char pong[2+125]; int pl = plen>125 ? 125 : plen;
-      pong[0]=0x8A; pong[1]=(unsigned char)pl;                  // FIN|pong, mask bit clear
-      for (int i=0;i<pl;i++) pong[2+i] = masked ? (unsigned char)(b[off+i]^mask[i&3]) : b[off+i];
-      if (write(c->fd,pong,2+pl)<0){ close(c->fd); c->fd=-1; return; }
+    if (op==0x8){ cli_close(c); return; }                       // close
+    if (op==0x9){                                               // ping -> pong, unmasked (a control frame carries <=125 bytes)
+      unsigned char pong[125]; int pl = plen>125 ? 125 : plen;
+      for (int i=0;i<pl;i++) pong[i] = masked ? (unsigned char)(b[off+i]^mask[i&3]) : b[off+i];
+      ws_send(c,0xA,pong,pl);
+      if (c->fd<0) return;
     }
     if (op==0x1){                                              // text: a command line
       char cmd[300]; int n = plen<(int)sizeof cmd-2 ? plen : (int)sizeof cmd-2;
@@ -2075,6 +2116,15 @@ static int parse_pmtxts(const char *line, Pmtxts *o){
 
 static volatile sig_atomic_t g_stop=0;
 static void on_sig(int s){ (void)s; g_stop=1; }
+// Children that have ended: the web-refresh worker leaves its exit status for the loop, any other wrote an answer.
+static int g_web_status = -1;
+static void reap_children(void){
+  int st; pid_t p;
+  while ((p=waitpid(-1,&st,WNOHANG))>0){
+    if (p==g_web_child){ g_web_child=0; g_web_status = WIFEXITED(st) ? WEXITSTATUS(st) : 3; }
+    else if (g_kids>0) g_kids--;
+  }
+}
 
 // Absolute, symlink-resolved path of THIS executable → out (returns 0 / -1). The self-update swap and
 // the bundled-app lookup both need to know where we actually live on disk.
@@ -2514,12 +2564,11 @@ int main(int argc, char **argv){
       if (k>0){ g_web_child=k; g_web_next=t_iter+6*3600e9; }            // running; next auto-check in 6 h
       else { g_web_next=t_iter+300e9; if (g_web_manual){ g_web_manual=0; web_bcast("error fork-failed"); } }  // retry in 5 min
     }
-    if (g_web_child>0){ int wst; pid_t r=waitpid(g_web_child,&wst,WNOHANG);
-      if (r==g_web_child || (r<0 && errno==ECHILD)){
-        int code = (r==g_web_child && WIFEXITED(wst)) ? WEXITSTATUS(wst) : 3;   // 0=refreshed 2=already-current else error
-        g_web_child=0; if (code==0) web_adopt_overlay(0);
-        if (g_web_manual){ g_web_manual=0; web_bcast(code==0?"done":code==2?"already-current":"error refresh-failed (see pccd log)"); }
-      }
+    reap_children();
+    if (g_web_status>=0){                                             // the worker has ended: 0=refreshed 2=already-current else error
+      int code=g_web_status; g_web_status=-1;
+      if (code==0) web_adopt_overlay(0);
+      if (g_web_manual){ g_web_manual=0; web_bcast(code==0?"done":code==2?"already-current":"error refresh-failed (see pccd log)"); }
     }
     // Sky snapshot: one S row per 60 s and one P (position) row per 10 s while NMEA is flowing (both
     // self-gate on freshness). The clock's drive is looked for every 5 s — it mounts and unmounts with the clock.
@@ -2576,30 +2625,22 @@ int main(int argc, char **argv){
     for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0){ cmap[np-(iLis+1)]=i; pf[np].fd=g_cli[i].fd; pf[np].events=POLLIN; np++; }
     if (poll(pf,np,500)<0 && errno!=EINTR) break;
 
-    // new connections
-    if (pf[iLis].revents & POLLIN){
-      int fd=accept(g_listen,NULL,NULL);
-      if (fd>=0){
-        fcntl(fd, F_SETFD, FD_CLOEXEC);
-        int placed=0;
-        for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd<0){ memset(&g_cli[i],0,sizeof(Client)); g_cli[i].fd=fd; g_cli[i].t0=now_mono_ns(); placed=1; break; }
-        if (!placed) close(fd);
-      }
-    }
     // client traffic
     for (int p=iLis+1;p<np;p++){
       if (!(pf[p].revents & (POLLIN|POLLHUP|POLLERR))) continue;
       Client *c=&g_cli[cmap[p-(iLis+1)]];
       int r=(int)read(c->fd,c->buf+c->len,sizeof c->buf-1-c->len);
-      if (r<=0){ close(c->fd); c->fd=-1; continue; }
+      if (r<0 && (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)) continue;
+      if (r<=0){ cli_close(c); continue; }
       c->len+=r;
       if (c->ws) ws_read(c,sfd); else http_or_upgrade(c);
     }
     // Reap slow-loris clients: a non-WS connection that never finishes its request (no CRLFCRLF) would
-    // otherwise hold one of the MAXCLI slots forever and eventually lock out every client, including the
-    // health probe. Completed requests already closed their fd; a WS upgrade set ws=1. 8 s is generous
-    // for a loopback/LAN request. The 500 ms poll timeout guarantees this sweep runs even with no traffic.
-    { double nn=now_mono_ns(); for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0 && !g_cli[i].ws && nn-g_cli[i].t0>8e9){ close(g_cli[i].fd); g_cli[i].fd=-1; } }
+    // otherwise hold its place forever. Completed requests already closed their fd; a WS upgrade set ws=1.
+    // 8 s is generous for a loopback request. The 500 ms poll timeout guarantees this sweep runs even with
+    // no traffic.
+    { double nn=now_mono_ns(); for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0 && !g_cli[i].ws && nn-g_cli[i].t0>8e9) cli_close(&g_cli[i]); }
+    if (pf[iLis].revents & POLLIN) accept_clients();        // after the traffic above, whose places these may take
     // serial — POLLNVAL matters: a USB-serial node that vanishes oddly on re-enumeration (a flash /
     // replug, routine here) can leave an fd that poll() reports as INVALID rather than HUP. Without
     // POLLNVAL in the mask that fd is never drained or closed, so poll returns it ready every

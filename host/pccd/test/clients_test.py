@@ -1,0 +1,89 @@
+# clients_test.py: whatever a client does, pccd goes on answering, reading the clock and obeying a stop.
+# Run: python3 test/clients_test.py ./pccd
+import os, socket, tempfile, shutil, threading, time
+from rig import Pccd, check, finish, sentence, wait_for
+
+LINE = "GPTXT,01,01,02,%06d " + "x" * 420          # long lines fill a socket sooner
+
+# ---- a WebSocket client that never reads, beside one that does ----
+with Pccd() as d:
+    good = d.ws(); stuck = d.ws(rcvbuf=4096)
+    check("two clients connect", good.status == 101 and stuck.status == 101)
+    got = []; done = threading.Event()
+    def reader():
+        while not done.is_set() and not good.closed: got.extend(good.lines(0.2))
+        got.extend(good.lines(0.5))
+    t = threading.Thread(target=reader); t.start()
+    want = []; worst = 0.0; alive = True; fed = 0
+    for i in range(2200):                             # about 1 MB
+        l = sentence(LINE % i); want.append(l)
+        if not d.feed(l, 2.0): alive = False; break
+        fed += len(l)
+        if i % 200 == 199:
+            ok, s = d.health(1.5); worst = max(worst, s); alive = alive and ok
+            if not ok: break
+    done.set(); t.join()
+    check("/health answers in under 0.5 s with a client that never reads", alive and worst < 0.5, "%d KB fed, worst %.2f s, answered %s" % (fed // 1024, worst, alive))
+    lines = [l for l in got if l.startswith("$GPTXT")]
+    check("the other client gets every line, whole and in order", lines == want and good.bad == 0, "%d of %d" % (len(lines), len(want)))
+    check("the client that never reads is dropped, once", d.log().count("stopped reading") == 1, d.log().count("stopped reading"))
+    back = d.ws(); l = sentence("GPTXT,01,01,02,after"); d.feed(l)
+    check("it can connect again and gets whole lines", back.status == 101 and l in back.lines(2, until=lambda o: l in o) and back.bad == 0)
+    check("a stop request is obeyed in under a second", d.stop(1.0))
+
+# ---- downloads that nobody reads ----
+web = tempfile.mkdtemp(prefix="pccd-web-")
+with open(os.path.join(web, "index.html"), "w") as f: f.write("<title>app</title>")
+with open(os.path.join(web, "big.bin"), "wb") as f: f.write(b"\0" * (12 << 20))
+with Pccd("-w", web, drive={"config.txt": "page_ms = 2000\r\n", "fwt.bin": b"\0" * (3 << 20)}) as d:
+    wait_for(lambda: b'"mounted":"' in d.get("/drive").body, 7)
+    slow = []
+    for path in ("/big.bin", "/drive?file=fwt.bin"):
+        s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096); s.connect(("127.0.0.1", d.port))
+        s.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % (path, d.port)).encode()); slow.append(s)
+        time.sleep(0.3); ok, sec = d.health(1.5)
+        check("/health answers while nobody reads %s" % path, ok and sec < 0.5, "%.2f s" % sec)
+        if not ok: break
+    check("a line still arrives", d.feed(sentence(LINE % 1), 1.0))
+    for s in slow: s.close()
+    if d.health(1.5)[0]:
+        r = d.get("/big.bin", timeout=10)
+        check("a client that reads gets the whole file", r.status == 200 and len(r.body) == 12 << 20, len(r.body))
+        check("the page is answered", d.get("/").body == b"<title>app</title>")
+        check("a missing file is a 404", d.get("/none.js").status == 404)
+        # ---- many at once, and connections that say nothing ----
+        def many(n):
+            out = []
+            for i in range(n):
+                s = socket.socket(); s.settimeout(5)
+                try: s.connect(("127.0.0.1", d.port)); out.append(s)
+                except OSError: s.close()
+            return out
+        socks = many(24); ok = 0
+        for s in socks:
+            try: s.sendall(("GET /index.html HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % d.port).encode())
+            except OSError: pass
+        for s in socks:
+            try: ok += s.recv(12) == b"HTTP/1.1 200"
+            except OSError: pass
+            s.close()
+        check("24 requests at the same moment are all answered", ok == 24, "%d of 24" % ok)
+        idle = many(200); h, sec = d.health(1.5)
+        check("200 silent connections do not keep a real request out", h and sec < 0.5, "%d open, %.2f s, answered %s" % (len(idle), sec, h))
+        for s in idle: s.close()
+shutil.rmtree(web, ignore_errors=True)
+
+# ---- a chronyd that has stopped reading its socket ----
+with Pccd("-r", chrony=True) as d:
+    wait_for(lambda: "chrony SOCK connected" in d.log(), 3)
+    while time.time() % 1 > 0.1: time.sleep(0.005)          # start of a second: the pulses agree with this clock
+    sent = 0; t = time.time()
+    while time.time() - t < 0.35 and d.pulse(int(t), sent): sent += 1
+    ok, sec = d.health(1.5)
+    d.chrony.setblocking(False); got = 0
+    try:
+        while d.chrony.recv(256): got += 1
+    except OSError: pass
+    check("samples reach chrony", got > 0, got)
+    check("a chronyd that stops reading loses samples, and nothing else", ok and sec < 0.5 and sent > got and d.log().count("is not reading") == 1 and "reconnecting" not in d.log(), "sent %d, taken %d, %.2f s" % (sent, got, sec))
+finish()
