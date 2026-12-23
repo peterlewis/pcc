@@ -7,11 +7,12 @@ import * as ASTRO from './astro-fw.js?v=90';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=6';
 import { prepReview, drawReview, tAtX } from './review.js?v=3';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=3';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=4';
 import { subSatellitePoint } from './satpass.js?v=2';
 import { parsePMSTAR, parsePMADEV } from './pmext.mjs?v=2';
 import { DEFAULT_CONFIG, configToState, stateToConfig } from './default-config.js?v=9';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
+import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 
 // config.txt is the single source of truth: the clock-behaviour defaults (enabled modes, colon,
 // astro dwell, …) are DERIVED from the canonical golden config, not hand-written here. See
@@ -74,6 +75,7 @@ class Component extends DcLite {
     tzOverride: 'auto', matrixFreq: '1.6',
     skyHeatmap: false, skyHorizon: false, skyTrails: true, skyLabels: true,
     appStale: false,   // the served app moved under this tab (pccd overlay refresh / Pages deploy) — offer a reload
+    linkLost: null,    // the app waits for a clock: 'lost' (it was connected) | 'none' (pccd has no clock) | null
     localBand: null,   // hosted page's hand-off to the local app: 'detected' | 'blocked' | 'absent' | null (see localHandoff)
     cfgReopen: false,  // a CLOCK-drive handle is remembered but needs a click to re-open (permission not held)
     cfgNote: '',       // one-line state of the drive read (overrides the derived cfgDriveNote while set)
@@ -128,13 +130,14 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=101'), import('./charts.js?v=111'), import('./realdev.js?v=123'), import('./emu-driver.js?v=45'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=5')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=101'), import('./charts.js?v=111'), import('./realdev.js?v=124'), import('./emu-driver.js?v=45'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=5')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { localStorage.removeItem('pccweb.cuckoo'); } catch (e) {}   // parked feature's persisted setting — clear the ghost
       this.session = SIM.createSession({ preroll: 1560 });
       this.realdev = RD.createRealDevice(this.session); // real Mk IV over Web Serial -> same session.S
       // ONE RECORDER: with no pccd recorder behind this connection, the browser keeps the clock's stream
       // (every line in, every command out, stamped as they happen) for REVIEW to replay.
+      this.realdev.setDropHandler(() => this.clockLost());
       this.realdev.setTrafficTap((ms, text, tx) => { if (this.browserRecords()) this.telemetryLog.recordLine(ms, text, tx); });
       // pccd bridge presence: probed at boot and refreshed every 15 s. Drives the Connection
       // room's live BRIDGE row and un-gates CONNECT DEVICE in browsers without Web Serial.
@@ -151,6 +154,7 @@ class Component extends DcLite {
         if (!!(next && next.history && next.history.stream) !== !!(prev && prev.history && prev.history.stream) && this.state.section === 'export') this.openReview();
         // The hosted page with a daemon on this machine: offer the local app, or go there if that is remembered.
         this.localHandoff(next);
+        if (!this.state.linkLost) this.keepConnected(next);   // while it waits, its own shorter timer runs
         // The clock's drive appeared under a live bridge connection → config.txt reads itself, no click.
         if (next && next.drive && !(prev && prev.drive) && this.session && this.session.S.real && this.realdev.transport && this.realdev.transport() === 'bridge') this.readClockDrive('auto');
         // First time we see a bridge this session, check GitHub once for a newer pccd (prompts in UPDATES).
@@ -163,6 +167,7 @@ class Component extends DcLite {
       }).catch(() => {});
       };
       try { this._localDismissed = sessionStorage.getItem('pcc.localDismissed') === '1'; } catch (e) { this._localDismissed = false; }
+      try { this._left = sessionStorage.getItem('pcc.left') === '1'; } catch (e) { this._left = false; }
       probeBridge();
       this.bridgeTimer = setInterval(probeBridge, 15000);
       // The WASM firmware emulator drives the display faces (the emulator IS the clock). Async
@@ -217,7 +222,7 @@ class Component extends DcLite {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKey);
     document.removeEventListener('visibilitychange', this.onVis);
-    clearTimeout(this.rebootTimer);
+    clearTimeout(this.rebootTimer); clearTimeout(this._retry);
     cancelAnimationFrame(this.raf);
     cancelAnimationFrame(this._dispRAF);
     clearInterval(this.hz);
@@ -1768,7 +1773,7 @@ class Component extends DcLite {
     this.mirrorDeviceClock();
     // Bridge RX-staleness watchdog: a host-side unplug over the pccd bridge leaves the WebSocket
     // open, so without this the app stays CONNECTED on a frozen stream. Drops to Standby after 8 s
-    // of silence (self-guarded; a no-op in Standby/Simulation and on a healthy stream).
+    // of silence, and connects again when the clock is back (self-guarded; a no-op without a clock).
     if (this.realdev && this.realdev.checkRxStale && !this._pccdUpdating) this.realdev.checkRxStale();   // a self-update drops the bridge briefly — not a "clock lost"
     // Telemetry logging — CONNECTED real data only. On by default (it stays on this machine, like
     // pccd's recorder); turning it off must stop beginSession/record too, not just the UI, so nothing
@@ -2479,6 +2484,8 @@ class Component extends DcLite {
   connInfo() {
     const S = this.session && this.session.S;
     if (!S) return { led: 'var(--txt3)', glow: 'transparent', state: 'INITIALISING', sub: 'LOADING MODULES' };
+    if (!S.connected && this.state.linkLost) return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', ...(this.state.linkLost === 'lost'
+      ? { state: 'RECONNECTING', sub: 'CLOCK LOST · SYSTEM TIME' } : { state: 'WAITING', sub: 'NO CLOCK ON USB' }) };
     if (!S.connected) return { led: 'var(--line2)', glow: 'transparent', state: 'STANDBY', sub: 'SYSTEM TIME · NO CLOCK' };
     if (S.rebooting) return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', state: 'REBOOT', sub: 'RE-ENUMERATING USB' };
     if (S.real) {
@@ -3197,6 +3204,7 @@ class Component extends DcLite {
       // quieter fallback for anyone without hardware. Shown only while in Standby.
       standbyOn: _mode === 'standby',
       onStandbyConnect: () => this.connectRealDevice(),
+      standbyTitle: st.linkLost === 'lost' ? 'RECONNECTING · CLOCK LOST' : st.linkLost ? 'WAITING · NO CLOCK ON USB' : 'STANDBY · NO CLOCK CONNECTED',
       onStandbyExplore: () => this.setSim(true),
       standbySerialNote: this.state.bridgeInfo ? 'PCC BRIDGE DETECTED'
         : (typeof navigator !== 'undefined' && !!navigator.serial) ? 'WEB SERIAL READY'
@@ -3498,11 +3506,46 @@ class Component extends DcLite {
     };
   }
 
-  // Open a real Mk IV over Web Serial. MUST be reached from a click (Web Serial
-  // requires a user gesture for the port picker) — used by both the Connect button
-  // and the clickable header status.
-  async connectRealDevice() {
-    if (!this.realdev || (this.session && this.session.S.connected)) return;
+  // ---------- staying connected (rules: reconnect.js) ----------
+  // On the page that pccd serves, the app connects by itself. On any page it comes back after a lost
+  // connection. DISCONNECT ends both for this tab, and CONNECT starts them again.
+  ownPage() { try { return location.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname); } catch (e) { return false; } }
+  setLeft(v) { this._left = v; try { if (v) sessionStorage.setItem('pcc.left', '1'); else sessionStorage.removeItem('pcc.left'); } catch (e) { /* private mode */ } }
+  clockLost() {
+    if (this._left) return;
+    this._tries = 0;
+    this.setState({ linkLost: 'lost' });
+    this.retryLater();
+  }
+  retryLater() { clearTimeout(this._retry); this._retry = setTimeout(() => this.keepConnected(), retryDelay(this._tries++)); }
+  // `health` is a /health answer that is already here; without it this asks pccd.
+  async keepConnected(health) {
+    const S = this.session && this.session.S, rd = this.realdev;
+    if (!S || !rd) return;
+    const h = health === undefined ? await rd.detectBridge() : health;
+    const device = h ? rd.bridgeHasClock(h) : await rd.knownPortReady();
+    if (shouldConnect({ ownPage: !!h && this.ownPage(), device, left: this._left, lost: !!this.state.linkLost, sim: this.state.sim,
+      connected: S.connected, busy: this._connecting || this._reviewing || this._pccdUpdating })) await this.connectRealDevice({ quiet: true });
+    if (this.state.linkLost && !this._left && !S.connected && !this.state.sim) this.retryLater();
+  }
+  // DISCONNECT, for whatever is there: the clock, the wait for one, or a simulation.
+  leaveClock() {
+    clearTimeout(this._retry);
+    const S = this.session && this.session.S;
+    if (this.state.sim) this.setSim(false);
+    else {
+      this.setLeft(true);
+      if (S && S.real && this.realdev) this.realdev.disconnect();
+    }
+    if (this.session) this.session.log('tx', 'CLOSE');
+    this.setState({ linkLost: null, scenario: 'locked' }); this.syncFaces();
+  }
+
+  // Connect to a real Mk IV. From a click it may open the browser's port picker (Web Serial needs the
+  // click); `quiet` is an attempt nobody clicked for (keepConnected).
+  async connectRealDevice({ quiet = false } = {}) {
+    if (!this.realdev || this._connecting || (this.session && this.session.S.connected)) return;
+    if (!quiet) this.setLeft(false);
     // A hosted page that has neither Web Serial nor a bridge in sight: the way through is the local app,
     // and the band says so — a bare "no transport" error left people guessing which address to use.
     if (this.hostedPage() && !(typeof navigator !== 'undefined' && navigator.serial) && !this.state.bridgeInfo) {
@@ -3513,8 +3556,11 @@ class Component extends DcLite {
     }
     this._devCaps = null;   // unknown until this device's config.txt is read (assume full meanwhile)
     if (this._reviewing) this.exitReview();   // a connect starts the live buffers afresh: give S back first
+    this._connecting = true;
     try {
-      await this.realdev.connect();
+      await this.realdev.connect({ quiet });
+      clearTimeout(this._retry);
+      if (this.state.linkLost) this.setState({ linkLost: null });
       try { localStorage.setItem('pcc.realDeviceSeen', '1'); } catch (e) { /* private mode */ }
       this.restoreSkyHistory('real');   // reload/unplug continuity — a real sky only restores into a real session
       this.setState({});
@@ -3522,9 +3568,11 @@ class Component extends DcLite {
       // still holds. Deferred a beat so the connect's own log lines land first.
       setTimeout(() => this.readClockDrive('auto'), 400);
     } catch (e) {
+      if (quiet) return;   // the clock is not back yet
       if (this.session) this.session.log('rx', 'ERR: ' + ((e && e.message) || 'connect cancelled'), true);
+      if (e && e.noClock) { this._tries = 0; this.setState({ linkLost: 'none' }); this.retryLater(); }   // pccd runs: wait for the clock
       this.setState({});
-    }
+    } finally { this._connecting = false; }
   }
 
   // The port identifier shown in the header and Connect room. Never invent an OS
@@ -3638,12 +3686,7 @@ class Component extends DcLite {
       simOn: !!st.sim,
       simBtnDisabled: !!(S && S.real),
       onConnect: () => this.setSim(!this.state.sim),
-      onDisconnect: () => {
-        if (!conn) return;
-        if (S && S.real && this.realdev) this.realdev.disconnect(); else if (this.session) this.session.disconnect();
-        if (this.session) this.session.log('tx', 'CLOSE');
-        this.setState({ scenario: 'locked' }); this.syncFaces();
-      },
+      onDisconnect: () => { if (conn || st.linkLost) this.leaveClock(); },
       // Read config.txt off the mounted CLOCK drive → initialise the face to the device's REAL state
       // (colon, enabled modes, brightness, zone). Serial can't read config back, so this is the only
       // accurate-init path — and it mostly happens by itself now (readClockDrive): through pccd when it
@@ -3721,8 +3764,8 @@ class Component extends DcLite {
       readCfgStyle: this.btn(false, this.appMode() === 'standby' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window)))),
       // SIMULATE is a toggle, never greyed by history — only blocked while a real device is live.
       // CONNECT DEVICE needs A transport: Web Serial or a detected pccd bridge (any browser).
-      realDisabled: conn || !(serialOk || bridgeOk), connectDisabled: !!(S && S.real), discDisabled: !conn,
-      btnRealStyle: this.btn(true, conn || !(serialOk || bridgeOk)), btnConnStyle: this.btn(false, !!(S && S.real)), btnDiscStyle: this.btn(false, !conn),
+      realDisabled: conn || !(serialOk || bridgeOk), connectDisabled: !!(S && S.real), discDisabled: !conn && !st.linkLost,
+      btnRealStyle: this.btn(true, conn || !(serialOk || bridgeOk)), btnConnStyle: this.btn(false, !!(S && S.real)), btnDiscStyle: this.btn(false, !conn && !st.linkLost),
       simBtnLabel: st.sim ? 'STOP SIMULATION' : 'SIMULATE',
       realSeen, isReal: !!(S && S.real),
       supSerial: serialOk ? 'AVAILABLE' : 'NOT AVAILABLE', supSerialC: serialOk ? 'var(--lock)' : 'var(--none)',
@@ -4610,7 +4653,6 @@ class Component extends DcLite {
     this._pccdUpdating = true;                          // also: freezes probeBridge + suppresses the RX watchdog
     const oldV = (this.state.bridgeInfo || {}).version || '';
     const want = this._pccdNewerTag;
-    const wasLive = !!(this.session && this.session.S.real && this.session.S.connected);   // a live clock session to restore?
     this._pccdUpd = { s: 'STARTING UPDATE…', c: 'var(--txt2)' };
     this.setState({});
     this.realdev.updateBridge((line) => {
@@ -4639,9 +4681,7 @@ class Component extends DcLite {
             clearInterval(rc); this._pccdUpdating = false; this._pccdNewerTag = null;
             this.setState({ bridgeInfo: j });
             this._pccdUpd = { s: 'UPDATED TO v' + (j.version || '?'), c: 'var(--lock)' };
-            // The bridge transport needs no user gesture, so make "reconnects automatically" true for a
-            // clock session too: re-establish it if the user was watching a live clock before the update.
-            if (wasLive && this.session && !this.session.S.connected) this.connectRealDevice();
+            if (this.state.linkLost) { this._tries = 0; this.keepConnected(j); }   // back to the clock at once
             this.setState({});
           } else if (tries > 40) {
             // ~28 s with no newer version — long enough to cover a blocking download + relaunch. Report by

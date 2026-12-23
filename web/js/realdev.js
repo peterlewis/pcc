@@ -12,7 +12,7 @@
 //
 // Chromium only (Web Serial). Gate the connect button on isSupported().
 
-import { Clock, BridgeClock } from './serial.js?v=25';
+import { Clock, BridgeClock } from './serial.js?v=26';
 import { ClockSession } from './clock-session.js?v=1';
 import { parseGGA, parseRMC, parseGSA, GSVBuffer } from './nmea.js?v=3';
 import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms } from './ppsts.js?v=15';
@@ -87,6 +87,8 @@ export function createRealDevice(session, opts = {}) {
     let clock = null;
     let visit = null;             // what this connection changed on the clock (clock-session.js)
     let visitTimer = null;        // asks for the messages that do not come by themselves
+    let usbIds = null;            // the USB IDs of the last Web Serial clock: how a lost one is found again
+    let onDrop = null;            // (why): the clock went away without a DISCONNECT
     // REPLAY (opts.replay): an instance with no transport that REVIEW feeds recorded lines through. It
     // runs on the recording's clock: every wall-clock read below is now(), which a replay sets to the
     // stamp of the line it is feeding. A past moment then goes through the exact live path.
@@ -592,6 +594,9 @@ export function createRealDevice(session, opts = {}) {
         // Is the pccd daemon running? Resolves its /health JSON ({pccd, version, device, chrony})
         // or null. The app polls this for the Connection room's live BRIDGE row.
         detectBridge() { return BridgeClock.detect(); },
+        bridgeHasClock(health) { return BridgeClock.hasClock(health); },
+        /// Is a clock that this visit used before plugged in again (Web Serial)?
+        async knownPortReady() { return !!(await Clock.knownPort(usbIds)); },
         updateBridge(onLine) { return BridgeClock.selfUpdate(onLine); },   // pccd self-update (tarball installs)
         refreshBridgeApp(onLine) { return BridgeClock.refreshApp(onLine); },// pull the latest web app from Pages (no relaunch)
         fetchBridgeHistory(params) { return BridgeClock.fetchHistory(params); },   // flight-recorder readout
@@ -604,9 +609,9 @@ export function createRealDevice(session, opts = {}) {
         // to ws.onclose — so when the clock is unplugged from the pccd HOST, pccd keeps the browser
         // socket open and silently retries the port, the line stream just stops, and the app would
         // sit CONNECTED forever on frozen telemetry. Called each app tick: if a live device has sent
-        // nothing for STALE_MS, mirror the physical-unplug teardown (drop to Standby; the user
-        // reconnects, exactly like the direct path after an unplug). Self-guards, so it's harmless
-        // on the direct path — a genuinely dead direct device deserves the same treatment.
+        // nothing for STALE_MS, mirror the physical-unplug teardown (drop to Standby; the app comes
+        // back when the clock does). Self-guards, so it's harmless on the direct path — a genuinely
+        // dead direct device deserves the same treatment.
         checkRxStale(nowMs = Date.now()) {
             if (!S.real || !S.connected || !lastRxT) return false;
             if (nowMs - lastRxT <= 8000) return false;
@@ -616,21 +621,30 @@ export function createRealDevice(session, opts = {}) {
             // Let the TRANSPORT go too. This path exists because the bridge socket does NOT close when
             // the clock unplugs at the daemon host (pccd just retries the port) — so leaving it attached
             // means the instant that stream resumes it quietly refills the rooms while the app still says
-            // STANDBY. Mirror a physical unplug all the way: drop the socket, and let the user reconnect
-            // deliberately when the clock is back (the bridge is still detected, so CONNECT stays live).
+            // STANDBY. Mirror a physical unplug all the way: drop the socket, and connect again (reconnect.js)
+            // when pccd has the clock back.
             letGo();   // nothing is sent: the clock is gone, and the next one on that port is not ours to change
+            if (onDrop) onDrop('no data for 8 s');
             return true;
         },
 
-        async connect() {
+        /// Called with the reason when the clock goes away by itself (unplugged, restarted, pccd gone).
+        setDropHandler(fn) { onDrop = typeof fn === 'function' ? fn : null; },
+
+        /// Connect. `quiet` is an attempt nobody clicked for: it needs a clock that is there, opens no
+        /// picker, and rejects with .noClock otherwise.
+        async connect({ quiet = false } = {}) {
             // Transport: if the pccd bridge daemon is running it OWNS the serial port (and is
             // feeding chrony), so direct Web Serial would fail anyway — auto-prefer the bridge.
             // No daemon -> the classic Web Serial picker. Same Clock surface either way.
             const bridge = await BridgeClock.detect();
             if (!bridge && !Clock.isSupported())
                 throw new Error('No transport: this browser lacks Web Serial and the pccd bridge is not running. Start pccd, or use Chrome/Edge.');
+            const known = quiet && !bridge ? await Clock.knownPort(usbIds) : null;
+            if (bridge ? !BridgeClock.hasClock(bridge) : (quiet && !known))
+                throw Object.assign(new Error(bridge ? 'pccd is running and finds no clock. Check the USB cable.' : 'no clock on USB'), { noClock: true });
             clock = bridge ? new BridgeClock() : new Clock();
-            const v = visit = new ClockSession();
+            const me = clock, v = visit = new ClockSession();
             ingesting = true;   // consume from the first sentence (S.real is only set at the end of connect())
             clock.addEventListener('line', (e) => { v.line(e.detail); if (onTraffic) onTraffic(Date.now(), e.detail, false); this.ingestLine(e.detail); });
             clock.addEventListener('tx', (e) => { v.sent(e.detail); if (onTraffic) onTraffic(Date.now(), e.detail, true); });
@@ -645,10 +659,14 @@ export function createRealDevice(session, opts = {}) {
                     // merge that stale real data. The explicit disconnect() path already does this;
                     // an unplug must too.
                     S.real = false; S.rebooting = false;
-                    stopAsking();
+                    const dropped = clock === me;   // letGo() has already let go of a clock we leave
+                    if (dropped) { clock = null; visit = null; stopAsking(); }
                     clearRealBuffers();
+                    if (d.message) log(`[serial] ${d.message}`, true);
+                    if (dropped && onDrop) onDrop(d.message || 'connection lost');
+                    return;
                 }
-                if (d.message) log(`[serial] ${d.message}`, d.connected === false);
+                if (d.message) log(`[serial] ${d.message}`);
             });
             clock.addEventListener('error', (e) => {
                 const msg = e.detail && e.detail.message ? e.detail.message : String(e.detail);
@@ -656,7 +674,8 @@ export function createRealDevice(session, opts = {}) {
             });
 
             try {
-                await clock.connect();     // user-gesture required (button handler)
+                await clock.connect(known);     // without a known port: the picker, which needs a click
+                usbIds = me.port && me.port.getInfo ? me.port.getInfo() : usbIds;
             } catch (e) {
                 // Picker cancelled / bridge unreachable: `ingesting` was armed before the await, so undo it
                 // (else a later stray line from a half-open transport would ingest into a non-connected app),

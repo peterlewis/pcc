@@ -43,10 +43,20 @@ export class Clock extends EventTarget {
         return vid && pid ? `USB ${vid}:${pid}` : 'USB SERIAL';
     }
 
-    /// Prompt the user to pick a serial port and open it at 115200.
-    /// Browser requires a user gesture for `requestPort`; call this from
+    /// A port that the person already allowed and that is plugged in, with the USB IDs of `like`
+    /// (SerialPort.getInfo()), or null. Needs no click and never opens the picker.
+    static async knownPort(like) {
+        if (!Clock.isSupported() || !like || !navigator.serial.getPorts) return null;
+        return (await navigator.serial.getPorts()).find((p) => {
+            const i = p.getInfo ? p.getInfo() : {};
+            return i.usbVendorId === like.usbVendorId && i.usbProductId === like.usbProductId;
+        }) || null;
+    }
+
+    /// Open `known` (from knownPort), or prompt the user to pick a serial port, at 115200.
+    /// Browser requires a user gesture for `requestPort`; without `known`, call this from
     /// a button click handler, not on page load.
-    async connect() {
+    async connect(known = null) {
         if (!Clock.isSupported()) {
             throw new Error('Web Serial is not supported in this browser. Use Chrome, Edge, Arc, Brave, or Opera.');
         }
@@ -55,7 +65,7 @@ export class Clock extends EventTarget {
         // No vendor/product filter — the Mk IV enumerates as a generic CDC
         // device and the exact IDs vary by board revision. Users pick from
         // the browser's port picker.
-        const port = await navigator.serial.requestPort({ filters: [] });
+        const port = known || await navigator.serial.requestPort({ filters: [] });
         await port.open({
             baudRate: 115200,
             dataBits: 8,
@@ -216,6 +226,10 @@ export class BridgeClock extends EventTarget {
     }
 
     static isSupported() { return typeof WebSocket !== 'undefined'; }
+
+    /// Does this /health answer come from a pccd that has a clock? `device` keeps the last port's name when
+    /// the clock is unplugged; serial_open says whether it is there.
+    static hasClock(health) { return !!(health && health.device && health.serial_open !== false); }
 
     /// Read a decimated slice of the daemon's flight-recorder archive (GET /history).
     /// params: { series: 'timing'|'sky'|'sats', from, to (epoch s), points }. Returns an array of

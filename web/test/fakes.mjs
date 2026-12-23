@@ -75,13 +75,13 @@ export function fakeSocket({ device = '/dev/cu.usbmodem1', refuse = false } = {}
 /// `routes` maps a path (without the query) to a function (url, init) => Response; /health is built in.
 export function fakeBridge({ running = true, health = {}, routes = {}, ...rest } = {}) {
     const me = fakeSocket(rest);
-    Object.assign(me, { running, health, routes, asked: [] });
+    Object.assign(me, { running, health, routes, asked: [], plugged: true });
     globalThis.fetch = async (url, init = {}) => {
         const u = new URL(String(url), 'http://127.0.0.1:4192');
         me.asked.push({ path: u.pathname, query: Object.fromEntries(u.searchParams), init });
         if (!me.running) throw new TypeError('Failed to fetch');
         if (me.routes[u.pathname]) return me.routes[u.pathname](u, init);
-        if (u.pathname === '/health') return Response.json({ pccd: 1, version: '0.11.0', device: me.device, chrony: true, ...me.health });
+        if (u.pathname === '/health') return Response.json({ pccd: 1, version: '0.11.0', device: me.device, serial_open: me.plugged, chrony: true, ...me.health });
         return new Response('not found', { status: 404 });
     };
     return me;
