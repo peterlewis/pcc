@@ -56,16 +56,17 @@ jobs:
         with: { ref: '${{ github.event.inputs.tag || github.ref }}' }
       - uses: actions/download-artifact@v4
         with: { name: pcc-web, path: docs }
-      # A Developer ID certificate from repo secrets, into a throwaway keychain, when one is set. Optional:
-      # signing only matters to someone who gives pccd Full Disk Access (a signed binary keeps the grant
-      # across updates). Without the secrets the macOS binary ships ad-hoc signed, as before.
+      # The Developer ID certificate from repo secrets, into a throwaway keychain. An installed pccd takes an
+      # update only with this signature, so a release without it would reach nobody: stop here instead. (It
+      # also keeps a Full Disk Access grant across updates.) dist.sh then asks the new program what an update
+      # will ask it (--check-release).
       - name: Import the signing certificate
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           MACOS_SIGN_ID: ${{ secrets.MACOS_SIGN_ID }}
         run: |
-          if [ -z "$MACOS_CERT_P12" ]; then echo "::notice::no signing certificate: the macOS binary is ad-hoc signed"; exit 0; fi
+          if [ -z "$MACOS_CERT_P12" ]; then echo "::error::no signing certificate (secret MACOS_CERT_P12): installed copies refuse an unsigned update"; exit 1; fi
           KC="$RUNNER_TEMP/sign.keychain-db"; KCPW=$(openssl rand -hex 24)
           echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p "$KCPW" "$KC"

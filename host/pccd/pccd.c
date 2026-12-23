@@ -78,6 +78,8 @@
 #include <stdint.h>
 #include <math.h>
 #include <time.h>
+#include <ctype.h>
+#include <stdarg.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>                   /* _NSGetExecutablePath — locate a co-located bundled app */
 #include <sys/param.h>
@@ -122,6 +124,16 @@ static const char *g_platform = PCCD_PLATFORM;
 static const char *g_platform = NULL;
 #endif
 static int    g_updatable = 0;           // set in main(): platform known AND running a bundled tarball
+// What the program of a release must be signed with before anything in its archive runs (macOS; codesign's
+// language for it). The rest of the archive has to match PCCD_BUNDLE, the checksum dist.sh builds into that
+// program, so the signature stands for the app and the installer too.
+#ifndef PCCD_SIGNED_BY
+#define PCCD_SIGNED_BY "identifier \"ws.ptrl.pccd\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists" \
+  " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"4Q6PGH5UH6\""
+#endif
+#ifndef PCCD_BUNDLE
+#define PCCD_BUNDLE ""
+#endif
 static char **g_argv = NULL;             // saved argv for an execv() relaunch after a standalone update
 
 // ---- the $PMTXTS stream is OURS to switch on -------------------------------------------------------
@@ -963,7 +975,8 @@ static char *hist_query(const char *qs, size_t *blen){
       if (typ=='T' && !sky){
         double off,jit,ppm,tmp;
         if (sscanf(ln,"T,%*f,%lf,%lf,%lf,%lf",&off,&jit,&ppm,&tmp)!=4) continue;
-        if (off<b[i].mn)b[i].mn=off; if (off>b[i].mx)b[i].mx=off;
+        if (off<b[i].mn) b[i].mn=off;
+        if (off>b[i].mx) b[i].mx=off;
         b[i].sum+=off; b[i].jit=jit; b[i].ppm=ppm; b[i].tmp=tmp; b[i].n++;
       } else if (typ=='S' && sky){
         int fx,used; double hd;
@@ -1936,7 +1949,7 @@ static int origin_ok(const char *o){
 }
 
 // Quote a string as a single POSIX-sh word ('...', with embedded ' escaped as '\''), so a path or URL
-// containing a quote or shell metacharacter can't break out of the system()/popen() strings in self_update.
+// containing a quote or shell metacharacter can't break out of a command an update or a refresh runs.
 static void shq(char *out, size_t cap, const char *in){
   size_t o=0; if (o+1<cap) out[o++]='\'';
   for (; *in; in++){
@@ -2173,6 +2186,7 @@ static void http_or_upgrade(Client *c){
     if (tabs>=MAXWS){ http_simple(c,"503 Service Unavailable","text/plain","too many tabs\n"); return; }
     if (send(c->fd,resp,(size_t)n,MSG_DONTWAIT)!=n){ cli_close(c); return; }
     c->ws=1; c->len=0;
+    int room=512*1024; setsockopt(c->fd,SOL_SOCKET,SO_SNDBUF,&room,sizeof room);   // ten minutes of lines for a tab that has stopped reading; then it is dropped
     char hello[600]; snprintf(hello,sizeof hello,"#PCCD v1 device=%s",g_devpath);
     ws_send_text(c,hello,(int)strlen(hello));
     fprintf(stderr,"[pccd] websocket client connected\n");
@@ -2274,9 +2288,9 @@ static void http_answer(Client *c, const char *method, char *path){
   http_simple(c,"200 OK","text/plain",
     "pccd: Precision Clock bridge. WebSocket here; GET /health for status.\n");
 }
-static int  self_update(int dry, Client *cli);   // defined below main's helpers; a "pccd:" control frame calls it
-static void upd_progress(Client *cli, const char *msg);
-static void web_progress(Client *cli, const char *msg);   // defined after self_update; called from ws_read
+static void upd_start(int dry, Client *c);                // both with the updates, below; a "pccd:" control frame calls them
+static void upd_tell(Client *c, const char *msg);
+static void web_progress(Client *cli, const char *msg);
 static int  web_refresh(int dry, Client *cli);
 // Unmask + deliver client->server text frames: each is a command line for the clock's serial port.
 static void ws_read(Client *c, int serial_fd){
@@ -2301,8 +2315,8 @@ static void ws_read(Client *c, int serial_fd){
       cmd[n]=0;
       if (n>0){
         if (!strncmp(cmd,"pccd:",5)){                          // bridge control, NOT a clock command
-          if      (!strcmp(cmd,"pccd:update"))     self_update(0,c);   // may exec/exit → never returns on success
-          else if (!strcmp(cmd,"pccd:update-dry")) self_update(1,c);
+          if      (!strcmp(cmd,"pccd:update"))     upd_start(0,c);
+          else if (!strcmp(cmd,"pccd:update-dry")) upd_start(1,c);
           else if (!strcmp(cmd,"pccd:web-refresh")){
             // Never run the fetch inline — it would block the single-threaded poll loop and stall timekeeping.
             // Mark a manual request; the loop forks the worker next iteration and broadcasts the outcome.
@@ -2310,7 +2324,7 @@ static void ws_read(Client *c, int serial_fd){
             else if (g_web_child>0) web_progress(c,"error busy (a refresh is already running)");
             else { g_web_manual=1; web_progress(c,"started"); }
           }
-          else upd_progress(c,"error unknown-control");
+          else upd_tell(c,"error unknown-control");
         } else if (serial_fd>=0){
           raw_line(cmd,1);
           memcpy(cmd+n,"\r\n",2);                               // the firmware ends a line with CR LF
@@ -2344,13 +2358,16 @@ static int parse_pmtxts(const char *line, Pmtxts *o){
 
 static volatile sig_atomic_t g_stop=0;
 static void on_sig(int s){ (void)s; g_stop=1; }
-// Children that have ended: the web-refresh worker leaves its exit status for the loop, one looked into the
-// clock's drive, one wrote the clock's menu choices, one cleaned up the recordings, and any other wrote an answer.
-static int g_web_status = -1;
+// Children that have ended: the two that download (an update, a newer app) leave their exit status for the loop,
+// one looked into the clock's drive, one wrote the clock's menu choices, one cleaned up the recordings, and any
+// other wrote an answer.
+static int   g_web_status = -1, g_upd_status = -1;
+static pid_t g_upd_child = 0;
 static void reap_children(void){
   int st; pid_t p;
   while ((p=waitpid(-1,&st,WNOHANG))>0){
     if (p==g_web_child){ g_web_child=0; g_web_status = WIFEXITED(st) ? WEXITSTATUS(st) : 3; }
+    else if (p==g_upd_child){ g_upd_child=0; g_upd_status = WIFEXITED(st) ? WEXITSTATUS(st) : 3; }
     else if (p==g_drive_child){ g_drive_child=0; if (p!=g_drive_skip) drive_probed(WIFEXITED(st) ? WEXITSTATUS(st) : EIO); }
     else if (p==g_clean_child) g_clean_child=0;
     else if (p==g_cfg_child){ g_cfg_child=0; if (g_cfg_again){ g_cfg_again=0; g_cfg_ask=1; } }
@@ -2406,127 +2423,182 @@ static int ver_cmp(const char *a, const char *b){
   if (an!=bn) return an-bn;
   return ap-bp;
 }
-// One progress line → the requesting WebSocket client (as "pccd:update <msg>") and the log.
-static void upd_progress(Client *cli, const char *msg){
-  fprintf(stderr,"[pccd] update: %s\n",msg);
-  if (cli && cli->fd>=0){ char f[200]; int n=snprintf(f,sizeof f,"pccd:update %s",msg); ws_send_text(cli,f,n); }
+// One shell command. Nonzero when it fails, or would not fit. Every path in it is quoted by shq().
+static int run_sh(const char *fmt, ...) __attribute__((format(printf,1,2)));
+static int run_sh(const char *fmt, ...){
+  static char cmd[32768]; va_list ap; va_start(ap,fmt); int n=vsnprintf(cmd,sizeof cmd,fmt,ap); va_end(ap);
+  return n<0 || n>=(int)sizeof cmd ? -1 : system(cmd);
 }
-// Pull the latest release tarball for THIS platform, verify it, atomically swap our own binary + the
-// bundled app, and relaunch. Every fetch/verify step gates BEFORE anything on disk is touched, so a
-// failure leaves the install exactly as it was. `dry` runs the whole pipeline but stops before the
-// swap. Returns 0 = swapped (process re-execs/exits), <0 = error (untouched), >0 = already current.
-// Only shells out to `curl`/`tar`/`shasum` with compile-time-constant and mkdtemp-generated paths —
-// nothing user-derived reaches a shell, so there is no injection surface.
-static int self_update(int dry, Client *cli){
-  if (!g_updatable){
-    upd_progress(cli, g_platform ? "error not-a-tarball-install (run the downloaded pccd, no -w)"
-                                 : "error self-update unavailable in this build");
-    return -1;
-  }
-  // A concurrent web-refresh worker must not outlive us: after we clear the overlay and execv, it could
-  // rename its staged app into place and resurrect a stale overlay. Kill + reap it before touching disk.
-  if (g_web_child>0){ kill(g_web_child,SIGKILL); waitpid(g_web_child,NULL,0); g_web_child=0; }
-  // We are (typically) root and about to shell out to curl/tar/shasum/awk/rm via /bin/sh. Pin a trusted
-  // PATH so none of those resolve to an attacker-planted binary in a writable early-PATH dir — the shell-
-  // out helpers must come from the system, not from wherever the daemon happened to inherit PATH from.
-  setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
-  char self[4096]; if (exe_realpath(self,sizeof self)!=0){ upd_progress(cli,"error cannot-locate-self"); return -1; }
-  char dir[4096]; snprintf(dir,sizeof dir,"%s",self);
-  char *slash=strrchr(dir,'/'); if(!slash){ upd_progress(cli,"error bad-exe-path"); return -1; } *slash=0;
+// The commands an update and a refresh need come from the system, not from a PATH someone else can fill.
+static void pin_path(void){ setenv("PATH","/usr/bin:/bin:/usr/sbin:/sbin",1); }
+// A child that downloads is in a group of its own, so stopping it stops its curl too.
+static pid_t worker(int keep){
+  pid_t k=fork();
+  if (k==0){ setpgid(0,0); child_init(keep); pin_path(); }
+  else if (k>0) setpgid(k,k);
+  return k;
+}
+static void worker_stop(pid_t *k){ if (*k>0){ kill(-*k,SIGKILL); kill(*k,SIGKILL); waitpid(*k,NULL,0); *k=0; } }
+static void rm_rf(const char *path, int wait){
+  pid_t k=fork();
+  if (k==0){ child_init(-1); execl("/bin/rm","rm","-rf","--",path,(char*)NULL); _exit(127); }
+  if (k>0 && wait) waitpid(k,NULL,0);
+}
 
-  // Stage inside the install dir so every rename() below is same-filesystem (atomic, no cross-device copy).
-  char tmp[4096]; snprintf(tmp,sizeof tmp,"%s/.pccd-update-XXXXXX",dir);
-  if (!mkdtemp(tmp)){ upd_progress(cli,"error mkdtemp"); return -1; }
-
-  const char *base=getenv("PCCD_UPDATE_BASE");                          // test seam; unset in production
+// An update, in two parts. A child process downloads the release, checks it and unpacks it beside this
+// program, while time and recording go on. Then the loop puts it in place (renames, so one moment) and
+// starts it in this same process. Whatever fails before that leaves the install as it was.
+static char   g_upd_dir[4096] = "";       // where it is unpacked: <this folder>/.pccd-update-XXXXXX
+static int    g_upd_fd = -1, g_upd_dry = 0;   // the child's progress lines; its release is only checked, not installed
+static int    g_upd_out = -1;             // in that child: where they go. -1 = the terminal (pccd --update)
+static Client *g_upd_cli = NULL;          // the tab that asked...
+static double g_upd_t0 = 0, g_upd_next = 0;   // ...while it is still the same one; when to say how far the download is
+static void upd_tell(Client *c, const char *msg){
+  fprintf(stderr,"[pccd] update: %s\n",msg);
+  if (c && c->fd>=0){ char f[240]; int n=snprintf(f,sizeof f,"pccd:update %s",msg); ws_send_text(c,f,n); }
+}
+static void upd_progress(const char *msg){ upd_tell(g_upd_cli && g_upd_cli->t0==g_upd_t0 ? g_upd_cli : NULL, msg); }
+static int upd_say(int status, const char *msg){     // in the child: one line, and the status to end with
+  if (g_upd_out>=0) dprintf(g_upd_out,"%s\n",msg); else fprintf(stderr,"[pccd] update: %s\n",msg);
+  return status;
+}
+// NULL when this program can be updated and there is a folder to unpack into, else what is wrong.
+static const char *upd_prepare(void){
+  if (!g_updatable) return g_platform ? "error not-a-tarball-install (run the downloaded pccd, no -w)" : "error self-update unavailable in this build";
+  char self[4096]; if (exe_realpath(self,sizeof self)!=0) return "error cannot-locate-self";
+  *strrchr(self,'/')=0;
+  if (snprintf(g_upd_dir,sizeof g_upd_dir,"%s/.pccd-update-XXXXXX",self)>=(int)sizeof g_upd_dir || !mkdtemp(g_upd_dir)){
+    g_upd_dir[0]=0; return "error cannot write to the folder pccd is in (as root: sudo pccd --update)"; }
+  return NULL;
+}
+static int signed_ok(const char *prog){
+#ifdef __APPLE__
+  char q[8300], rule[1200]; shq(q,sizeof q,prog); shq(rule,sizeof rule,PCCD_SIGNED_BY);
+  return run_sh("/usr/bin/codesign --verify --strict -R=%s %s 2>/dev/null",rule,q)==0;
+#else
+  (void)prog; return 1;                                       // nothing to check it with: the checksum has to do
+#endif
+}
+// `pccd --check-release DIR`: may the release unpacked in DIR be installed? The first line says why not. An
+// update asks this of the new program once its signature is good; dist.sh asks it before it packs a release.
+static int release_check(const char *dir){
+  char prog[4200], q[8300]; snprintf(prog,sizeof prog,"%s/pccd",dir); shq(q,sizeof q,dir); pin_path();
+  if (!signed_ok(prog)){ puts("not-signed (the program does not carry the release signature)"); return 1; }
+  if (run_sh("cd %s && [ -z \"$(find . ! -type f ! -type d)\" ] && S=sha256sum && { command -v shasum >/dev/null 2>&1 && S='shasum -a 256'; true; } && "
+             "[ \"$(find . -type f ! -path ./pccd -print0 | LC_ALL=C sort -z | xargs -0 $S | $S | cut -c1-64)\" = '" PCCD_BUNDLE "' ]",q)!=0){
+    puts("wrong-files (the app or the installer is not the one this program was built with)"); return 1; }
+  if (self_test()!=0){ puts("new-binary-failed-selftest"); return 1; }
+  return 0;
+}
+// The child's part. 0 = ready in g_upd_dir (or checked, when only that was asked), 1 = nothing newer, 2 = no.
+static int upd_fetch(int dry){
+  const char *base=getenv("PCCD_UPDATE_BASE");                 // test seam; unset in production
   if (!base || !*base) base="https://github.com/peterlewis/pcc/releases/latest/download";
-  // Everything below shells out to curl/tar/shasum. Quote every non-constant path/URL as one sh word (shq)
-  // so an install path or base URL containing a quote/metacharacter can't break out of the command string.
-  char qbase[8300], qtmp[8300];
-  shq(qbase,sizeof qbase,base); shq(qtmp,sizeof qtmp,tmp);
-  char cmd[16384]; int rc=-1; char nver[64]={0};
-  do {
-    upd_progress(cli,"downloading");
-    snprintf(cmd,sizeof cmd,"curl -fsSL --connect-timeout 10 --max-time 300 %s/pccd-%s.tar.gz -o %s/pcc.tgz",qbase,g_platform,qtmp);
-    if (system(cmd)!=0){ upd_progress(cli,"error download-failed (need curl + network)"); break; }
-    // SHA-256, fail CLOSED: a release always ships SHA256SUMS, so a missing/failed fetch means refuse —
-    // never install unverified. (The -t + strictly-newer gates below are independent belt-and-braces.)
-    snprintf(cmd,sizeof cmd,"curl -fsSL --connect-timeout 10 --max-time 30 %s/SHA256SUMS -o %s/SHA256SUMS 2>/dev/null",qbase,qtmp);
-    if (system(cmd)!=0){ upd_progress(cli,"error sha256sums-unavailable (refusing unverified install)"); break; }
-    snprintf(cmd,sizeof cmd,
-      "cd %s && H=$(command -v shasum >/dev/null 2>&1 && shasum -a 256 pcc.tgz || sha256sum pcc.tgz) && "
-      "got=${H%%%% *} && want=$(awk '/pccd-%s\\.tar\\.gz/{print $1}' SHA256SUMS) && "
-      "[ -n \"$want\" ] && [ \"$got\" = \"$want\" ]", qtmp, g_platform);
-    if (system(cmd)!=0){ upd_progress(cli,"error sha256-mismatch"); break; }
-    upd_progress(cli,"extracting");
-    snprintf(cmd,sizeof cmd,"tar xzf %s/pcc.tgz -C %s",qtmp,qtmp);
-    if (system(cmd)!=0){ upd_progress(cli,"error extract-failed"); break; }
-    char nbin[4200], qnbin[8300]; struct stat st;
-    snprintf(nbin,sizeof nbin,"%s/pcc/pccd",tmp);
-    if (stat(nbin,&st)!=0){ upd_progress(cli,"error no-binary-in-tarball"); break; }
-    chmod(nbin,0755); shq(qnbin,sizeof qnbin,nbin);
-    upd_progress(cli,"verifying");
-    snprintf(cmd,sizeof cmd,"%s -t >/dev/null 2>&1",qnbin);            // GATE 1: new binary passes its own self-test
-    if (system(cmd)!=0){ upd_progress(cli,"error new-binary-failed-selftest"); break; }
-    snprintf(cmd,sizeof cmd,"%s --version 2>/dev/null",qnbin);         // GATE 2: strictly newer than us
-    FILE *vp=popen(cmd,"r"); if (vp){ if(!fgets(nver,sizeof nver,vp)) nver[0]=0; pclose(vp); }
-    nver[strcspn(nver,"\r\n")]=0;
-    if (ver_cmp(nver,PCCD_VERSTR) <= 0){
-      char m[160]; snprintf(m,sizeof m,"already-current (have %s, latest %s)",PCCD_VERSTR,nver[0]?nver:"?");
-      upd_progress(cli,m); rc=1; break;
-    }
-    if (dry){ char m[160]; snprintf(m,sizeof m,"dry-run OK — would update %s -> %s",PCCD_VERSTR,nver); upd_progress(cli,m); rc=0; break; }
-    // ---- swap ----
-    upd_progress(cli,"installing");
-    // Binary: hard-link the old aside for rollback, then ONE atomic rename replaces `self`. rename() swaps
-    // the directory entry in a single step, so the exec path is never absent — a crash mid-swap still boots.
-    char bak[4200]; snprintf(bak,sizeof bak,"%s.bak",self);
-    unlink(bak); if (link(self,bak)!=0){ /* backup best-effort; the atomic rename below is what matters */ }
-    if (rename(nbin,self)!=0){ upd_progress(cli,"error binary-swap-failed"); break; }   // on failure `self` is untouched
-    chmod(self,0755);
-    // App: swap whatever we actually serve — opt_webroot is <dir>/pcc-web OR the FHS ../share/pcc/web.
-    char nweb[4200]; snprintf(nweb,sizeof nweb,"%s/pcc/pcc-web",tmp);
-    if (opt_webroot && stat(nweb,&st)==0){
-      char webbak[4300], qwebbak[8500]; snprintf(webbak,sizeof webbak,"%s.old",opt_webroot);
-      shq(qwebbak,sizeof qwebbak,webbak);
-      snprintf(cmd,sizeof cmd,"rm -rf %s",qwebbak); if(system(cmd)){}
-      if (rename(opt_webroot,webbak)!=0){                              // couldn't stash current app — install directly
-        if (rename(nweb,opt_webroot)!=0) upd_progress(cli,"warn app-not-swapped (binary updated)");
-      } else if (rename(nweb,opt_webroot)!=0){
-        rename(webbak,opt_webroot);                                    // restore the stash
-        upd_progress(cli,"warn app-not-swapped (binary updated)");
-      } else { snprintf(cmd,sizeof cmd,"rm -rf %s",qwebbak); if(system(cmd)){} }
-    }
-    // A release supersedes any Pages overlay we were tracking — drop it so the freshly-bundled app shows
-    // (PCCD_WEB_TRACK, if on, re-establishes from Pages on the next check).
-    if (opt_webroot){ char par2[4096]; snprintf(par2,sizeof par2,"%s",opt_webroot); char *s2=strrchr(par2,'/');
-      if (s2){ *s2=0; char ov2[4300],qov2[8600]; snprintf(ov2,sizeof ov2,"%s/pcc-web-live",par2); shq(qov2,sizeof qov2,ov2);
-        snprintf(cmd,sizeof cmd,"rm -rf %s",qov2); if(system(cmd)){} g_weblive[0]=0; } }
-    // Installer: refresh the exe-adjacent copy so the planted repair/upgrade/uninstall script tracks the
-    // release (it is the sole writer of the LaunchDaemon plist / systemd unit, so re-running it after this
-    // brings those up to date too). Same-dir atomic rename; best-effort like the app swap. `dir` is the
-    // exe's directory — $PREFIX for a service install, the extracted pcc/ for a plain tarball run.
-    { char nins[4300], ins[4300]; snprintf(nins,sizeof nins,"%s/pcc/install-service.sh",tmp);
-      snprintf(ins,sizeof ins,"%s/install-service.sh",dir);
-      if (stat(nins,&st)==0 && rename(nins,ins)==0) chmod(ins,0755); }
-    rc=0;
-  } while(0);
+  char qb[8300], qd[8300], prog[4200], qp[8300]; shq(qb,sizeof qb,base); shq(qd,sizeof qd,g_upd_dir);
+  snprintf(prog,sizeof prog,"%s/pcc/pccd",g_upd_dir); shq(qp,sizeof qp,prog);
+  // What an update that was cut short (a power cut) left here goes first.
+  run_sh("find %s/.. -maxdepth 1 -type d \\( -name '.pccd-update-*' -o -name '.pccd-web-*' \\) -mmin +60 -exec rm -rf {} +",qd);
+  upd_say(0,"downloading");
+  if (run_sh("curl -fsSL --proto-redir =https --connect-timeout 10 --max-time 900 --max-filesize 209715200 %s/pccd-%s.tar.gz -o %s/pcc.tgz",qb,g_platform,qd)!=0)
+    return upd_say(2,"error download-failed (need curl + network)");
+  // The checksum catches a damaged download. A release always has one, so none means no.
+  if (run_sh("curl -fsSL --proto-redir =https --connect-timeout 10 --max-time 30 %s/SHA256SUMS -o %s/SHA256SUMS 2>/dev/null",qb,qd)!=0)
+    return upd_say(2,"error sha256sums-unavailable (refusing unverified install)");
+  upd_say(0,"verifying");
+  if (run_sh("cd %s && H=$(command -v shasum >/dev/null 2>&1 && shasum -a 256 pcc.tgz || sha256sum pcc.tgz) && got=${H%%%% *} && "
+             "want=$(awk '/pccd-%s\\.tar\\.gz/{print $1}' SHA256SUMS) && [ -n \"$want\" ] && [ \"$got\" = \"$want\" ]",qd,g_platform)!=0)
+    return upd_say(2,"error sha256-mismatch");
+  // Owned by whoever runs this, never by the account the archive names, and writable by no one else.
+  if (run_sh("cd %s && tar xzf pcc.tgz --no-same-owner && rm -f pcc.tgz && chmod -R a-s,u=rwX,go=rX pcc && [ -f pcc/pccd ] && [ ! -L pcc/pccd ] && chmod 755 pcc/pccd",qd)!=0)
+    return upd_say(2,"error extract-failed");
+  if (!signed_ok(prog)) return upd_say(2,"error not-signed (this is not a release of pccd)");
+  char cmd[17000], ver[64]="", why[160]="", m[240]; FILE *f;
+  snprintf(cmd,sizeof cmd,"%s --version 2>/dev/null",qp);
+  if ((f=popen(cmd,"r"))){ if (!fgets(ver,sizeof ver,f)) ver[0]=0; pclose(f); }
+  ver[strcspn(ver,"\r\n")]=0;
+  if (ver_cmp(ver,PCCD_VERSTR)<=0){ snprintf(m,sizeof m,"already-current (have %s, latest %s)",PCCD_VERSTR,ver[0]?ver:"?"); return upd_say(1,m); }
+  snprintf(cmd,sizeof cmd,"%s --check-release %s/pcc 2>/dev/null",qp,qd);
+  int st=-1; if ((f=popen(cmd,"r"))){ if (!fgets(why,sizeof why,f)) why[0]=0; st=pclose(f); }
+  why[strcspn(why,"\r\n")]=0;
+  if (st!=0){ snprintf(m,sizeof m,"error %s",why[0]?why:"new-binary-failed-selftest"); return upd_say(2,m); }
+  if (dry){ snprintf(m,sizeof m,"dry-run OK: %s can be replaced by %s",PCCD_VERSTR,ver); return upd_say(0,m); }
+  return 0;
+}
+// Put it in place. Renames only: each file is the old one or the new one at any moment, and what is replaced
+// goes into g_upd_dir, to be removed with it. The program before this one stays as pccd.bak until the new one
+// has proved itself (main). 0 = the new program is in place.
+static int upd_swap(char *self, size_t cap){
+  upd_progress("installing");
+  char dir[4096], a[4300], b[4300]; struct stat st;
+  if (exe_realpath(self,cap)!=0){ upd_progress("error cannot-locate-self"); return -1; }
+  snprintf(dir,sizeof dir,"%s",self); *strrchr(dir,'/')=0;
+  snprintf(b,sizeof b,"%s.bak",self); unlink(b); if (link(self,b)!=0){ /* best effort: the rename below is what matters */ }
+  snprintf(a,sizeof a,"%s/pcc/pccd",g_upd_dir);
+  if (rename(a,self)!=0){ upd_progress("error binary-swap-failed"); return -1; }
+  // The app goes where it is served from: <dir>/pcc-web, or ../share/pcc/web in a packaged install.
+  snprintf(a,sizeof a,"%s/pcc/pcc-web",g_upd_dir); snprintf(b,sizeof b,"%s/old-app",g_upd_dir);
+  int had = rename(opt_webroot,b)==0;
+  if (rename(a,opt_webroot)!=0){ if (had) rename(b,opt_webroot); upd_progress("warn app-not-swapped (binary updated)"); }
+  // An app that was downloaded from Pages would be served in front of the one that has just come.
+  snprintf(a,sizeof a,"%s",opt_webroot); char *sl=strrchr(a,'/');
+  if (sl){ snprintf(sl,sizeof a-(size_t)(sl-a),"/pcc-web-live"); snprintf(b,sizeof b,"%s/old-live",g_upd_dir); rename(a,b); g_weblive[0]=0; }
+  // The installer beside the program is what repairs or removes the service: it has to fit the release.
+  snprintf(a,sizeof a,"%s/pcc/install-service.sh",g_upd_dir); snprintf(b,sizeof b,"%s/install-service.sh",dir);
+  if (stat(a,&st)==0) rename(a,b);
+  return 0;
+}
+static void upd_clear(int wait){ if (g_upd_dir[0]) rm_rf(g_upd_dir,wait); g_upd_dir[0]=0; }
 
-  snprintf(cmd,sizeof cmd,"rm -rf %s",qtmp); if(system(cmd)){}          // clean the staging dir
-  if (rc!=0) return rc;                                                 // error / already-current: keep running
-
-  if (!cli){   // CLI one-shot (`pccd --update`): the on-disk install is updated; there's no running daemon to relaunch here.
-    fprintf(stderr,"[pccd] update complete — installed the new version. Start pccd (or restart its service) to run it.\n");
-    return 0;
-  }
-  upd_progress(cli,"done — restarting on the new version");
-  // Daemon self-relaunch: execv preserves the PID, so a launchd/systemd supervisor keeps tracking this
-  // job (no KeepAlive dependency, no restart gap); g_argv are the daemon's own args, minus any --update.
-  // The long-lived sockets are FD_CLOEXEC, so the fresh image re-binds the port and re-opens the tty cleanly.
-  raw_flush();                                   // the stream's last second, before this image is replaced
-  execv(self,g_argv);
-  upd_progress(cli,"error execv-failed — restart pccd to finish");
-  return -1;
+// UPDATE NOW in the app.
+static void upd_start(int dry, Client *c){
+  if (g_upd_child>0 || g_upd_fd>=0){ upd_tell(c,"error busy (an update is already running)"); return; }
+  const char *no=upd_prepare(); if (no){ upd_tell(c,no); return; }
+  int p[2]; if (pipe(p)!=0){ upd_tell(c,"error pipe"); upd_clear(0); return; }
+  pid_t k=worker(p[1]);
+  if (k==0){ g_upd_out=p[1]; _exit(upd_fetch(dry)); }
+  close(p[1]);
+  if (k<0){ close(p[0]); upd_tell(c,"error fork-failed"); upd_clear(0); return; }
+  fcntl(p[0],F_SETFL,O_NONBLOCK); fcntl(p[0],F_SETFD,FD_CLOEXEC);
+  g_upd_fd=p[0]; g_upd_child=k; g_upd_dry=dry; g_upd_status=-1; g_upd_cli=c; g_upd_t0=c->t0; g_upd_next=now_mono_ns()+3e9;
+}
+// Once a turn: pass its progress on, and finish what it has started.
+static void upd_turn(void){
+  static char ln[240]; static size_t n=0; char ch; struct stat st; char p[4200], m[60];
+  if (g_upd_fd<0) return;
+  while (read(g_upd_fd,&ch,1)==1){ if (ch=='\n'){ ln[n]=0; n=0; if (ln[0]) upd_progress(ln); } else if (n<sizeof ln-1) ln[n++]=ch; }
+  if (g_upd_status<0){                                         // still at it: say how far the download is
+    snprintf(p,sizeof p,"%s/pcc.tgz",g_upd_dir);
+    if (now_mono_ns()>g_upd_next && stat(p,&st)==0){ g_upd_next=now_mono_ns()+3e9; snprintf(m,sizeof m,"downloading %.1f MB",(double)st.st_size/1e6); upd_progress(m); }
+    return; }
+  int status=g_upd_status; g_upd_status=-1; n=0; close(g_upd_fd); g_upd_fd=-1;
+  if (status>2) upd_progress("error it ended before it was done (see the log)");
+  char self[4096];
+  if (status==0 && !g_upd_dry){
+    worker_stop(&g_web_child);                                 // it could put an older app back in front of the new one
+    if (upd_swap(self,sizeof self)==0){
+      upd_progress("done, restarting on the new version");
+      // execv keeps the process id, so launchd or systemd goes on with the same job. The long-lived sockets are
+      // FD_CLOEXEC: the new image binds the port and opens the clock again.
+      raw_flush(); upd_clear(0); execv(self,g_argv);
+      upd_progress("error execv-failed: restart pccd to finish"); } }
+  upd_clear(0);
+}
+// pccd --update: the same in one go. The service that runs this very program goes on with the old one until it
+// is restarted, so do that.
+static int upd_now(int dry){
+  const char *no=upd_prepare(); if (no){ upd_progress(no); return 1; }
+  pin_path();
+  int st=upd_fetch(dry); char self[4096], q[8300];
+  if (st==0 && !dry && upd_swap(self,sizeof self)!=0) st=2;
+  upd_clear(1);
+  if (st==0 && !dry){ shq(q,sizeof q,self);
+#ifdef __APPLE__
+    int r=run_sh("launchctl print system/ws.ptrl.pcc.d 2>/dev/null | grep -qF 'program = '%s && launchctl kickstart -k system/ws.ptrl.pcc.d",q);
+#else
+    int r=run_sh("systemctl cat pccd.service 2>/dev/null | grep -qF 'ExecStart='%s && systemctl restart pccd.service",q);
+#endif
+    upd_progress(r==0 ? "done, and the service has restarted on it" : "done. Start pccd to run it"); }
+  return st==0 || st==1 ? 0 : 1;
 }
 
 // ---- Pages app-overlay refresh -------------------------------------------------------------------
@@ -2588,7 +2660,7 @@ static void web_adopt_overlay(int reverify){
   if (reverify){
     // Trust an on-disk overlay only after it re-passes its own manifest — guards a crash-corrupted or
     // locally-tampered overlay persisted from a previous run. A mismatch → ignore it, serve the bundle.
-    setenv("PATH","/usr/bin:/bin:/usr/sbin:/sbin",1);
+    pin_path();
     char qov[8500]; shq(qov,sizeof qov,ov);
     char cmd[9000]; snprintf(cmd,sizeof cmd,"cd %s && (shasum -a 256 -c app-manifest.sha256 >/dev/null 2>&1 || sha256sum -c app-manifest.sha256 >/dev/null 2>&1)",qov);
     if (system(cmd)!=0){ fprintf(stderr,"[pccd] overlay failed re-verification — ignoring it, serving the bundled app\n"); return; }
@@ -2604,7 +2676,7 @@ static int web_refresh(int dry, Client *cli){
   if (!opt_webroot || opt_webroot_flag || !cur){
     web_progress(cli,"error web-refresh needs a bundled app (not a -w dev server)"); return -1;
   }
-  setenv("PATH","/usr/bin:/bin:/usr/sbin:/sbin",1);              // pin the shell-out helpers (see self_update)
+  pin_path();
   char parent[4096]; snprintf(parent,sizeof parent,"%s",opt_webroot);
   char *sl=strrchr(parent,'/'); if(!sl){ web_progress(cli,"error bad-webroot-path"); return -1; } *sl=0;
   char overlay[4200]; snprintf(overlay,sizeof overlay,"%s/pcc-web-live",parent);
@@ -2685,7 +2757,7 @@ int main(int argc, char **argv){
     "  -t        self-test and exit\n"
     "  -T        USB frame-clock probe and exit (macOS)\n"
     "  --version print the version and exit\n"
-    "  --update  update to the latest release, then relaunch (tarball installs only)\n"
+    "  --update  update to the latest release, and restart the service that runs it (tarball installs only)\n"
     "  --web-refresh  pull the latest web app from Pages, verify, swap it in, then exit (bundled installs)\n"
     "  -h        print this help and exit\n";
   for (int i=1;i<argc;i++){
@@ -2701,6 +2773,7 @@ int main(int argc, char **argv){
     else if (!strcmp(a,"-v")) opt_verb=1;
     else if (!strcmp(a,"-r")) opt_raw=1;
     else if (!strcmp(a,"-t")) return self_test();
+    else if (!strcmp(a,"--check-release") && i+1<argc) return release_check(argv[i+1]);   // dist.sh, and an update
     else if (!strcmp(a,"-T")) return frame_probe();
     else if (!strcmp(a,"-d")||!strcmp(a,"-p")||!strcmp(a,"-s")||!strcmp(a,"-o")||!strcmp(a,"-w")||!strcmp(a,"-H")||!strcmp(a,"-R")||!strcmp(a,"-F")){
       if (i+1>=argc){ fprintf(stderr,"[pccd] missing value for %s\n%s",a,USAGE); return 2; }
@@ -2750,8 +2823,14 @@ int main(int argc, char **argv){
   // Self-update is allowed only for a real downloaded tarball: platform baked in, app bundled alongside,
   // and no explicit -w (which marks a dev checkout). This keeps a developer's -w daemon untouched.
   g_updatable = (g_platform!=NULL) && !opt_webroot_flag && (opt_webroot!=NULL);
-  if (opt_do_update) return self_update(opt_update_dry,NULL) < 0 ? 1 : 0;
+  if (opt_do_update) return upd_now(opt_update_dry);
   if (opt_do_webref) return web_refresh(opt_webref_dry,NULL) < 0 ? 1 : 0;   // one-shot app refresh (cron/manual)
+  // As root: whoever can write this file, or the folder it is in, is root too at the next start. Say so.
+  { char self[4096]; struct stat st, dt;
+    if (geteuid()==0 && exe_realpath(self,sizeof self)==0 && stat(self,&st)==0){
+      *strrchr(self,'/')=0;
+      if (stat(self,&dt)==0 && (st.st_uid || dt.st_uid || ((st.st_mode|dt.st_mode)&022)))
+        fprintf(stderr,"[pccd] another account can replace this program, which runs as root. To stop that: sudo chown -R 0:0 '%s' && sudo chmod -R go-w '%s'\n",self,self); } }
   // A self-update leaves the previous binary at <self>.bak. Reap it only once THIS image proves it can
   // run (port bound + a short grace window below) — if a just-installed binary crashes on boot, launchd
   // never lets it reach that point, so the known-good .bak survives for a manual `mv pccd.bak pccd`.
@@ -2781,21 +2860,11 @@ int main(int argc, char **argv){
     double t_iter = now_mono_ns();   // spin-guard: iteration start; did_serial gates the floor sleep
     int did_serial = 0;
     if (bakpath[0] && t_iter > bak_reap_at){ unlink(bakpath); bakpath[0]=0; }   // update proven healthy → drop rollback copy
-    // Opt-in Pages app tracking: run the network fetch in a FORKED child so the poll loop never waits on
-    // it (a stalled download must not pause timekeeping). The child does fetch→verify→atomic-swap on disk;
-    // we reap it below and adopt whatever overlay it staged. Manual refreshes run inline instead.
+    // A newer app from Pages: asked for in the app, or every six hours when tracking is on. A child fetches,
+    // checks and swaps it on disk; the loop then serves it.
     if (g_web_child<=0 && (g_web_manual || (g_web_track && t_iter > g_web_next))){
-      pid_t k=fork();
-      if (k==0){
-        // Drop EVERY inherited long-lived fd first: the child only runs curl/shasum/rename via system() and
-        // must not keep the listener (would pin the loopback port), the tty, the chrony socket, or any client
-        // socket open across a parent relaunch/execv or its own multi-second download.
-        if (g_listen>=0) close(g_listen);
-        if (g_chrony>=0) close(g_chrony);
-        if (sfd>=0) close(sfd);
-        for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0) close(g_cli[i].fd);
-        int rc=web_refresh(0,NULL); _exit(rc<0?3:(rc==1?2:0));
-      }
+      pid_t k=worker(-1);
+      if (k==0){ int rc=web_refresh(0,NULL); _exit(rc<0?3:(rc==1?2:0)); }
       if (k>0){ g_web_child=k; g_web_next=t_iter+6*3600e9; }            // running; next auto-check in 6 h
       else { g_web_next=t_iter+300e9; if (g_web_manual){ g_web_manual=0; web_bcast("error fork-failed"); } }  // retry in 5 min
     }
@@ -2812,6 +2881,7 @@ int main(int argc, char **argv){
       if (opt_hist && t_iter > next_pos){ hist_P((double)time(NULL)); next_pos = t_iter + 10e9; }
       if (t_iter > next_drive){ drive_scan(); next_drive = t_iter + 5e9; } }
     clean_when_due();
+    upd_turn();
     // Self-heal the $PMTXTS stream: port open but nothing landing for 60 s → re-assert `pps = on`.
     // Covers a clock reboot (back to the pps=off config default), a reflash, and any app that switched
     // it off behind our back. Costs one 10-byte write a minute in the worst case (no GPS lock).
@@ -2976,6 +3046,7 @@ int main(int argc, char **argv){
   fprintf(stderr,"[pccd] exiting — %ld PPS samples processed, %ld usable, %ld sent as avg%d groups, %ld outliers rejected\n",g_nseen,g_nsent,pf_groups,PF_AGG,pf_rejects);
   if (reg_dn>0){ double m=reg_dsum/reg_dn, v=reg_dsq/reg_dn-m*m; if(v<0)v=0;
     fprintf(stderr,"[pccd] SOF-regression vs IOKit anchor: n=%ld  bias=%+.1fus  jitter(RMS about mean)=%.1fus\n",reg_dn,m*1e-3,sqrt(v)*1e-3); }
+  worker_stop(&g_web_child); worker_stop(&g_upd_child); upd_clear(1);     // a download ends here, and leaves nothing
   if (sfd>=0) close(sfd);
   usb_close();
   if (g_chrony>=0) close(g_chrony);

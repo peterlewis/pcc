@@ -7,13 +7,16 @@
 #
 # It copies the bundle to a stable, root-owned prefix so pccd can update ITSELF in place (the app's
 # UPDATE NOW button and `pccd --update` both keep working — launchd/systemd keep tracking the same PID).
-# Re-running it upgrades an existing install. `sudo ./install-service.sh --uninstall` removes it.
+# Re-running it upgrades an existing install and keeps the options its service has.
+# `sudo ./install-service.sh --uninstall` removes it.
 set -eu
 
 LABEL=ws.ptrl.pcc.d                       # macOS LaunchDaemon label (reverse-DNS of ptrl.ws, the app's home) / Linux unit is pccd.service
-PREFIX=/usr/local/pcc                     # bundle lives here: $PREFIX/pccd + $PREFIX/pcc-web
-PLIST=/Library/LaunchDaemons/$LABEL.plist
-UNIT=/etc/systemd/system/pccd.service
+PREFIX=${PCC_PREFIX:-/usr/local/pcc}      # bundle lives here: $PREFIX/pccd + $PREFIX/pcc-web (the tests set both of these)
+PLISTS=${PCC_SERVICES:-/Library/LaunchDaemons}
+PLIST=$PLISTS/$LABEL.plist
+UNIT=${PCC_SERVICES:-/etc/systemd/system}/pccd.service
+OLD_LABELS="io.github.peterlewis.pccd is.peterlew.pcc.d"   # a pre-release build of this installer; before the app moved to pcc.ptrl.ws
 OS=$(uname -s)
 [ "$OS" = Darwin ] && SOCK=/var/run/chrony.pcc.sock || SOCK=/run/chrony.pcc.sock
 SRC=$(cd "$(dirname "$0")" && pwd)
@@ -22,15 +25,35 @@ SRC=$(cd "$(dirname "$0")" && pwd)
 
 stop_existing() {  # tear down any running pccd service so we can replace the binary + reclaim the serial port
   if [ "$OS" = Darwin ]; then
-    # Retired labels: io.github.peterlewis.pccd (a pre-release build of this installer) and
-    # is.peterlew.pcc.d (before the app moved to pcc.ptrl.ws). Boot each out AND delete its
-    # plist, or it reloads at boot and holds the (exclusive) serial port against us.
-    for L in "$LABEL" io.github.peterlewis.pccd is.peterlew.pcc.d; do
-      launchctl bootout system/"$L" 2>/dev/null || launchctl unload -w /Library/LaunchDaemons/"$L".plist 2>/dev/null || true
+    # Boot the retired labels out too AND delete their plists, or they reload at boot and hold the
+    # (exclusive) serial port against us. launchd may still be ending a job when bootout returns, and
+    # refuses to start the new one until it has.
+    for L in "$LABEL" $OLD_LABELS; do
+      launchctl bootout system/"$L" 2>/dev/null || launchctl unload -w "$PLISTS/$L.plist" 2>/dev/null || true
+      n=0; while [ $n -lt 50 ] && launchctl print system/"$L" >/dev/null 2>&1; do sleep 0.1; n=$((n+1)); done
     done
-    rm -f /Library/LaunchDaemons/io.github.peterlewis.pccd.plist /Library/LaunchDaemons/is.peterlew.pcc.d.plist
+    for L in $OLD_LABELS; do rm -f "$PLISTS/$L.plist"; done
   else
     systemctl disable --now pccd.service 2>/dev/null || true
+  fi
+}
+
+# What the service that is there now was told, for the new service file: its options, and its environment. They
+# stay as they are written there, so nothing has to be quoted again. `-w DIR` is left out: it names a developer's
+# copy of the app, and this installs the app beside the program.
+OPTIONS=""; ENVIRONMENT=""
+read_service() {
+  if [ "$OS" = Darwin ]; then
+    for L in "$LABEL" $OLD_LABELS; do
+      [ -f "$PLISTS/$L.plist" ] || continue
+      OPTIONS=$(plutil -extract ProgramArguments xml1 -o - "$PLISTS/$L.plist" 2>/dev/null | sed -n 's/^[[:space:]]*\(<string>.*<\/string>\)[[:space:]]*$/    \1/p' |
+        awk 'NR==1 {next} /<string>-w<\/string>/ {skip=1; next} skip {skip=0; next} {print}')
+      ENVIRONMENT=$(plutil -extract EnvironmentVariables xml1 -o - "$PLISTS/$L.plist" 2>/dev/null | sed -n '/<dict>/,/<\/dict>/p')
+      break
+    done
+  elif [ -f "$UNIT" ]; then
+    OPTIONS=$(sed -n 's/^ExecStart=[^ ]*//p' "$UNIT" | sed -E 's/ -w ("[^"]*"|[^ ]*)//; s/^ *//')
+    ENVIRONMENT=$(grep '^Environment=' "$UNIT" || true)
   fi
 }
 
@@ -51,17 +74,28 @@ mkdir -p "$PREFIX"
 # the copy this script plants at line ~72), so nothing destructive may happen until every copy has landed;
 # with `set -e` a failed copy here aborts BEFORE stop_existing, leaving the running service untouched.
 rm -rf "$PREFIX/.pcc-web.new"
-cp "$SRC/pccd" "$PREFIX/.pccd.new" && chmod 755 "$PREFIX/.pccd.new"
+cp "$SRC/pccd" "$PREFIX/.pccd.new"
 cp -R "$SRC/pcc-web" "$PREFIX/.pcc-web.new"
-cp "$SRC/install-service.sh" "$PREFIX/.install-service.sh.new" 2>/dev/null || true
+cp "$SRC/install-service.sh" "$PREFIX/.install-service.sh.new"
+# The service runs as root, so whoever can write these files is root. They belong to root, and to root alone.
+chown 0:0 "$PREFIX"; chmod go-w "$PREFIX"
+chown -R 0:0 "$PREFIX/.pccd.new" "$PREFIX/.pcc-web.new" "$PREFIX/.install-service.sh.new"
+chmod -R u=rwX,go=rX "$PREFIX/.pcc-web.new"; chmod 755 "$PREFIX/.pccd.new" "$PREFIX/.install-service.sh.new"
+read_service
 # Everything is staged — now stop the service (frees the exclusive serial port + old binary) and swap.
 stop_existing
 mv -f "$PREFIX/.pccd.new" "$PREFIX/pccd"
 rm -rf "$PREFIX/pcc-web.old"; [ -d "$PREFIX/pcc-web" ] && mv "$PREFIX/pcc-web" "$PREFIX/pcc-web.old" || true
 mv "$PREFIX/.pcc-web.new" "$PREFIX/pcc-web"; rm -rf "$PREFIX/pcc-web.old"
-[ -f "$PREFIX/.install-service.sh.new" ] && { mv "$PREFIX/.install-service.sh.new" "$PREFIX/install-service.sh"; chmod 755 "$PREFIX/install-service.sh"; }
+mv -f "$PREFIX/.install-service.sh.new" "$PREFIX/install-service.sh"
+rm -rf "$PREFIX/pcc-web-live" "$PREFIX/pcc-web-live.old"   # an app from Pages is served in front of the installed one, and is older now
 
 if [ "$OS" = Darwin ]; then
+  if [ -n "$OPTIONS" ]; then echo "[pccd] options kept:$(echo "$OPTIONS" | sed 's/<[^>]*>//g; s/^ */ /' | tr -d '\n')"
+  else OPTIONS="    <string>-s</string><string>$SOCK</string>"; fi
+  if [ -n "$ENVIRONMENT" ]; then ENVIRONMENT="  <key>EnvironmentVariables</key>
+$ENVIRONMENT
+"; fi
   cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -69,9 +103,9 @@ if [ "$OS" = Darwin ]; then
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array>
     <string>$PREFIX/pccd</string>
-    <string>-s</string><string>$SOCK</string>
+$OPTIONS
   </array>
-  <key>RunAtLoad</key><true/>
+$ENVIRONMENT  <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>/var/log/pccd.log</string>
   <key>StandardErrorPath</key><string>/var/log/pccd.log</string>
@@ -81,14 +115,16 @@ EOF
   launchctl bootstrap system "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
   echo "[pccd] started as LaunchDaemon $LABEL — logs: /var/log/pccd.log"
 elif [ "$OS" = Linux ]; then
+  if [ -n "$OPTIONS" ]; then echo "[pccd] options kept: $OPTIONS"; else OPTIONS="-s $SOCK"; fi
   cat > "$UNIT" <<EOF
 [Unit]
 Description=PCC bridge daemon (Precision Clock Mk IV -> WebSocket + chrony stratum-1)
 After=network.target chronyd.service chrony.service
 
 [Service]
-ExecStart=$PREFIX/pccd -s $SOCK
-StateDirectory=pcc
+ExecStart=$PREFIX/pccd $OPTIONS
+${ENVIRONMENT:+$ENVIRONMENT
+}StateDirectory=pcc
 Restart=always
 RestartSec=2
 
