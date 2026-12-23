@@ -126,7 +126,7 @@ class Pccd:
         if chrony: self.chrony = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); self.chrony.bind(self.sock)
         cmd = [binary or PCCD, "-p", str(self.port), "-s", self.sock] + ([] if own_folder else ["-H", self.hist]) + ([] if chrony else ["-n"])
         cmd += (["-d", os.ttyname(self.slave)] if port_dev else []) + list(args)
-        self.p = subprocess.Popen(cmd, env=dict(os.environ, PCCD_DRIVE=self.drive, **env), stdout=open(self.logpath, "wb"), stderr=subprocess.STDOUT)
+        self.p = subprocess.Popen(cmd, env={**os.environ, "PCCD_DRIVE": self.drive, **env}, stdout=open(self.logpath, "wb"), stderr=subprocess.STDOUT)
         if wait:
             wait_for(lambda: self.get("/health", timeout=0.5).status == 200, 5)
             if port_dev: wait_for(lambda: b"pps = on" in self.commands(), 4)     # the port is open

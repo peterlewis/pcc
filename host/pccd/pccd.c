@@ -81,6 +81,8 @@
 #include <time.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>                   /* _NSGetExecutablePath — locate a co-located bundled app */
+#include <sys/param.h>
+#include <sys/mount.h>                     /* getmntinfo: where the clock's drive is */
 #endif
 
 #ifdef __APPLE__
@@ -1041,86 +1043,194 @@ static int hist_migrate(const char *from, const char *to){
   return moved;
 }
 
+// What every child process does first. A child keeps only what it needs: not the port, the listener or
+// another tab's socket (a tab the loop closes would stay open for as long as the child runs).
+static int g_lock = -1;                      // one writer to the clock's drive at a time: drive_lock()
+static void child_init(int keep){
+  signal(SIGTERM,SIG_DFL); signal(SIGINT,SIG_DFL);           // a stop request ends this one at once
+  for (int fd=3; fd<1024; fd++) if (fd!=keep && fd!=g_lock) close(fd);
+  g_rawf=NULL; g_histf=NULL;                                 // their fds are gone here; the parent still owns them
+}
+
 // ---- the clock's drive ----------------------------------------------------------------------------
 // The Mk IV also enumerates as a USB drive (volume CLOCK) holding config.txt and, from firmware 0.0.5,
 // SETTINGS.BIN. The host mounts it; the daemon finds the mount and serves the files on GET /drive, so
-// the app reads the clock's real config with no file picker, in any browser — and writes config.txt
-// back on POST /drive, origin-gated like the WebSocket. Rescanned every 5 s: the volume comes and goes
-// with the clock. macOS mounts it at /Volumes/CLOCK; Linux wherever udisks puts it (/media/<you>/CLOCK,
-// /run/media/<you>/CLOCK) — found by its basename in /proc/mounts.
-static char g_drive[1024] = "";              // mount point; "" = not mounted
+// the app reads the clock's real config with no file picker, in any browser, and writes config.txt
+// back on POST /drive, origin-gated like the WebSocket.
+// It is the clock's own drive or none: a FAT volume on the clock's USB device, wherever it is mounted.
+// Any disk image can be named CLOCK.
+// The loop looks every 5 s, since the volume comes and goes with the clock. It asks the mount table and the
+// USB tree only: a volume that has stopped answering holds whoever opens it. A child process does that.
+#define CLOCK_VID 0x0483                     // the firmware's USB IDs (usbd_desc.c): ST's, for a composite device
+#define CLOCK_PID 0x5741
+typedef struct { char mp[1024], dev[256]; } Vol;
+static Vol  g_vol;                           // the clock's volume in the mount table
+static char g_drive[1024] = "";              // its mount point once config.txt has been seen there; "" = no drive
+static char g_drive_err[160] = "";           // it is mounted, but this process can't use it: why
+static int  g_drive_child = 0;               // the child that is looking into it
+static int  g_drive_skip = 0;                // ...whose answer no longer counts: the volume changed meanwhile
 static int  g_cfg_ask = 1;                   // ask the clock for its menu choices at the next chance (config sync, below)
-static char g_drive_err[160] = "";           // the volume is mounted but this process can't read it: why (macOS)
 static int exe_realpath(char *out, size_t cap);   // defined with the self-update helpers; the hint names the binary
-static int drive_has_config(const char *dir){
-  DIR *d=opendir(dir); if(!d) return 0;
-  struct dirent *e; int ok=0;
-  while ((e=readdir(d))) if (!strcasecmp(e->d_name,"config.txt")){ ok=1; break; }
-  closedir(d); return ok;
-}
-static void drive_scan(void){
-  char found[1024]="";
-  const char *ov=getenv("PCCD_DRIVE");         // dev/test: point at any directory holding a config.txt
-  if (ov && *ov){ if (drive_has_config(ov)) snprintf(found,sizeof found,"%s",ov); }
-  else {
 #ifdef __APPLE__
-  if (drive_has_config("/Volumes/CLOCK")) snprintf(found,sizeof found,"/Volumes/CLOCK");
-  else {
-    // Mounted, yet unreadable from here, is the usual failure for a launchd daemon: macOS gates removable
-    // volumes per process (TCC) and FSKit volumes per login session. Say which errno, not nothing.
-    struct stat st; char err[160]=""; int en=0;
-    if (stat("/Volumes/CLOCK",&st)==0 && S_ISDIR(st.st_mode)){
-      DIR *d=opendir("/Volumes/CLOCK"); en=errno;
-      if (!d) snprintf(err,sizeof err,"%s",strerror(en));
-      else { closedir(d); snprintf(err,sizeof err,"readable, no config.txt"); }
-    }
-    if (strcmp(err,g_drive_err)){
-      snprintf(g_drive_err,sizeof g_drive_err,"%s",err);
-      if (err[0]){
-        char self[4096]="pccd"; exe_realpath(self,sizeof self);
-        fprintf(stderr,"[pccd] /Volumes/CLOCK is mounted but this process cannot read it: %s\n",err);
-        if (en==EPERM || en==EACCES)
-          fprintf(stderr,"[pccd]   macOS privacy control. The app's READ CLOCK DRIVE reads it. Optional: to have pccd serve it, give %s Full Disk Access and restart pccd.\n",self);
-        else
-          fprintf(stderr,"[pccd]   the volume may be visible only to the login session that mounted it. The app's READ CLOCK DRIVE reads it itself.\n");
-      }
-    }
-  }
-#else
-  FILE *m=fopen("/proc/mounts","r");
-  if (m){
-    char ln[2048];
-    while (fgets(ln,sizeof ln,m)){
-      char dev[512], mp[1024];
-      if (sscanf(ln,"%511s %1023s",dev,mp)!=2) continue;
-      // /proc/mounts escapes space, tab, newline and backslash as \040 \011 \012 \134 — unescape
-      char *w=mp; for (const char *r=mp; *r; ){
-        if (r[0]=='\\' && r[1]>='0'&&r[1]<='7' && r[2]>='0'&&r[2]<='7' && r[3]>='0'&&r[3]<='7'){ *w++=(char)(((r[1]-'0')<<6)|((r[2]-'0')<<3)|(r[3]-'0')); r+=4; }
-        else *w++=*r++; }
-      *w=0;
-      const char *b=strrchr(mp,'/'); b=b?b+1:mp;
-      if (!strcasecmp(b,"CLOCK") && drive_has_config(mp)){ snprintf(found,sizeof found,"%s",mp); break; }
-    }
-    fclose(m);
-  }
-#endif
-  }
-  if (found[0]) g_drive_err[0]=0;
-  if (strcmp(found,g_drive)){
-    snprintf(g_drive,sizeof g_drive,"%s",found);
-    if (found[0]) g_cfg_ask = 1;                             // the drive is here: ask the clock for its menu choices
-    if (found[0]) fprintf(stderr,"[pccd] clock drive mounted at %s — config.txt served on /drive\n",found);
-    else fprintf(stderr,"[pccd] clock drive unmounted\n");
-  }
+static int fat_volumes(Vol *v, int max){
+  struct statfs *m; int n=getmntinfo(&m,MNT_NOWAIT), k=0;      // NOWAIT: what the kernel knows; no volume is asked
+  for (int i=0;i<n && k<max;i++) if (!strcmp(m[i].f_fstypename,"msdos")){
+    snprintf(v[k].mp,sizeof v[k].mp,"%s",m[i].f_mntonname); snprintf(v[k].dev,sizeof v[k].dev,"%s",m[i].f_mntfromname); k++; }
+  return k;
 }
-// Resolve a requested root-level file name to its on-disk path, case-insensitively (FAT volumes answer
-// CONFIG.TXT or config.txt). Root only: no '/', no '..', no hidden files, 64 chars at most.
+static long usb_prop(io_service_t s, CFStringRef key){         // of the nearest device above s
+  long v=-1; CFTypeRef p=IORegistryEntrySearchCFProperty(s,kIOServicePlane,key,kCFAllocatorDefault,kIORegistryIterateRecursively|kIORegistryIterateParents);
+  if (p){ if (CFGetTypeID(p)==CFNumberGetTypeID()) CFNumberGetValue(p,kCFNumberLongType,&v); CFRelease(p); }
+  return v;
+}
+static int volume_is_clock(const char *dev){
+  if (strncmp(dev,"/dev/",5)) return 0;
+  io_service_t s=IOServiceGetMatchingService(kIOMainPortDefault,IOBSDNameMatching(kIOMainPortDefault,0,dev+5));
+  if (!s) return 0;
+  int ok = usb_prop(s,CFSTR("idVendor"))==CLOCK_VID && usb_prop(s,CFSTR("idProduct"))==CLOCK_PID;
+  IOObjectRelease(s); return ok;
+}
+#else
+static int fat_volumes(Vol *v, int max){
+  FILE *m=fopen("/proc/mounts","r"); if (!m) return 0;
+  char ln[2048], type[64]; int k=0;
+  while (k<max && fgets(ln,sizeof ln,m)){
+    if (sscanf(ln,"%255s %1023s %63s",v[k].dev,v[k].mp,type)!=3 || (strcmp(type,"vfat") && strcmp(type,"msdos"))) continue;
+    // /proc/mounts escapes space, tab, newline and backslash as \040 \011 \012 \134 — unescape
+    char *w=v[k].mp; for (const char *r=v[k].mp; *r; ){
+      if (r[0]=='\\' && r[1]>='0'&&r[1]<='7' && r[2]>='0'&&r[2]<='7' && r[3]>='0'&&r[3]<='7'){ *w++=(char)(((r[1]-'0')<<6)|((r[2]-'0')<<3)|(r[3]-'0')); r+=4; }
+      else *w++=*r++; }
+    *w=0; k++;
+  }
+  fclose(m); return k;
+}
+static long sys_hex(const char *dir, const char *name){
+  char p[4200], b[16]=""; snprintf(p,sizeof p,"%s/%s",dir,name);
+  FILE *f=fopen(p,"r"); if (!f) return -1;
+  char *got=fgets(b,sizeof b,f); fclose(f); return got ? strtol(b,NULL,16) : -1;
+}
+static int volume_is_clock(const char *dev){                   // /dev/sda1 -> its place in the device tree -> the USB device above it
+  char real[4096], link[4200], p[4096];
+  if (!realpath(dev,real) || strncmp(real,"/dev/",5)) return 0;
+  snprintf(link,sizeof link,"/sys/class/block/%s",real+5);
+  if (!realpath(link,p)) return 0;
+  for (char *e; (e=strrchr(p,'/')) && e>p; *e=0){
+    long v=sys_hex(p,"idVendor");
+    if (v>=0) return v==CLOCK_VID && sys_hex(p,"idProduct")==CLOCK_PID; }
+  return 0;
+}
+#endif
+static int same_vol(const Vol *a, const Vol *b){ return !strcmp(a->mp,b->mp) && !strcmp(a->dev,b->dev); }
+static int clock_volume(Vol *out){
+  static Vol v[32]; int n=fat_volumes(v,32);
+  for (int i=0;i<n;i++) if (same_vol(&v[i],&g_vol)){ *out=v[i]; return 1; }        // still the one we know
+  for (int i=0;i<n;i++) if (volume_is_clock(v[i].dev)){ *out=v[i]; return 1; }
+  return 0;
+}
+// A file in the root of a drive, by name in any letter case (FAT volumes answer CONFIG.TXT or config.txt).
+// Regular files only: a link is not one. 0 and its path, or errno.
+static int drive_find(const char *dir, const char *want, char *out, size_t cap){
+  DIR *d=opendir(dir); if (!d) return errno;
+  struct dirent *e; struct stat st; int r=ENOENT;
+  while (r && (e=readdir(d))) if (!strcasecmp(e->d_name,want)){
+    snprintf(out,cap,"%s/%s",dir,e->d_name);
+    if (lstat(out,&st)==0 && S_ISREG(st.st_mode)) r=0; }
+  closedir(d); return r;
+}
+#define DRIVE_NO_CONFIG 255                  // the child's exit status: 0, errno, or this
+static void drive_scan(void){
+  Vol v; memset(&v,0,sizeof v);
+  const char *ov=getenv("PCCD_DRIVE");       // dev/test: any folder
+  if (ov && *ov) snprintf(v.mp,sizeof v.mp,"%s",ov); else clock_volume(&v);
+  if (!same_vol(&v,&g_vol)){                 // it came, it went, or it came back elsewhere
+    if (g_drive[0]) fprintf(stderr,"[pccd] clock drive unmounted\n");
+    g_vol=v; g_drive[0]=g_drive_err[0]=0; g_drive_skip=g_drive_child;
+  }
+  if (!v.mp[0] || g_drive[0] || g_drive_child) return;
+  pid_t k=fork();
+  if (k>0) g_drive_child=k;
+  if (k) return;
+  child_init(-1);
+  char f[1400]; int e=drive_find(v.mp,"config.txt",f,sizeof f);
+  _exit(e==ENOENT ? DRIVE_NO_CONFIG : e);
+}
+static void drive_probed(int e){
+  if (!e){
+    snprintf(g_drive,sizeof g_drive,"%s",g_vol.mp); g_drive_err[0]=0;
+    g_cfg_ask = 1;                           // the drive is here: ask the clock for its menu choices
+    fprintf(stderr,"[pccd] clock drive mounted at %s — config.txt served on /drive\n",g_drive); return;
+  }
+  const char *why = e==DRIVE_NO_CONFIG ? "readable, no config.txt" : strerror(e);
+  if (!strcmp(why,g_drive_err)) return;      // said already; the next look is in 5 s
+  snprintf(g_drive_err,sizeof g_drive_err,"%s",why);
+  fprintf(stderr,"[pccd] %s is mounted but this process cannot use it: %s\n",g_vol.mp,why);
+#ifdef __APPLE__
+  // Mounted, yet unreadable from here, is the usual failure for a launchd daemon: macOS gates removable
+  // volumes per process (TCC) and FSKit volumes per login session.
+  if (e==EPERM || e==EACCES){
+    char self[4096]="pccd"; exe_realpath(self,sizeof self);
+    fprintf(stderr,"[pccd]   macOS privacy control. The app's READ CLOCK DRIVE reads it. Optional: to have pccd serve it, give %s Full Disk Access and restart pccd.\n",self);
+  } else if (e!=DRIVE_NO_CONFIG)
+    fprintf(stderr,"[pccd]   the volume may be visible only to the login session that mounted it. The app's READ CLOCK DRIVE reads it itself.\n");
+#endif
+}
+// Resolve a requested root-level file name to its on-disk path. Root only: no '/', no '..', no hidden
+// files, 64 chars at most.
 static int drive_resolve(const char *want, char *out, size_t cap){
   if (!g_drive[0] || !want[0] || want[0]=='.' || strlen(want)>64 || strchr(want,'/') || strchr(want,'\\')) return -1;
-  DIR *d=opendir(g_drive); if(!d) return -1;
-  struct dirent *e; int ok=-1;
-  while ((e=readdir(d))) if (!strcasecmp(e->d_name,want)){ snprintf(out,cap,"%s/%s",g_drive,e->d_name); ok=0; break; }
-  closedir(d); return ok;
+  return drive_find(g_drive,want,out,cap)==0 ? 0 : -1;
+}
+// A whole file of the drive, 4 MB at most. NULL when it isn't a regular file or doesn't read to its end.
+static char *drive_read(const char *path, size_t *n, struct stat *st){
+  int fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK); char *b=NULL; *n=0;
+  if (fd>=0 && fstat(fd,st)==0 && S_ISREG(st->st_mode) && st->st_size<=4*1024*1024 && (b=malloc((size_t)st->st_size+1))){
+    while (*n<(size_t)st->st_size){ ssize_t r=read(fd,b+*n,(size_t)st->st_size-*n); if (r<=0) break; *n+=(size_t)r; }
+    if (*n==(size_t)st->st_size) b[*n]=0; else { free(b); b=NULL; }
+  }
+  if (fd>=0) close(fd);
+  return b;
+}
+// Writing config.txt, for a save from the app or for the clock's menu choices. Always in a child, one at a
+// time: the two may come together, and each starts from what the other left. The lock is on a file without a
+// name that every child inherits; the system lets go of it when the child ends.
+static void drive_lock(void){
+  struct flock l; memset(&l,0,sizeof l); l.l_type=F_WRLCK; l.l_whence=SEEK_SET;
+  while (g_lock>=0 && fcntl(g_lock,F_SETLKW,&l)<0 && errno==EINTR){}
+}
+static int drive_put(const char *path, int how, const char *text, size_t n){
+  int fd=open(path,O_WRONLY|O_NOFOLLOW|how,0644); if (fd<0) return errno;
+  int e = (write_all(fd,text,n)!=0 || fsync(fd)!=0) ? (errno?errno:EIO) : 0;
+  if (close(fd)!=0 && !e) e=errno;
+  return e;
+}
+static void cfg_backup(const char *old, size_t n){
+  if (!opt_hist) return;
+  char dir[4300], p[4400], when[32]; time_t now=time(NULL); struct tm tmv; localtime_r(&now,&tmv);
+  strftime(when,sizeof when,"%Y%m%d-%H%M%S",&tmv);
+  snprintf(dir,sizeof dir,"%s/config-backups",opt_hist); mkdir(dir,0777);
+  int e=EEXIST;
+  for (int i=1; i<100 && e==EEXIST; i++){                      // two saves in one second: two backups
+    char nr[8]=""; if (i>1) snprintf(nr,sizeof nr,"-%d",i);
+    snprintf(p,sizeof p,"%s/config-%s%s.txt",dir,when,nr);
+    e=drive_put(p,O_CREAT|O_EXCL,old,n);
+  }
+  if (e) fprintf(stderr,"[pccd] config.txt was not backed up: %s\n",strerror(e));
+}
+// `text` in place of config.txt (`old`), which is kept in config-backups/. The new file is written beside it
+// and swapped in, so the clock never sees half of one; without room for it, the old one stays. 0, or errno.
+static int cfg_store(const char *full, const char *old, size_t on, const char *text, size_t n){
+  signal(SIGTERM,SIG_IGN); signal(SIGINT,SIG_IGN);             // a stop request waits for this
+  cfg_backup(old,on);
+  char tmp[1400]; snprintf(tmp,sizeof tmp,"%s/config.txt.pccd-new",g_drive);
+  unlink(tmp);                                                 // left by a write that was cut short
+  int e=drive_put(tmp,O_CREAT|O_EXCL,text,n);
+  if (e){ unlink(tmp); return e; }
+  if (rename(tmp,full)!=0){                                    // the FAT driver refused the swap: write in place
+    unlink(tmp);
+    if ((e=drive_put(full,O_TRUNC,text,n))) drive_put(full,O_TRUNC,old,on);
+  }
+  int d=open(g_drive,O_RDONLY); if (d>=0){ fsync(d); close(d); }   // the drive's list of names, too
+  return e;
 }
 // Minimal JSON string escape (quotes, backslashes, control bytes) for paths and file names.
 static void json_esc(char *out, size_t cap, const char *in){
@@ -1138,17 +1248,18 @@ static void drive_list_json(char *out, size_t cap){
   if (!g_drive[0]){ snprintf(out,cap,"{\"mounted\":null,\"files\":[]}"); return; }
   char esc[2100]; json_esc(esc,sizeof esc,g_drive);
   size_t o=(size_t)snprintf(out,cap,"{\"mounted\":\"%s\",\"files\":[",esc);
-  DIR *d=opendir(g_drive); int n=0;
+  size_t first=o; DIR *d=opendir(g_drive);
   if (d){
     struct dirent *e;
-    while ((e=readdir(d)) && n<64 && o+300<cap){
+    while ((e=readdir(d))){
       if (e->d_name[0]=='.') continue;
-      char p[1400]; struct stat st;
+      char p[2100], en[1600], one[1700]; struct stat st;
       snprintf(p,sizeof p,"%s/%s",g_drive,e->d_name);
-      if (stat(p,&st)!=0 || !S_ISREG(st.st_mode)) continue;
-      char en[300]; json_esc(en,sizeof en,e->d_name);
-      o+=(size_t)snprintf(out+o,cap-o,"%s{\"name\":\"%s\",\"size\":%lld,\"mtime\":%lld}",n?",":"",en,(long long)st.st_size,(long long)st.st_mtime);
-      n++;
+      if (lstat(p,&st)!=0 || !S_ISREG(st.st_mode)) continue;
+      json_esc(en,sizeof en,e->d_name);
+      int n=snprintf(one,sizeof one,"%s{\"name\":\"%s\",\"size\":%lld,\"mtime\":%lld}",o>first?",":"",en,(long long)st.st_size,(long long)st.st_mtime);
+      if (n<0 || n>=(int)sizeof one || o+(size_t)n+3>cap) break;   // no room: the list ends with a whole entry
+      memcpy(out+o,one,(size_t)n); o+=(size_t)n;
     }
     closedir(d);
   }
@@ -1163,7 +1274,7 @@ static void pf_emit_chrony(double wall, double off){
             PF_AGG, off, (g_chrony>=0&&!opt_dry)?"->":"-x", opt_dry?"  [dry]":"");
 }
 
-// ---- SHA-1 (for the RFC 6455 handshake only — NOT a general-purpose crypto hash) ------------------
+// ---- SHA-1 (for the RFC 6455 handshake, and to tell one config.txt from another — NOT for security) ---
 // Self-contained so Linux needs no OpenSSL and macOS no CommonCrypto: one code path, both platforms.
 // Verified against the RFC 3174 vectors and the RFC 6455 handshake vector by `pccd -t`.
 static void sha1(const unsigned char *msg, size_t len, unsigned char out[20]){
@@ -1192,6 +1303,10 @@ static void sha1(const unsigned char *msg, size_t len, unsigned char out[20]){
     h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e;
   }
   for (int i=0;i<5;i++){ out[4*i]=(unsigned char)(h[i]>>24); out[4*i+1]=(unsigned char)(h[i]>>16); out[4*i+2]=(unsigned char)(h[i]>>8); out[4*i+3]=(unsigned char)h[i]; }
+}
+static void sha1_hex(const char *b, size_t n, char out[41]){
+  unsigned char h[20]; sha1((const unsigned char*)b,n,h);
+  for (int i=0;i<20;i++) snprintf(out+2*i,3,"%02x",h[i]);
 }
 
 // ---- WebSocket / HTTP server (RFC 6455, text frames, localhost only) ------------------------------
@@ -1273,46 +1388,25 @@ static int cfg_upsert(const char *in, size_t n, const CfgItem *it, int ni, const
   o += (size_t)snprintf(b+o,cap-o,"%s%s",marker,eol);
   *out=b; *outn=o; return 1;
 }
-static int drive_resolve(const char *want, char *out, size_t cap);
+static int  g_cfg_child = 0;                 // the child that is writing a set now
+static int  g_cfg_again = 0;                 // another set came meanwhile: ask the clock once more
 // A complete set has arrived: bring config.txt on the clock's drive into line with it.
 static void cfg_sync_apply(void){
   if (!opt_cfgsync || g_cfgset.n<=0 || !g_drive[0]) return;
-  char full[1400];
-  if (drive_resolve("config.txt",full,sizeof full)!=0) return;
+  if (g_cfg_child){ g_cfg_again=1; return; }
   pid_t k=fork();
-  if (k<0) return;
-  if (k>0){ waitpid(k,NULL,0); return; }
-  if (fork()!=0) _exit(0);                                    // detached: the timing loop does not wait
-  for (int fd=3; fd<1024; fd++) close(fd);
-  int fd=open(full,O_RDONLY); struct stat st;
-  if (fd<0 || fstat(fd,&st)!=0 || st.st_size>64*1024){ fprintf(stderr,"[pccd] config sync: cannot read %s\n",full); _exit(0); }
-  char *old=malloc((size_t)st.st_size+1); size_t got=0;
-  if (old) while (got<(size_t)st.st_size){ ssize_t r=read(fd,old+got,(size_t)st.st_size-got); if (r<=0) break; got+=(size_t)r; }
-  close(fd);
-  if (!old || got!=(size_t)st.st_size){ fprintf(stderr,"[pccd] config sync: short read of %s\n",full); _exit(0); }
+  if (k>0) g_cfg_child=k;
+  if (k) return;                                              // the timing loop does not wait
+  child_init(-1); drive_lock();
+  char full[1400], *old, *neu; size_t got, nn; struct stat st;
+  if (drive_resolve("config.txt",full,sizeof full)!=0 || !(old=drive_read(full,&got,&st))){ fprintf(stderr,"[pccd] config sync: cannot read config.txt on %s\n",g_drive); _exit(0); }
   char mark[160], when[32]; time_t now=time(NULL); struct tm tmv; localtime_r(&now,&tmv);
   strftime(when,sizeof when,"%Y-%m-%d %H:%M",&tmv);
   snprintf(mark,sizeof mark,CFG_MARK " %s: %d setting%s from the clock's menu (pccd)",when,g_cfgset.n,g_cfgset.n==1?"":"s");
-  char *neu; size_t nn;
   if (!cfg_upsert(old,got,g_cfgset.it,g_cfgset.n,mark,&neu,&nn)) _exit(0);        // the file already says all of it
-  if (opt_hist && strcmp(opt_hist,"off")){                    // keep the file as it was
-    char bd[1100], bp[1200], stamp[32]; strftime(stamp,sizeof stamp,"%Y%m%d-%H%M%S",&tmv);
-    snprintf(bd,sizeof bd,"%s/config-backups",opt_hist); mkdir(bd,0755);
-    snprintf(bp,sizeof bp,"%s/config-%s.txt",bd,stamp);
-    FILE *bf=fopen(bp,"wb"); if (bf){ fwrite(old,1,got,bf); fclose(bf); }
-  }
-  char tmp[1400]; snprintf(tmp,sizeof tmp,"%s/config.txt.pccd-new",g_drive);
-  int ok=0;
-  FILE *f=fopen(tmp,"wb");
-  if (f){ ok = fwrite(neu,1,nn,f)==nn && fflush(f)==0 && fsync(fileno(f))==0; fclose(f); }
-  if (ok && rename(tmp,full)!=0) ok=0;
-  if (!ok){                                                   // the FAT driver refused the swap: write in place
-    unlink(tmp);
-    f=fopen(full,"wb");
-    if (f){ ok = fwrite(neu,1,nn,f)==nn && fflush(f)==0 && fsync(fileno(f))==0; fclose(f); }
-  }
-  fprintf(stderr, ok ? "[pccd] config sync: wrote %d menu setting%s into %s\n" : "[pccd] config sync: could not write %d setting%s to %s\n",
-          g_cfgset.n, g_cfgset.n==1?"":"s", full);
+  int e=cfg_store(full,old,got,neu,nn);
+  if (e) fprintf(stderr,"[pccd] config sync: could not write %d setting%s to %s: %s\n",g_cfgset.n,g_cfgset.n==1?"":"s",full,strerror(e));
+  else   fprintf(stderr,"[pccd] config sync: wrote %d menu setting%s into %s\n",g_cfgset.n,g_cfgset.n==1?"":"s",full);
   _exit(0);
 }
 // One $PMCFG line from the clock. A set is used only if it arrives whole and in order.
@@ -1549,6 +1643,10 @@ static int self_test(void){
     } }
   // Who may read the recordings: root and one group as a service, one user when run by hand.
   if (rec_mode(1,1)!=0750 || rec_mode(1,0)!=0640 || rec_mode(0,1)!=0700 || rec_mode(0,0)!=0600){ fprintf(stderr,"rec_mode FAIL\n"); fail=1; }
+  // The clock's drive is known by its USB device, never by its name.
+  { static const char *other[] = { "", "devfs", "/dev/", "/dev/null", "/dev/disk0", "/dev/../etc", "/Volumes/CLOCK" };
+    for (unsigned i=0;i<sizeof other/sizeof *other;i++) if (volume_is_clock(other[i])){ fprintf(stderr,"volume_is_clock FAIL: accepted '%s'\n",other[i]); fail=1; } }
+  { char h[41]; sha1_hex("abc",3,h); if (strcmp(h,"a9993e364706816aba3e25717850c26c9cd0d89d")){ fprintf(stderr,"sha1_hex FAIL: %s\n",h); fail=1; } }
   // Drive-name hygiene: nothing outside the volume root is ever resolved, mounted or not.
   { char out[64]; const char *bad[]={ "../etc/passwd", "a/b", ".hidden", "", "x\\y" };
     for (unsigned i=0;i<sizeof bad/sizeof *bad;i++) if (drive_resolve(bad[i],out,sizeof out)==0){ fprintf(stderr,"drive_resolve FAIL: accepted '%s'\n",bad[i]); fail=1; } }
@@ -1704,10 +1802,10 @@ static void serve_file(Client *c, const char *reqpath){
   const char *rp = reqpath[1]?reqpath:"/index.html";
   char full[1600];
   snprintf(full,sizeof full,"%s%s",web_serve_root(), rp);
-  int fd = open(full,O_RDONLY);
+  int fd = open(full,O_RDONLY|O_NOFOLLOW);
   if (fd<0 && g_weblive[0] && opt_webroot){   // overlay file missing (e.g. the brief mid-swap window) → serve the bundle
     snprintf(full,sizeof full,"%s%s",opt_webroot, rp);
-    fd = open(full,O_RDONLY);
+    fd = open(full,O_RDONLY|O_NOFOLLOW);
   }
   if (fd<0){ http_simple(c,"404 Not Found","text/plain","not found\n"); return; }
   struct stat st;
@@ -1790,7 +1888,7 @@ static void cors_allow(const Client *c, char *out, size_t cap){
 static void http_cors(Client *c, const char *status, const char *type, const char *extra, const char *body, size_t blen){
   char acao[300]; cors_allow(c,acao,sizeof acao);
   char h[900]; int n=snprintf(h,sizeof h,
-    "HTTP/1.1 %s\r\nContent-Type: %s\r\n%sAccess-Control-Expose-Headers: X-Mtime\r\n"
+    "HTTP/1.1 %s\r\nContent-Type: %s\r\n%sAccess-Control-Expose-Headers: X-Mtime, X-Version\r\n"
     "Cache-Control: no-store\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n",status,type,acao,extra?extra:"",blen);
   if (write_all(c->fd,h,(size_t)n)==0) write_all(c->fd,body,blen);
   cli_close(c);
@@ -1871,44 +1969,41 @@ static long req_body(const Client *c, size_t *at){
 }
 // 1 while part of it is still on its way (the 8 s limit on a request bounds the wait).
 static int body_missing(const Client *c){ size_t at; long cl=req_body(c,&at); return cl>=0 && (long)c->len-(long)at < cl; }
-// /drive?file=<name>: GET streams the file (X-Mtime = its epoch mtime); POST rewrites config.txt from the
-// request body. The write needs an allowed Origin, which every browser sends with a POST (another site must
-// never rewrite the clock's config), and lands via temp file + rename so the clock never sees a half-written
-// config.txt.
-static void drive_request(Client *c, const char *method, const char *want){
-  char full[1400];
-  if (drive_resolve(want,full,sizeof full)!=0){ http_cors(c,"404 Not Found","text/plain",NULL,"no such file on the clock drive\n",32); return; }
-  if (!strcmp(method,"POST")){
+static void http_say(Client *c, const char *status, const char *text){ http_cors(c,status,"text/plain",NULL,text,strlen(text)); }
+// /drive?file=<name>: GET sends the file, with its mtime (X-Mtime, epoch seconds) and a version that changes
+// with its text (X-Version). POST puts the request body in place of config.txt. It needs an allowed Origin,
+// which every browser sends with a POST: another site must never rewrite the clock's config. With
+// &was=<version> it is stored only if the file is still the one the caller read; the clock's menu may have
+// changed it since.
+static void drive_request(Client *c, const char *method, const char *want, const char *q){
+  char full[1400], ver[41]; size_t n, hl=0; long cl=0; struct stat st; int save=!strcmp(method,"POST");
+  if (save){
     char o[200]; req_header(c->buf,"Origin",o,sizeof o);
-    if (!o[0] || !origin_ok(o)){ fprintf(stderr,"[pccd] rejected drive write from origin %s\n",o[0]?o:"(none)"); http_cors(c,"403 Forbidden","text/plain",NULL,"cross-origin write rejected\n",28); return; }
-    if (strcasecmp(want,"config.txt")){ http_cors(c,"403 Forbidden","text/plain",NULL,"only config.txt is writable\n",28); return; }
-    size_t hl; long cl=req_body(c,&hl);
-    if (cl<0){ http_cors(c,"413 Payload Too Large","text/plain",NULL,"config.txt body too large\n",26); return; }
-    char tmp[1400]; snprintf(tmp,sizeof tmp,"%s/config.txt.pccd-new",g_drive);
-    int ok=0;
-    FILE *f=fopen(tmp,"wb");
-    if (f){ ok = fwrite(c->buf+hl,1,(size_t)cl,f)==(size_t)cl && fflush(f)==0 && fsync(fileno(f))==0; fclose(f); }
-    if (ok && rename(tmp,full)!=0) ok=0;
-    if (!ok){                                                   // the FAT driver refused the swap: write in place
-      unlink(tmp);
-      f=fopen(full,"wb");
-      if (f){ ok = fwrite(c->buf+hl,1,(size_t)cl,f)==(size_t)cl && fflush(f)==0 && fsync(fileno(f))==0; fclose(f); }
-    }
-    if (!ok){ http_cors(c,"500 Internal Server Error","text/plain",NULL,"write failed\n",13); return; }
-    fprintf(stderr,"[pccd] wrote %ld bytes to %s\n",cl,full);
-    char body[96]; int bn=snprintf(body,sizeof body,"{\"ok\":true,\"bytes\":%ld}",cl);
-    http_cors(c,"200 OK","application/json",NULL,body,(size_t)bn); return;
+    if (!o[0] || !origin_ok(o)){ fprintf(stderr,"[pccd] rejected drive write from origin %s\n",o[0]?o:"(none)"); http_say(c,"403 Forbidden","cross-origin write rejected\n"); return; }
+    if (strcasecmp(want,"config.txt")){ http_say(c,"403 Forbidden","only config.txt is writable\n"); return; }
+    if ((cl=req_body(c,&hl))<0){ http_say(c,"413 Payload Too Large","config.txt body too large\n"); return; }
+    drive_lock();
   }
-  int fd=open(full,O_RDONLY); struct stat st;
-  if (fd<0 || fstat(fd,&st)!=0 || !S_ISREG(st.st_mode) || st.st_size>4*1024*1024){ if (fd>=0) close(fd); http_cors(c,"404 Not Found","text/plain",NULL,"unreadable\n",11); return; }
-  char *body=malloc((size_t)st.st_size+1); size_t got=0;
-  if (body){ while (got<(size_t)st.st_size){ ssize_t r=read(fd,body+got,(size_t)st.st_size-got); if (r<=0) break; got+=(size_t)r; } }
-  close(fd);
-  if (!body){ http_cors(c,"500 Internal Server Error","text/plain",NULL,"oom\n",4); return; }
-  char extra[64]; snprintf(extra,sizeof extra,"X-Mtime: %lld\r\n",(long long)st.st_mtime);
-  const char *dot=strrchr(full,'.');
-  http_cors(c,"200 OK",(dot && !strcasecmp(dot,".txt"))?"text/plain; charset=utf-8":"application/octet-stream",extra,body,got);
-  free(body);
+  if (drive_resolve(want,full,sizeof full)!=0){ http_say(c,"404 Not Found","no such file on the clock drive\n"); return; }
+  char *now=drive_read(full,&n,&st);
+  if (!now){ http_say(c,"404 Not Found","unreadable\n"); return; }
+  sha1_hex(now,n,ver);
+  if (!save){
+    char extra[120]; snprintf(extra,sizeof extra,"X-Mtime: %lld\r\nX-Version: %s\r\n",(long long)st.st_mtime,ver);
+    const char *dot=strrchr(full,'.');
+    http_cors(c,"200 OK",(dot && !strcasecmp(dot,".txt"))?"text/plain; charset=utf-8":"application/octet-stream",extra,now,n);
+    free(now); return;
+  }
+  const char *was=qval(q,"was"), *text=c->buf+hl;
+  if (was && (strncmp(was,ver,40) || (was[40] && was[40]!='&'))){ http_say(c,"409 Conflict","config.txt has changed since it was read\n"); return; }
+  if ((size_t)cl!=n || memcmp(now,text,n)){
+    int e=cfg_store(full,now,n,text,(size_t)cl);
+    if (e){ char m[200]; snprintf(m,sizeof m,"config.txt was not saved: %s\n",strerror(e)); fprintf(stderr,"[pccd] %s",m); http_say(c,"500 Internal Server Error",m); return; }
+    fprintf(stderr,"[pccd] wrote %ld bytes to %s\n",cl,full);
+    sha1_hex(text,(size_t)cl,ver);
+  }
+  char body[128]; int bn=snprintf(body,sizeof body,"{\"ok\":true,\"bytes\":%ld,\"version\":\"%s\"}",cl,ver);
+  http_cors(c,"200 OK","application/json",NULL,body,(size_t)bn);
 }
 // Fork a child to answer one client, so a long read or a slow client never holds up the timing loop.
 // Returns 1 in the child (answer, then _exit) and 0 in the parent, where nothing is left to do: the child
@@ -1918,9 +2013,7 @@ static int respond_detached(Client *c){
   pid_t k = g_kids<MAXKID ? fork() : -1;
   if (k<0){ http_simple(c,"503 Service Unavailable","text/plain","busy: try again\n"); return 0; }
   if (k>0){ g_kids++; cli_close(c); return 0; }
-  signal(SIGTERM,SIG_DFL); signal(SIGINT,SIG_DFL);           // a stop request ends this one at once
-  for (int fd=3; fd<1024; fd++) if (fd!=c->fd) close(fd);    // not the port, the listener or the other tabs
-  g_rawf=NULL; g_histf=NULL;                                 // their fds are gone here; the parent still owns them
+  child_init(c->fd);
   fcntl(c->fd,F_SETFL,0);
   struct timeval tv={30,0}; setsockopt(c->fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
   return 1;
@@ -2044,8 +2137,8 @@ static void http_answer(Client *c, const char *method, char *path){
   if (!strcmp(path,"/drive")){
     const char *fn=qval(q,"file"); char want[80]="";
     if (fn){ size_t n=0; while (fn[n] && fn[n]!='&' && n<sizeof want-1){ want[n]=fn[n]; n++; } want[n]=0; }
-    if (!want[0]){ char body[12288]; drive_list_json(body,sizeof body); http_cors(c,"200 OK","application/json",NULL,body,strlen(body)); return; }
-    drive_request(c,method,want); return;
+    if (!want[0]){ static char body[32768]; drive_list_json(body,sizeof body); http_cors(c,"200 OK","application/json",NULL,body,strlen(body)); return; }
+    drive_request(c,method,want,q); return;
   }
   // Any /history answer may read a lot (a day of the stream, a year of C rows, ARCHIVE · ALL through 70-odd
   // gzips) and write a lot: 0.2-0.9 s on a Mac, several seconds on a Pi.
@@ -2179,12 +2272,15 @@ static int parse_pmtxts(const char *line, Pmtxts *o){
 
 static volatile sig_atomic_t g_stop=0;
 static void on_sig(int s){ (void)s; g_stop=1; }
-// Children that have ended: the web-refresh worker leaves its exit status for the loop, any other wrote an answer.
+// Children that have ended: the web-refresh worker leaves its exit status for the loop, one looked into the
+// clock's drive, one wrote the clock's menu choices, and any other wrote an answer.
 static int g_web_status = -1;
 static void reap_children(void){
   int st; pid_t p;
   while ((p=waitpid(-1,&st,WNOHANG))>0){
     if (p==g_web_child){ g_web_child=0; g_web_status = WIFEXITED(st) ? WEXITSTATUS(st) : 3; }
+    else if (p==g_drive_child){ g_drive_child=0; if (p!=g_drive_skip) drive_probed(WIFEXITED(st) ? WEXITSTATUS(st) : EIO); }
+    else if (p==g_cfg_child){ g_cfg_child=0; if (g_cfg_again){ g_cfg_again=0; g_cfg_ask=1; } }
     else if (g_kids>0) g_kids--;
   }
 }
@@ -2592,6 +2688,7 @@ int main(int argc, char **argv){
   signal(SIGINT,on_sig); signal(SIGTERM,on_sig); signal(SIGPIPE,SIG_IGN);
   for (int i=0;i<MAXCLI;i++) g_cli[i].fd=-1;
 
+  { char t[]="/tmp/pccd-lock-XXXXXX"; g_lock=mkstemp(t); if (g_lock>=0){ unlink(t); fcntl(g_lock,F_SETFD,FD_CLOEXEC); } }   // drive_lock()
   g_listen = listen_open(opt_port);
   if (g_listen<0){ fprintf(stderr,"[pccd] cannot listen on 127.0.0.1:%d\n",opt_port); return 1; }
   if (bakpath[0]) bak_reap_at = now_mono_ns() + 15e9;   // port bound → arm the rollback-copy reap

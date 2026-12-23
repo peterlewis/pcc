@@ -48,10 +48,10 @@ faults that come before all of that, because it runs as root and feeds chrony.
 other way was room by room, which shows progress sooner but leaves the root service open for longer
 and edits each room twice.
 
-**UI kit.** Open. Peter wants Astro Nova. Its free licence covers "internal business purposes" only,
-and excludes custom themes, and PCC is a public MIT app with its own look. Either Rocket
-Communications gives written permission, or PCC finishes the kit it already has. Goals 1 to 3 do not
-depend on the answer. Goal 4 gets its own plan when it is known.
+**UI kit.** PCC finishes the kit it already has (Peter's decision, 2026-12-23). Astro Nova was the
+other candidate. Its free licence covers "internal business purposes" only, leaves out custom theming and
+can be withdrawn, and its components are for React and Angular, while PCC is a public app in plain
+JavaScript. The cost of our own kit is that we maintain it.
 
 **How `pccd` stops waiting for clients.** Three ways were possible:
 
@@ -79,4 +79,4 @@ File and function names, the test layout, and the size of each commit.
 
 1. `2026-12-23-plan-1-pccd.md`: goal 1.
 2. `2026-12-23-plan-2-app.md`: goals 2 and 3, and the tests before each deploy.
-3. The kit, and goal 5: written when the kit question is answered.
+3. The kit, and goal 5: written when plan 2 is done.
