@@ -61,6 +61,7 @@ export function fakeSocket({ device = '/dev/cu.usbmodem1', refuse = false } = {}
                 this.onmessage?.({ data: `#PCCD v1 device=${me.device}` });
             });
         }
+        get readyState() { return this.open ? 1 : 3; }
         send(text) { me.sent.push(String(text).replace(/\r?\n$/, '')); }
         close() { if (!this.open) return; this.open = false; setTimeout(() => this.onclose?.({})); }
     };
@@ -70,8 +71,24 @@ export function fakeSocket({ device = '/dev/cu.usbmodem1', refuse = false } = {}
     return me;
 }
 
+/// pccd as the app meets it: `fetch` answers its pages and the WebSocket carries the lines.
+/// `routes` maps a path (without the query) to a function (url, init) => Response; /health is built in.
+export function fakeBridge({ running = true, health = {}, routes = {}, ...rest } = {}) {
+    const me = fakeSocket(rest);
+    Object.assign(me, { running, health, routes, asked: [] });
+    globalThis.fetch = async (url, init = {}) => {
+        const u = new URL(String(url), 'http://127.0.0.1:4192');
+        me.asked.push({ path: u.pathname, query: Object.fromEntries(u.searchParams), init });
+        if (!me.running) throw new TypeError('Failed to fetch');
+        if (me.routes[u.pathname]) return me.routes[u.pathname](u, init);
+        if (u.pathname === '/health') return Response.json({ pccd: 1, version: '0.11.0', device: me.device, chrony: true, ...me.health });
+        return new Response('not found', { status: 404 });
+    };
+    return me;
+}
+
 /// A session with the fields a connected clock writes, as sim.js makes it.
 export async function newSession() {
-    const { createSession } = await import('../js/sim.js?v=101');
+    const { createSession } = await import('../js/sim.js');
     return createSession();
 }

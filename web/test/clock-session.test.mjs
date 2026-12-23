@@ -1,0 +1,118 @@
+// What a visit of the app changes on the clock, and what it puts back when it leaves.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { frame, fakeBridge, fakePort, newSession, tick } from './fakes.mjs';
+import { ClockSession } from '../js/clock-session.js';
+import { createRealDevice } from '../js/realdev.js';
+
+const ALL = [frame('GPGSV,1,1,00'), frame('GNRMC,120000.00,A,5128.67400,N,00000.09000,W,0.0,,231226,,,A')];
+const PPS = frame('PMTXTS,1798027200,1,80000000,0,0,31.2,7');
+const BRIT = frame('PMBRIT,400,666,A,63,256');
+const own = (o) => new Map(Object.entries(o).map(([k, v]) => [k, { key: k, value: v }]));
+
+/// Play `lines` once a second from `from` to `to` (ms), and collect what the app asks for.
+function play(s, lines, from, to) {
+    const asked = [];
+    for (let t = from; t <= to; t += 500) {
+        if (t % 1000 === 0) for (const l of lines) s.line(l, t);
+        for (const c of s.needs(t)) { asked.push(c); s.sent(c); }
+    }
+    return asked;
+}
+
+test('a clock that already sends everything is asked for nothing', () => {
+    const s = new ClockSession(0);
+    assert.deepEqual(play(s, [...ALL, PPS, BRIT], 0, 60000), []);
+    assert.deepEqual(s.undo(), []);
+});
+
+test('the message level goes back to what it was', () => {
+    let s = new ClockSession(0);
+    assert.ok(play(s, [ALL[1], PPS, BRIT], 0, 3000).includes('nmea = all'), 'RMC alone is not enough');
+    assert.deepEqual(s.undo(), ['nmea = rmc']);
+    s = new ClockSession(0);
+    assert.deepEqual(play(s, [], 0, 3000).sort(), ['brightness_report = on', 'nmea = all', 'pps = on']);
+    assert.deepEqual(s.undo(), ['nmea = off', 'brightness_report = off'], 'pps stays: chrony may live on it');
+});
+
+test('a request is repeated less and less often, and again after a restart', () => {
+    const s = new ClockSession(0);
+    const n = play(s, [], 0, 120000).filter((c) => c === 'nmea = all').length;
+    assert.ok(n >= 3 && n <= 5, 'asked ' + n + ' times in two minutes');
+    assert.deepEqual(play(s, [...ALL, PPS, BRIT], 121000, 140000), []);
+    assert.ok(play(s, [ALL[1]], 141000, 148000).includes('nmea = all'), 'the clock restarted with its own level');
+    assert.deepEqual(s.undo().slice(0, 1), ['nmea = off'], 'the level before the first request');
+});
+
+test('a receiver without a fix has no pulses, and is asked for them once', () => {
+    const s = new ClockSession(0);
+    const noFix = [frame('GPGSV,1,1,00'), frame('GNRMC,120000.00,V,,,,,,,231226,,,N')];
+    assert.equal(play(s, [...noFix, BRIT], 0, 300000).filter((c) => c === 'pps = on').length, 1);
+    assert.equal(play(s, [...ALL, BRIT], 301000, 304000).filter((c) => c === 'pps = on').length, 1, 'a fix, and no pulse');
+});
+
+test('a level set by hand is left alone', () => {
+    const s = new ClockSession(0);
+    s.sent('nmea = off');
+    assert.ok(!play(s, [PPS, BRIT], 0, 60000).includes('nmea = all'));
+    assert.deepEqual(s.undo(), []);
+});
+
+test('TEXT and COUNTDOWN go off only when this visit switched them on', () => {
+    const s = new ClockSession(0);
+    s.sent('text = BACK AT 5'); s.sent('MODE_TEXT = enabled'); s.sent('mode_countdown = 1');
+    assert.deepEqual(s.undo(), ['mode_text = disabled', 'mode_countdown = disabled']);
+    s.sent('mode_countdown = 0');
+    assert.deepEqual(s.undo(), ['mode_text = disabled']);
+});
+
+test('a text that the clock shows by itself comes back', () => {
+    const s = new ClockSession(0);
+    s.startsWith(own({ mode_text: 'enabled', text: 'WORKSHOP', countdown_to: '2027-01-01T00:00:00Z' }));
+    assert.deepEqual(s.undo(), []);
+    s.sent('text = BACK AT 5'); s.sent('mode_text = enabled');
+    assert.deepEqual(s.undo(), ['text = WORKSHOP']);
+    s.sent('countdown_to = 2030-01-01T00:00:00Z'); s.sent('mode_countdown = enabled');
+    assert.deepEqual(s.undo(), ['text = WORKSHOP', 'mode_countdown = disabled']);
+});
+
+// ---- the same through the whole connection, on both transports ----
+
+test('over pccd: connect asks only for one-time answers, and leaving sends only the way back', async () => {
+    const b = fakeBridge(), S = (await newSession()).S, rd = createRealDevice({ S });
+    await rd.connect();
+    const lines = setInterval(() => { for (const l of [...ALL, PPS, BRIT]) b.line(l); }, 100);
+    await tick(1900);
+    assert.deepEqual(b.sent.sort(), ['adev_dump = on', 'hdev_dump = on', 'tc_dump = on']);
+    b.sent.length = 0;
+    rd.send('text = HI'); rd.send('mode_text = enabled');
+    clearInterval(lines);
+    await rd.disconnect();
+    assert.deepEqual(b.sent, ['text = HI', 'mode_text = enabled', 'mode_text = disabled']);
+    assert.equal(S.connected, false);
+});
+
+test('a lost connection sends nothing', async () => {
+    const b = fakeBridge(), S = (await newSession()).S, rd = createRealDevice({ S });
+    await rd.connect();
+    rd.send('mode_text = enabled');
+    b.line(ALL[1]);
+    b.sent.length = 0;
+    assert.equal(rd.checkRxStale(Date.now() + 9000), true, 'eight seconds without a line');
+    await tick(20);
+    assert.deepEqual(b.sent, []);
+    assert.equal(S.real, false);
+});
+
+test('over Web Serial: the clock gets its own level back', async () => {
+    fakeBridge({ running: false });
+    const p = fakePort(), S = (await newSession()).S, rd = createRealDevice({ S });
+    await rd.connect();
+    const lines = setInterval(() => { p.line(ALL[1]); p.line(BRIT); p.line(PPS); }, 100);
+    await tick(2100);
+    clearInterval(lines);
+    assert.ok(p.sent.includes('nmea = all'));
+    p.sent.length = 0;
+    await rd.disconnect();
+    assert.deepEqual(p.sent, ['nmea = rmc']);
+});

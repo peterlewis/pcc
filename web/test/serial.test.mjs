@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakePort, fakeSocket, tick } from './fakes.mjs';
-import { Clock, BridgeClock } from '../js/serial.js?v=24';
-import { createRealDevice } from '../js/realdev.js?v=122';
+import { Clock, BridgeClock } from '../js/serial.js';
+import { createRealDevice } from '../js/realdev.js';
 
 test('a command goes out as one clean line', async () => {
     const p = fakePort(), c = new Clock();

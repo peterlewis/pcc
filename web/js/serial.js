@@ -19,7 +19,6 @@ export class Clock extends EventTarget {
         this._buffer = '';
         this._readLoopPromise = null;
         this._closing = false;
-        this.nmeaConsumers = 0;
     }
 
     static isSupported() {
@@ -75,13 +74,10 @@ export class Clock extends EventTarget {
         navigator.serial.addEventListener('disconnect', this._onSerialDisconnect);
         this._readLoopPromise = this._readLoop();
 
+        // Nothing is sent here: connecting leaves the clock as it is. realdev.js asks for what it needs.
         this.dispatchEvent(new CustomEvent('status', {
             detail: { connected: true, message: 'Connected' }
         }));
-
-        // Mirror the Mac app: NMEA off on fresh connect so command responses
-        // aren't buried in the sat firehose. Re-enabled by requestNMEA().
-        this.send('nmea = off');
     }
 
     // Unexpected loss of the device (unplug / reboot re-enumeration). Distinct from
@@ -97,25 +93,16 @@ export class Clock extends EventTarget {
         this.writer = null;
         try { this.port && this.port.close(); } catch { /* ignore */ }
         this.port = null;
-        this.nmeaConsumers = 0;
         this.dispatchEvent(new CustomEvent('status', { detail: { connected: false, message } }));
     }
 
-    async disconnect() {
+    /// Leave the clock. `last` are the commands to send first (ClockSession.undo): none for a lost clock.
+    async disconnect(last = []) {
         if (!this.port) return;
         this._closing = true;
         if (this._onSerialDisconnect) { try { navigator.serial.removeEventListener('disconnect', this._onSerialDisconnect); } catch { /* ignore */ } this._onSerialDisconnect = null; }
 
-        try {
-            // Courteous teardown — stop active display modes so the clock
-            // falls back to its default face rather than sitting on a stale
-            // scroll frame.
-            if (this.writer) {
-                await this._rawSend('mode_text = 0\r\n');
-                await this._rawSend('mode_countdown = 0\r\n');
-                await this._rawSend('nmea = all\r\n');
-            }
-        } catch { /* disconnecting anyway */ }
+        try { for (const c of last) await this.send(c); } catch { /* disconnecting anyway */ }
 
         try {
             if (this.reader) {
@@ -137,7 +124,6 @@ export class Clock extends EventTarget {
         } catch { /* ignore */ }
 
         this.port = null;
-        this.nmeaConsumers = 0;
         this.dispatchEvent(new CustomEvent('status', {
             detail: { connected: false, message: 'Disconnected' }
         }));
@@ -151,10 +137,11 @@ export class Clock extends EventTarget {
             const c = ch.charCodeAt(0);
             return c === 0x20 || (c >= 0x21 && c < 0x7F);
         }).join('');
-        this._rawSend(sanitised + '\r\n').catch(err => {
+        const done = this._rawSend(sanitised + '\r\n').catch(err => {
             this.dispatchEvent(new CustomEvent('error', { detail: err }));
         });
         this.dispatchEvent(new CustomEvent('tx', { detail: sanitised }));   // the record keeps commands too
+        return done;
     }
 
     async _rawSend(text) {
@@ -188,23 +175,6 @@ export class Clock extends EventTarget {
         // The loop only exits on its own when port.readable went null — i.e. the device
         // dropped. (A clean disconnect() sets _closing first, so _handleDrop no-ops.)
         if (!this._closing) this._handleDrop('serial stream ended. Device disconnected.');
-    }
-
-    /// Reference-counted NMEA firehose request. Multiple UI panels
-    /// (polar, map, globe) can independently ask for NMEA; the clock only
-    /// turns it off when the last one releases. Mirrors SerialManager.
-    requestNMEA() {
-        this.nmeaConsumers += 1;
-        if (this.nmeaConsumers === 1) {
-            this.send('NMEA = all');
-        }
-    }
-
-    releaseNMEA() {
-        this.nmeaConsumers = Math.max(0, this.nmeaConsumers - 1);
-        if (this.nmeaConsumers === 0) {
-            this.send('NMEA = off');
-        }
     }
 }
 
@@ -385,7 +355,7 @@ export class BridgeClock extends EventTarget {
         });
     }
 
-    constructor() { super(); this.ws = null; this.device = ''; this.nmeaConsumers = 0; this._closing = false; }
+    constructor() { super(); this.ws = null; this.device = ''; this._closing = false; }
 
     describe() { return 'PCC BRIDGE · ' + (this.device || BridgeClock.authority()); }
 
@@ -417,21 +387,14 @@ export class BridgeClock extends EventTarget {
             };
         });
         this.dispatchEvent(new CustomEvent('status', { detail: { connected: true, message: 'Connected via bridge' } }));
-        // Behaviour parity with the direct transport: quiet the firehose until requestNMEA().
-        this.send('nmea = off');
     }
 
-    async disconnect() {
+    /// Leave the clock (pccd keeps the port). `last` as in Clock.disconnect.
+    async disconnect(last = []) {
         this._closing = true;
-        try {
-            // Same courteous teardown as the direct transport.
-            this.send('mode_text = 0');
-            this.send('mode_countdown = 0');
-            this.send('nmea = all');
-        } catch { /* disconnecting anyway */ }
+        for (const c of last) this.send(c);
         try { if (this.ws) this.ws.close(); } catch { /* ignore */ }
         this.ws = null;
-        this.nmeaConsumers = 0;
         this.dispatchEvent(new CustomEvent('status', { detail: { connected: false, message: 'Disconnected' } }));
     }
 
@@ -446,14 +409,5 @@ export class BridgeClock extends EventTarget {
             return;
         }
         this.dispatchEvent(new CustomEvent('tx', { detail: sanitised }));
-    }
-
-    requestNMEA() {
-        this.nmeaConsumers += 1;
-        if (this.nmeaConsumers === 1) this.send('NMEA = all');
-    }
-    releaseNMEA() {
-        this.nmeaConsumers = Math.max(0, this.nmeaConsumers - 1);
-        if (this.nmeaConsumers === 0) this.send('NMEA = off');
     }
 }

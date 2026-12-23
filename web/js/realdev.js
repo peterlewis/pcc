@@ -12,7 +12,8 @@
 //
 // Chromium only (Web Serial). Gate the connect button on isSupported().
 
-import { Clock, BridgeClock } from './serial.js?v=24';
+import { Clock, BridgeClock } from './serial.js?v=25';
+import { ClockSession } from './clock-session.js?v=1';
 import { parseGGA, parseRMC, parseGSA, GSVBuffer } from './nmea.js?v=3';
 import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms } from './ppsts.js?v=15';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
@@ -84,6 +85,8 @@ export function parseDeviceConfig(text) {
 export function createRealDevice(session, opts = {}) {
     const S = session.S;
     let clock = null;
+    let visit = null;             // what this connection changed on the clock (clock-session.js)
+    let visitTimer = null;        // asks for the messages that do not come by themselves
     // REPLAY (opts.replay): an instance with no transport that REVIEW feeds recorded lines through. It
     // runs on the recording's clock: every wall-clock read below is now(), which a replay sets to the
     // stamp of the line it is feeding. A past moment then goes through the exact live path.
@@ -571,6 +574,15 @@ export function createRealDevice(session, opts = {}) {
         S.lastRxT = 0; lastRxT = 0;   // watchdog clock starts when the first line arrives
     }
 
+    function stopAsking() { clearInterval(visitTimer); visitTimer = null; }
+    /// Let the transport go. `last` are the commands to send first; none for a clock that is gone.
+    async function letGo(last = []) {
+        stopAsking();
+        const c = clock;
+        clock = null; visit = null;
+        try { await c?.disconnect(last); } catch { /* leaving anyway */ }
+    }
+
     return {
         // Web Serial (Chromium) OR any browser when the pccd bridge can carry the connection.
         isSupported() { return Clock.isSupported() || BridgeClock.isSupported(); },
@@ -606,8 +618,7 @@ export function createRealDevice(session, opts = {}) {
             // means the instant that stream resumes it quietly refills the rooms while the app still says
             // STANDBY. Mirror a physical unplug all the way: drop the socket, and let the user reconnect
             // deliberately when the clock is back (the bridge is still detected, so CONNECT stays live).
-            try { clock?.disconnect(); } catch { /* the clock is already gone — nothing to be polite to */ }
-            clock = null;
+            letGo();   // nothing is sent: the clock is gone, and the next one on that port is not ours to change
             return true;
         },
 
@@ -619,9 +630,10 @@ export function createRealDevice(session, opts = {}) {
             if (!bridge && !Clock.isSupported())
                 throw new Error('No transport: this browser lacks Web Serial and the pccd bridge is not running. Start pccd, or use Chrome/Edge.');
             clock = bridge ? new BridgeClock() : new Clock();
+            const v = visit = new ClockSession();
             ingesting = true;   // consume from the first sentence (S.real is only set at the end of connect())
-            clock.addEventListener('line', (e) => { if (onTraffic) onTraffic(Date.now(), e.detail, false); this.ingestLine(e.detail); });
-            clock.addEventListener('tx', (e) => { if (onTraffic) onTraffic(Date.now(), e.detail, true); });
+            clock.addEventListener('line', (e) => { v.line(e.detail); if (onTraffic) onTraffic(Date.now(), e.detail, false); this.ingestLine(e.detail); });
+            clock.addEventListener('tx', (e) => { v.sent(e.detail); if (onTraffic) onTraffic(Date.now(), e.detail, true); });
             clock.addEventListener('status', (e) => {
                 const d = e.detail || {};
                 S.connected = !!d.connected;
@@ -633,6 +645,7 @@ export function createRealDevice(session, opts = {}) {
                     // merge that stale real data. The explicit disconnect() path already does this;
                     // an unplug must too.
                     S.real = false; S.rebooting = false;
+                    stopAsking();
                     clearRealBuffers();
                 }
                 if (d.message) log(`[serial] ${d.message}`, d.connected === false);
@@ -648,20 +661,19 @@ export function createRealDevice(session, opts = {}) {
                 // Picker cancelled / bridge unreachable: `ingesting` was armed before the await, so undo it
                 // (else a later stray line from a half-open transport would ingest into a non-connected app),
                 // drop the transport, and rethrow for the caller's error handling.
-                ingesting = false; try { clock?.disconnect(); } catch { /* nothing to close */ } clock = null;
+                ingesting = false; letGo();
                 throw e;
             }
-            clock.requestNMEA();       // ref-counted: turn the firehose on
-            clock.send('pps = on');    // ask the firmware to stream $PMTXTS per PPS edge
+            // One-time answers: these change nothing on the clock. The messages that stream (NMEA, $PMTXTS,
+            // $PMBRIT) are asked for below, and only when they do not come by themselves.
             clock.send('tc_dump = on'); // read back the learned tempcomp model → $PMTXTC → S.tc
             // $PMADEV/$PMHDEV are DUMP-ON-REQUEST (adev_dump=on), NOT streamed by MODE_ADEV — so ask, or
             // the σ_y(τ) chart never fills. The firmware's accumulator is already mature, so one reply
             // populates it; app-controller re-polls while the TIMING room is open.
             clock.send('adev_dump = on');   // → $PMADEV → S.stab.adev
             clock.send('hdev_dump = on');   // → $PMHDEV → S.stab.hdev
-            // The dimmer's operating point streams at 1 Hz once asked → $PMBRIT → S.bright. Firmware
-            // without the key ignores it, and S.bright stays null. Left on at disconnect, like pps.
-            clock.send('brightness_report = on');
+            const c = clock;
+            visitTimer = setInterval(() => { for (const cmd of v.needs()) c.send(cmd); }, 500);
 
             // Enter real-device mode. Clear any stale sim telemetry so the rooms
             // start from the device's honest state and fill in as sentences land.
@@ -680,14 +692,10 @@ export function createRealDevice(session, opts = {}) {
         },
 
         async disconnect() {
-            // Deliberately do NOT send `pps = off`. The $PMTXTS stream is not ours alone: when we reach
-            // the clock through the pccd bridge, the DAEMON is feeding chrony from that same stream, and
-            // switching it off on our way out silently ends the machine's stratum-1 source (it did —
-            // a closed browser tab cost 7 h of it). Leaving it on costs one sentence a second; pccd also
-            // asserts `pps = on` itself now, so the feed no longer depends on any browser being open.
-            try { clock && clock.releaseNMEA?.(); } catch { /* ignore */ }
-            try { await clock?.disconnect(); } catch { /* ignore */ }
-            clock = null;
+            // The way back for what this visit changed, and nothing else. `pps = off` is never part of it: over
+            // pccd, chrony takes the computer's time from that stream (a closed tab once cost 7 h of it).
+            const last = visit ? visit.undo() : [];
+            await letGo(last);
             clearRealBuffers();
             S.tc = null;   // the model readout leaves with the device
         },
