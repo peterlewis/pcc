@@ -104,10 +104,16 @@ class WS:
 
 class Pccd:
     """A running pccd with its stand-in clock. Use as a context manager."""
-    def __init__(self, *args, env=None, drive=None, hist=None, port_dev=True, binary=None, wait=True, chrony=False):
+    def __init__(self, *args, env=None, drive=None, hist=None, port_dev=True, binary=None, wait=True, chrony=False, own_folder=False):
         self.work = tempfile.mkdtemp(prefix="pccd-test-")
         self.drive = os.path.join(self.work, "CLOCK"); self.hist = os.path.join(self.work, "hist")
-        os.makedirs(self.drive); os.makedirs(self.hist)
+        env = dict(env or {})
+        if own_folder:          # no -H: the place pccd picks itself, inside this folder
+            env.update(HOME=self.work, STATE_DIRECTORY=self.work, XDG_STATE_HOME="")
+            self.hist = os.path.join(self.work, "Library/Application Support/Precision Clock Companion/pccd/history" if sys.platform == "darwin" else "history")
+            if sys.platform == "darwin" and os.geteuid() == 0: sys.exit("not as root on a Mac: that is the real folder")
+        os.makedirs(self.drive)
+        if hist or not own_folder: os.makedirs(self.hist)
         for name, text in (drive if drive is not None else {"config.txt": "page_ms = 2000\r\n"}).items():
             with open(os.path.join(self.drive, name), "wb") as f: f.write(text.encode() if isinstance(text, str) else text)
         if hist: hist(self.hist)
@@ -118,9 +124,9 @@ class Pccd:
         # The chrony socket is always this folder's own: a test never reaches the real one.
         self.sock = os.path.join(self.work, "chrony.sock"); self.chrony = None
         if chrony: self.chrony = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); self.chrony.bind(self.sock)
-        cmd = [binary or PCCD, "-p", str(self.port), "-s", self.sock, "-H", self.hist] + ([] if chrony else ["-n"])
+        cmd = [binary or PCCD, "-p", str(self.port), "-s", self.sock] + ([] if own_folder else ["-H", self.hist]) + ([] if chrony else ["-n"])
         cmd += (["-d", os.ttyname(self.slave)] if port_dev else []) + list(args)
-        self.p = subprocess.Popen(cmd, env=dict(os.environ, PCCD_DRIVE=self.drive, **(env or {})), stdout=open(self.logpath, "wb"), stderr=subprocess.STDOUT)
+        self.p = subprocess.Popen(cmd, env=dict(os.environ, PCCD_DRIVE=self.drive, **env), stdout=open(self.logpath, "wb"), stderr=subprocess.STDOUT)
         if wait:
             wait_for(lambda: self.get("/health", timeout=0.5).status == 200, 5)
             if port_dev: wait_for(lambda: b"pps = on" in self.commands(), 4)     # the port is open

@@ -992,6 +992,31 @@ static int mkdir_p(const char *path){
   for (char *c=p+1; *c; c++) if (*c=='/'){ *c=0; if (mkdir(p,0755)!=0 && errno!=EEXIST) return -1; *c='/'; }
   return (mkdir(p,0755)==0 || errno==EEXIST) ? 0 : -1;
 }
+// The recordings say where this computer is, so other accounts do not get to read them. As a service (root)
+// they are for root and the folder's group, which on macOS is admin. Run by hand they are for that user
+// alone: every account on a Mac is in the group "staff". New files get this from the umask set in main().
+static int rec_mode(int root, int dir){ return root ? (dir?0750:0640) : (dir?0700:0600); }
+static void rec_close(const char *path, int dir){
+  struct stat st; mode_t want=(mode_t)rec_mode(geteuid()==0,dir);
+  if (lstat(path,&st)==0 && (dir ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode)) && (st.st_mode & 0777 & ~want)) chmod(path, st.st_mode & want);
+}
+static int cfg_backup_name(const char *n){ size_t l=strlen(n); return l>11 && !strncmp(n,"config-",7) && !strcmp(n+l-4,".txt"); }
+// Close what an older pccd left open: files that are the recorder's by name, and its own folders. `own` is
+// 0 for a folder chosen with -H, which keeps its mode.
+static void hist_secure(int own){
+  static const char *sub[] = { "", "/stream", "/config-backups" };
+  for (int i=0;i<3;i++){
+    char dir[4400]; snprintf(dir,sizeof dir,"%s%s",opt_hist,sub[i]);
+    DIR *d=opendir(dir); if (!d) continue;
+    struct dirent *e;
+    while ((e=readdir(d))){
+      if (!(i==0 ? hist_dayname(e->d_name) : i==1 ? raw_name(e->d_name) : cfg_backup_name(e->d_name))) continue;
+      char p[4700]; snprintf(p,sizeof p,"%s/%s",dir,e->d_name); rec_close(p,0);
+    }
+    closedir(d);
+    if (i || own) rec_close(dir,1);
+  }
+}
 // One-time move of the day files from the pre-0.9 place (history/ next to the binary). A name already
 // at the destination stays where it is. Same volume: rename. Across volumes: copy, then unlink.
 static int hist_migrate(const char *from, const char *to){
@@ -1522,6 +1547,8 @@ static int self_test(void){
       snprintf(p,sizeof p,"%s/notes.txt",a); unlink(p); snprintf(p,sizeof p,"%s/2026-01-03.log",a); unlink(p);
       rmdir(a); rmdir(z);
     } }
+  // Who may read the recordings: root and one group as a service, one user when run by hand.
+  if (rec_mode(1,1)!=0750 || rec_mode(1,0)!=0640 || rec_mode(0,1)!=0700 || rec_mode(0,0)!=0600){ fprintf(stderr,"rec_mode FAIL\n"); fail=1; }
   // Drive-name hygiene: nothing outside the volume root is ever resolved, mounted or not.
   { char out[64]; const char *bad[]={ "../etc/passwd", "a/b", ".hidden", "", "x\\y" };
     for (unsigned i=0;i<sizeof bad/sizeof *bad;i++) if (drive_resolve(bad[i],out,sizeof out)==0){ fprintf(stderr,"drive_resolve FAIL: accepted '%s'\n",bad[i]); fail=1; } }
@@ -2533,6 +2560,7 @@ int main(int argc, char **argv){
   // binary (service installs: /usr/local/pcc/history) move there on first start. If the data dir can't
   // be made, fall back to the old place so recording never stops.
   static char histdef[4200];
+  umask((mode_t)(~rec_mode(geteuid()==0,1) & 0777));
   if (!opt_hist && !opt_hist_off){
     char legacy[4200]=""; char self[4096];
     if (exe_realpath(self,sizeof self)==0){ char *sl=strrchr(self,'/'); if (sl){ *sl=0; snprintf(legacy,sizeof legacy,"%s/history",self); } }
@@ -2571,6 +2599,7 @@ int main(int argc, char **argv){
   if (opt_webroot) fprintf(stderr,"[pccd] serving the PCC app from %s\n[pccd]   -> open http://localhost:%d in ANY browser, then CONNECT DEVICE\n",opt_webroot,opt_port);
   if (g_web_track && opt_webroot && !opt_webroot_flag){ g_web_next = now_mono_ns()+30e9; fprintf(stderr,"[pccd] Pages app tracking ON (PCCD_WEB_TRACK) — checking for web-app updates every 6h\n"); }
   else g_web_track = 0;   // tracking needs a bundled app; a -w dev server manages its own files
+  if (opt_hist) hist_secure(opt_hist==histdef);
   if (opt_hist) fprintf(stderr,"[pccd] flight recorder: %s (retain %d days; full stream %d days%s; -H off to disable)\n",opt_hist,opt_retain,opt_raw_days,opt_raw_days?"":" = off");
   else fprintf(stderr,"[pccd] no bundled app found next to this binary — open the hosted app in a Chromium\n[pccd]   browser (it will use this bridge), or pass -w <web-dir> to serve the app same-origin\n");
 
