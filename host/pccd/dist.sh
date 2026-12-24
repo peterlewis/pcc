@@ -38,6 +38,7 @@ flags () {  # $1=asset-name  $2=checksum -> FLAGS
 }
 
 stage () {  # $1=asset-name: lay out everything but the program in stage-<asset>/pcc, and print its checksum
+  set -e                                                  # bash switches it off inside $(…), where this runs
   [ -f "$WEB/index.html" ] || { echo "no built app at $WEB — run: node web/build.mjs" >&2; exit 1; }
   local dir="$OUT/stage-$1"
   rm -rf "$dir"; mkdir -p "$dir/pcc/pcc-web"

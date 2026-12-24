@@ -28,7 +28,8 @@ the clock is, and send commands to the clock. Another program on the same comput
   signature, and the app and the installer must be the ones it was packed with.
 - **It uses the clock's own port and drive only**, by their USB IDs. Other boards are left alone.
 - **It answers this computer's own pages and the hosted app**, and no other site.
-- **Other accounts cannot read the recordings**, which say where the clock is.
+- **Other accounts cannot open the recordings**, which say where the clock is. Programs on this
+  computer can still ask pccd for them, as the app does.
 - **A wrong date deletes nothing.** Old recordings go only while the clock agrees with the
   computer's date.
 - **The installer keeps your options.** Every installed file belongs to root.

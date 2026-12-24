@@ -86,6 +86,10 @@ for system in (["Darwin"] if sys.platform == "darwin" else []) + ["Linux"]:     
     left = [f for f in os.listdir(p.prefix) if f.startswith(".") or f.endswith(".old")]
     check(say("nothing half-done is left"), not left, left)
 
+    if system == "Linux":                                    # systemd lets a line go on after a backslash
+        t = text(p.file)
+        with open(p.file, "w") as f: f.write(t.replace(" -R 3650", " \\\n    -R 3650").replace(" -F 90", " \\\n  -F 90"))
+        check("Linux: a command over several lines is taken whole", "\\\n" in text(p.file) and p.run() == 0 and p.command() == [p.prefix + "/pccd"] + keep and "\\\n" not in text(p.file), text(p.file))
     check(say("the installed copy can repair itself"), p.run(at=p.prefix) == 0 and inst("pcc-web/index.html") == "two" and p.command() == [p.prefix + "/pccd"] + keep, p.out)
     shutil.rmtree(os.path.join(p.src, "pcc-web"))
     check(say("a release with a part missing changes nothing"), p.run() != 0 and inst("pcc-web/index.html") == "two", p.out)

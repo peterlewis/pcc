@@ -42,6 +42,8 @@ stop_existing() {  # tear down any running pccd service so we can replace the bi
 # stay as they are written there, so nothing has to be quoted again. `-w DIR` is left out: it names a developer's
 # copy of the app, and this installs the app beside the program.
 OPTIONS=""; ENVIRONMENT=""
+# The systemd unit, with each line that goes on after a backslash made into one.
+unit() { sed -e ':a' -e '/\\$/{' -e 'N' -e 's/\\\n[[:space:]]*/ /' -e 'ta' -e '}' "$UNIT"; }
 read_service() {
   if [ "$OS" = Darwin ]; then
     for L in "$LABEL" $OLD_LABELS; do
@@ -52,8 +54,8 @@ read_service() {
       break
     done
   elif [ -f "$UNIT" ]; then
-    OPTIONS=$(sed -n 's/^ExecStart=[^ ]*//p' "$UNIT" | sed -E 's/ -w ("[^"]*"|[^ ]*)//; s/^ *//')
-    ENVIRONMENT=$(grep '^Environment=' "$UNIT" || true)
+    OPTIONS=$(unit | sed -n 's/^ExecStart=[^ ]*//p' | sed -E 's/ -w ("[^"]*"|[^ ]*)//; s/^ *//')
+    ENVIRONMENT=$(unit | grep '^Environment=' || true)
   fi
 }
 

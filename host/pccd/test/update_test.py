@@ -10,24 +10,26 @@ TOP = tempfile.mkdtemp(prefix="pccd-update-test-")
 RULE = r'identifier \"ws.ptrl.pccd\"'            # these builds are signed by no one: the name alone has to fit
 
 
-def build(name, version, app):
-    """dist.sh local, with this version and app. Returns the archive's path."""
+def build(name, version, app, lost=None):
+    """dist.sh local, with this version and app. Returns the archive's path. `lost`: a file of the app that cannot be read."""
     d = os.path.join(TOP, name); web = os.path.join(d, "web"); os.makedirs(os.path.join(web, "emu"))
     for f, t in {"index.html": "<!DOCTYPE html>" + app, "emu/a b.js": app, "app-manifest.sha256": app}.items():
         with open(os.path.join(web, f), "w") as o: o.write(t)
+    if lost: os.chmod(os.path.join(web, lost), 0)
     with open(os.path.join(d, "defs.h"), "w") as o: o.write('#define PCCD_VERSION "%s"\n#define PCCD_SIGNED_BY "%s"\n' % (version, RULE))
     env = {**os.environ, "PCC_WEB": web, "PCC_OUT": os.path.join(d, "out"), "PCC_CFLAGS": "-O0 -include " + os.path.join(d, "defs.h")}
     if MAC: env["PCCD_SIGN_ID"] = "-"
     r = subprocess.run(["bash", os.path.join(HERE, "..", "dist.sh"), "local"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if r.returncode: print(r.stdout.decode()); sys.exit("dist.sh local failed")
+    if r.returncode and not lost: print(r.stdout.decode()); sys.exit("dist.sh local failed")
     return os.path.join(d, "out", "pccd-local.tar.gz")
 
 
 made = {}
-jobs = [threading.Thread(target=lambda a=a: made.__setitem__(a[0], build(*a))) for a in (("old", "0.1.0", "old app"), ("new", "99.0.0", "new app"), ("past", "0.0.9", "past app"))]
+jobs = [threading.Thread(target=lambda a=a: made.__setitem__(a[0], build(*a))) for a in (("old", "0.1.0", "old app"), ("new", "99.0.0", "new app"), ("past", "0.0.9", "past app"), ("part", "0.0.8", "part of an app", "emu/a b.js"))]
 for j in jobs: j.start()
 for j in jobs: j.join()
-if len(made) != 3: sys.exit(1)
+if len(made) != 4: sys.exit(1)
+if os.geteuid(): check("a file of the app that cannot be read ends the packing: no archive", not os.path.exists(made["part"]))    # root reads every file
 
 with tarfile.open(made["new"]) as t:
     m = t.getmembers()

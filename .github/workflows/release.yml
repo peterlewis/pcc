@@ -22,18 +22,30 @@ permissions:
   contents: read
 
 jobs:
-  # Everything is tested first, at the tag. The app that was built and tested there (pcc-web) goes into the archives.
-  test:
-    uses: ./.github/workflows/test.yml
-    with:
-      ref: ${{ github.event.inputs.tag || github.ref }}
-
-  macos:
-    needs: test
-    runs-on: macos-latest
+  # The tag is looked up once. Every job works on that commit, also when somebody moves the tag meanwhile.
+  commit:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with: { ref: '${{ github.event.inputs.tag || github.ref }}' }
+      - id: tag
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  # Everything is tested first. The app that was built and tested there (pcc-web) goes into the archives.
+  test:
+    needs: commit
+    uses: ./.github/workflows/test.yml
+    with:
+      ref: ${{ needs.commit.outputs.sha }}
+
+  macos:
+    needs: [commit, test]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: '${{ needs.commit.outputs.sha }}' }
       - uses: actions/download-artifact@v8
         with: { name: pcc-web, path: docs }
       # The Developer ID certificate from repo secrets, into a throwaway keychain. An installed pccd takes an
@@ -54,6 +66,7 @@ jobs:
           security unlock-keychain -p "$KCPW" "$KC"
           security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null
+          # shellcheck disable=SC2046   # one argument for each keychain that is listed
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           rm -f "$RUNNER_TEMP/cert.p12"
           echo "PCCD_SIGN_ID=${MACOS_SIGN_ID:-Developer ID Application}" >> "$GITHUB_ENV"
@@ -62,11 +75,11 @@ jobs:
         with: { name: tar-macos, path: host/pccd/dist/*.tar.gz, retention-days: 1 }
 
   linux:
-    needs: test
+    needs: [commit, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with: { ref: '${{ github.event.inputs.tag || github.ref }}' }
+        with: { ref: '${{ needs.commit.outputs.sha }}' }
       - uses: actions/download-artifact@v8
         with: { name: pcc-web, path: docs }
       - uses: docker/setup-qemu-action@v4   # so the arm64 Alpine container can run on an x86_64 runner
@@ -76,23 +89,27 @@ jobs:
         with: { name: tar-linux, path: host/pccd/dist/*.tar.gz, retention-days: 1 }
 
   release:
-    needs: [macos, linux]
+    needs: [commit, macos, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write     # create the release + upload assets
     steps:
       - uses: actions/checkout@v7
-        with: { ref: '${{ github.event.inputs.tag || github.ref }}' }   # notes-file must come from the tag, not HEAD
+        with: { ref: '${{ needs.commit.outputs.sha }}' }   # the notes come from the tag, not HEAD
       - uses: actions/download-artifact@v8
         with: { pattern: tar-*, path: assets, merge-multiple: true }
       - name: SHA256SUMS
         working-directory: assets
-        run: sha256sum *.tar.gz | tee SHA256SUMS
+        run: sha256sum -- *.tar.gz | tee SHA256SUMS
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          SHA: ${{ needs.commit.outputs.sha }}
         run: |
+          # The last line is the commit, for a tag with a message and for one without.
+          NOW=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -n 1 | cut -f 1)
+          if [ "$NOW" != "$SHA" ]; then echo "::error::$TAG was moved while this ran: $SHA was built and tested, it is at $NOW now"; exit 1; fi
           # Prefer a committed notes file for this tag (host/pccd/RELEASE_NOTES_v0.4.md for pccd-v0.4);
           # otherwise auto-generate the changelog from commits/PRs.
           NOTES="host/pccd/RELEASE_NOTES_${TAG#pccd-}.md"
