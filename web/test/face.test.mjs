@@ -2,6 +2,7 @@ process.env.TZ = 'Europe/London';               // the browser's zone
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readout, run, second, setTime, startApp } from './app.mjs';
+import { pressOn } from './markup.mjs';
 import { frame, gsv, tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 import { CLOCKFACE_CORE } from '../js/clockface.js';
@@ -80,7 +81,7 @@ test('DATE ROW names what the display shows', async () => {
     assert.deepEqual(shows()[0], app.modeDef(app.fwModeKey(app.emu.state().mode)).label);
     app.els.textInput = { value: 'HELLO' }; app.rv().onSendText();
     assert.deepEqual(shows(), ['TEXT', 'AS SENT', 'live']);
-    app.rv().oDgVbat();
+    pressOn(app, 'devadvanced', 'BATTERY');
     assert.deepEqual(shows(), ['BATTERY', 'SEE THE CLOCK', 'live']);
     type(app, 'MODE_STANDBY = enabled');
     assert.deepEqual([shows(), app.state.standby], [['BLANK', 'AS SENT', 'live'], true]);
@@ -108,9 +109,9 @@ test('without a pulse the colon is dark, as on the clock', async (t) => {
     assert.equal(Math.max(...colons(app, face, 3)), 0, 'before the first pulse');
     const beats = (a) => a.filter((v, i) => v > 0.9 && a[i - 1] < v && a[i + 1] <= v).length;   // the peaks
     colons(app, face, 5);
-    assert.deepEqual([beats(colons(app, face, 10)), app.rv().colonFreezeNote], [5, 'SYNCED TO THE EVEN UTC SECOND · 2 S CYCLE']);
+    assert.deepEqual([beats(colons(app, face, 10)), app.rv().colonNote], [5, 'A pattern lasts two seconds, from an even second of UTC.']);
     app.emu.setSignal(false); colons(app, face, 3);
-    assert.deepEqual([Math.max(...colons(app, face, 3)), app.rv().colonFreezeNote], [0, 'DARK · NO PULSE'], 'the last beat is over');
+    assert.deepEqual([Math.max(...colons(app, face, 3)), app.rv().colonNote], [0, 'Dark: there is no pulse.'], 'the last beat is over');
     app.emu.setSignal(true); colons(app, face, 3);
     assert.equal(beats(colons(app, face, 10)), 5, 'and it beats again');
 });

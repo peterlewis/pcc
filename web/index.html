@@ -941,517 +941,261 @@
           </div>
         </sc-if>
         <sc-if value="{{sec_connect}}" hint-placeholder-val="{{false}}">
-          <div data-screen-label="Connect" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(370px,1fr));gap:14px;align-items:start;max-width:1180px">
-            <section class="mod">
-              <div class="panelhead">
-                <span class="lbl">01 · CONNECTION</span>
-                <span class="lbl lbl--nano">WEB SERIAL · PCC BRIDGE</span>
-              </div>
-              <div style="display:flex;align-items:center;gap:12px;padding:15px 12px;border-bottom:1px solid var(--line)">
-                <span class="lamp" data-state="{{connSt}}"></span>
-                <div style="display:flex;flex-direction:column;gap:3px">
-                  <span style="font-family:var(--mono);font-size:var(--fs-lead);font-weight:700;letter-spacing:.06em;color:var(--txt)">{{connState}}</span>
-                  <span style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.12em;color:var(--txt3)">{{connSub}}</span>
-                </div>
-              </div>
-              <div class="row row--lg"><span class="sub">Port</span><span class="val val--r">{{cPort}}</span></div>
-              <div class="row row--lg"><span class="sub">Device</span><span class="val val--r">{{cDevice}}</span></div>
-              <div class="row row--lg"><span class="sub">Framing</span><span class="val val--r">115200 8N1</span></div>
-              <div class="row row--lg"><span class="sub">Session</span><span class="val val--r">{{cSession}}</span></div>
-              <div class="row row--lg"><span class="sub">Fix</span><span class="val val--r">{{cFix}}</span></div>
-              <div class="row row--lg"><span class="sub">Satellites used / in view</span><span class="val val--r">{{cSats}}</span></div>
-              <div style="display:flex;justify-content:space-between;gap:16px;padding:6px 12px"><span class="sub">Fix age</span><span class="val val--r">{{cAge}}</span></div>
-              <div style="display:flex;gap:8px;padding:12px;border-top:1px solid var(--line)">
-                <button onClick="{{onConnectReal}}" disabled="{{realDisabled}}" style="{{btnRealStyle}}">CONNECT DEVICE</button>
-                <button onClick="{{onConnect}}" disabled="{{connectDisabled}}" style="{{btnConnStyle}}">{{simBtnLabel}}</button>
-                <button onClick="{{onDisconnect}}" disabled="{{discDisabled}}" style="{{btnDiscStyle}}">DISCONNECT</button>
-              </div>
-              <div style="display:flex;gap:8px;padding:0 12px 12px">
-                <button onClick="{{onReadConfig}}" disabled="{{readCfgDisabled}}" style="{{readCfgStyle}}">{{cfgReadLabel}}</button>
-                <span class="meta meta--wide">{{cfgDriveNote}}</span>
-              </div>
-              <div style="padding:0 12px 12px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.08em;color:var(--txt3)">CONNECT DEVICE USES THE PCC BRIDGE IF pccd RUNS, ELSE WEB SERIAL.</div>
-            </section>
-            <div style="display:flex;flex-direction:column;gap:14px">
-              <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">BROWSER SUPPORT</span>
-                  <span class="lbl lbl--nano">LIVE CHECK</span>
-                </div>
-                <div class="row row--lg"><span class="sub">Web Serial API</span><span style="font-family:var(--mono);font-size:var(--fs-data-sm);color:{{supSerialC}}">{{supSerial}}</span></div>
-                <div class="row row--lg"><span class="sub">PCC bridge (pccd)</span><span style="font-family:var(--mono);font-size:var(--fs-data-sm);color:{{supBridgeC}};text-align:right">{{supBridge}}</span></div>
-                <sc-if value="{{bridgeBlocked}}" hint-placeholder-val="{{false}}">
-                  <div class="well brg-blocked">
-                    <div class="sub">This browser blocks the bridge from an <code>https</code> page. Open the local copy:</div>
-                    <a class="brg-blocked__a" href="{{bridgeLocalUrl}}">{{bridgeLocalUrl}}</a>
-                  </div>
-                </sc-if>
-                <div class="row row--lg"><span class="sub">Secure context</span><span style="font-family:var(--mono);font-size:var(--fs-data-sm);color:{{supCtxC}}">{{supCtx}}</span></div>
-                <div style="display:flex;justify-content:space-between;gap:16px;padding:6px 12px"><span class="sub">Engine</span><span style="font-family:var(--mono);font-size:var(--fs-data-sm);color:{{supChromC}}">{{supChrom}}</span></div>
-                <sc-if value="{{gateVisible}}" hint-placeholder-val="{{false}}">
-                  <div style="margin:0 12px 12px;padding:10px;background:var(--well);border:1px solid var(--line2)">
-                    <div style="font-family:var(--mono);font-size:var(--fs-label);font-weight:700;letter-spacing:.08em;color:var(--none);margin-bottom:5px">THIS CONTEXT CANNOT REACH THE CLOCK</div>
-                    <div style="font-size:var(--fs-data-sm);color:var(--txt2);line-height:1.5">Web Serial needs Chromium on <span style="font-family:var(--mono)">https or localhost</span>. Use the PCC BRIDGE below.</div>
-                  </div>
-                </sc-if>
-
-
-              </section>
-              <!-- CONNECTING A REAL CLOCK — DEVICE is the one room that genuinely IS procedure, so it
-                   gets the certificate register: each transport states its READINESS AS VALUES in a
-                   well, with one copyable command, instead of a numbered walkthrough in prose. The
-                   old "CONNECTION STATES" reference table is deleted — it was a legend for the
-                   header chip, and a legend for a control belongs next to the control. -->
-              <section class="mod">
-                <div class="mod__strip">
-                  <span>CONNECTING A REAL CLOCK</span>
-                  <span class="mod__stat">TWO TRANSPORTS &#183; PICK ONE</span>
-                </div>
-                <div class="mod__field">
-                  <div class="well">
-                    <div class="kv"><span class="kv__k">Web serial</span><span class="kv__v" data-state="{{trWsSt}}">{{trWsV}}</span></div>
-                    <div class="kv"><span class="kv__k">Requires</span><span class="kv__v">CHROMIUM &#183; HTTPS OR LOCALHOST</span></div>
-                    <div class="kv"><span class="kv__k">Installs</span><span class="kv__v">NOTHING</span></div>
-                    <div class="kv"><span class="kv__k">Opens</span><span class="kv__v">PORT PICKER &#183; ONE TAB</span></div>
-                  </div>
-                  <div class="well" style="margin-top:var(--sp-3)">
-                    <div class="kv"><span class="kv__k">PCC bridge</span><span class="kv__v" data-state="{{trBrSt}}">{{trBrV}}</span></div>
-                    <div class="kv"><span class="kv__k">Requires</span><span class="kv__v">ANY BROWSER</span></div>
-                    <div class="kv"><span class="kv__k">Serves</span><span class="kv__v">THIS APP AT :4192</span></div>
-                    <div class="kv"><span class="kv__k">Also feeds</span><span class="kv__v">CHRONY &#183; STRATUM-1 NTP</span></div>
-                    <div class="kv"><span class="kv__k">Clock drive</span><span class="kv__v" data-state="{{trDrSt}}">{{trDrV}}</span></div>
-                  </div>
-                  <!-- WHICH ADDRESS. Two copies of one app: the hosted one, and the one pccd serves. The
-                       hosted page offers the local one when it can see a daemon (the band); this is where
-                       that answer is kept. -->
-                  <div class="well" style="margin-top:var(--sp-3)">
-                    <div class="kv"><span class="kv__k">This app</span><span class="kv__v" data-state="{{appOrgSt}}">{{appOrgV}}</span></div>
-                    <div class="kv"><span class="kv__k">Local copy</span><span class="kv__v" title="Also at pcc.ptrl.ws/local"><a class="brg-blocked__a" href="{{localUrl}}">{{localUrl}}</a></span></div>
-                    <sc-if value="{{localPrefShow}}" hint-placeholder-val="{{false}}">
-                      <div class="ctl" style="margin-top:var(--sp-2)">
-                        <span class="ctl__k">When pccd runs here</span>
-                        <div class="seg">
-                          <button onClick="{{oLocalAsk}}" style="{{ssLocalAsk}}">ASK</button>
-                          <button onClick="{{oLocalAlways}}" style="{{ssLocalAlways}}">ALWAYS OPEN LOCAL</button>
-                          <button onClick="{{oLocalNever}}" style="{{ssLocalNever}}">STAY HOSTED</button>
-                        </div>
-                      </div>
-                    </sc-if>
-                  </div>
-                  <div class="ctl" style="margin-top:var(--sp-3)">
-                    <span class="ctl__k">Install pccd</span>
-                    <button class="btn" onClick="{{onCopyPccd}}">COPY MACOS</button>
-                    <button class="btn" onClick="{{onCopyPccdLinux}}">COPY LINUX</button>
-                    <button class="btn" onClick="{{onCopyChrony}}">COPY CHRONY REFCLOCK</button>
-                    <a href="https://github.com/peterlewis/pcc/releases" target="_blank" rel="noopener" class="btn" style="text-decoration:none">RELEASES</a>
-                  </div>
-                </div>
-                <div class="mod__legend" title="Safari and Firefox on https cannot reach a local bridge. Use the localhost copy.">Run pccd. Open the address it prints. Click CONNECT DEVICE.</div>
-              </section>
-              <!-- SIMULATION DRILL — rehomed from the deleted PRECISION panel. These demonstrate the
-                   honest-digits behaviour: drop the fix, run time forward, watch the sub-second digits
-                   stop being claimed. They only mean anything in simulation, so the module is not
-                   rendered at all outside it rather than rendered greyed out. -->
-              <sc-if value="{{drillShow}}" hint-placeholder-val="{{false}}">
+          <div class="room" data-screen-label="Connection">
+            <div class="split">
+              <div class="stack">
                 <section class="mod">
-                  <div class="mod__strip">
-                    <span>SIMULATION DRILL</span>
-                    <span class="mod__stat" data-state="sim">SIMULATION ONLY</span>
-                  </div>
-                  <div class="mod__field">
-                    <div class="ctl">
-                      <button class="btn" aria-pressed="{{apGps}}" onClick="{{onGpsSignal}}">GPS SIGNAL</button>
-                      <button class="btn" aria-pressed="{{apTl}}" onClick="{{onTimelapse}}">TIME-LAPSE</button>
-                      <button class="btn" aria-pressed="{{apFade}}" onClick="{{onHoldoverFade}}">SIGNIFICANCE FADE</button>
+                  <div class="mod__head"><h2 class="mod__title">Connection</h2><span class="mod__stat" data-state="{{connSt}}">{{connState}}</span></div>
+                  <sc-if value="{{connReal}}" hint-placeholder-val="{{false}}">
+                    <dl class="rows">
+                      <div class="row"><dt class="row__k">Device</dt><dd class="row__v">Precision Clock Mk IV</dd></div>
+                      <div class="row"><dt class="row__k">Port</dt><dd class="row__v">{{cPort}}</dd></div>
+                      <div class="row"><dt class="row__k">Framing</dt><dd class="row__v">115200 8N1</dd></div>
+                      <div class="row"><dt class="row__k">Clock drive</dt><dd class="row__v" data-state="{{cDriveSt}}">{{cDrive}}</dd></div>
+                      <sc-if value="{{cOutOn}}" hint-placeholder-val="{{false}}"><div class="row"><dt class="row__k">Time of this computer</dt><dd class="row__v" data-state="warn">{{cOut}}</dd></div></sc-if>
+                    </dl>
+                  </sc-if>
+                  <div class="mod__body">
+                    <sc-if value="{{connNoteOn}}" hint-placeholder-val="{{true}}"><p class="note" data-state="{{connNoteSt}}">{{connNote}}</p></sc-if>
+                    <div class="line">
+                      <sc-if value="{{connectOn}}" hint-placeholder-val="{{true}}"><button class="btn btn--primary" disabled="{{realDisabled}}" onClick="{{onConnectReal}}">{{connectName}}</button></sc-if>
+                      <sc-if value="{{simBtnOn}}" hint-placeholder-val="{{true}}"><button class="btn" onClick="{{onConnect}}">{{simBtnLabel}}</button></sc-if>
+                      <sc-if value="{{leaveOn}}" hint-placeholder-val="{{false}}"><button class="btn" onClick="{{onDisconnect}}">Disconnect</button></sc-if>
                     </div>
                   </div>
-                  <div class="mod__legend">Drop GPS SIGNAL and run TIME-LAPSE. FADE dims each digit once 3σ exceeds its place value.</div>
                 </section>
-              </sc-if>
+                <sc-if value="{{waysOn}}" hint-placeholder-val="{{true}}">
+                  <section class="mod">
+                    <div class="mod__head"><h2 class="mod__title">Two ways to a clock</h2></div>
+                    <div class="mod__body">
+                      <div class="table" role="table" aria-label="pccd and Web Serial">
+                        <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">pccd</span><span class="table__h" role="columnheader">Web Serial</span></div>
+                        <div class="table__row" role="row"><span class="table__k" role="rowheader">Here, now</span><span class="table__v" role="cell" data-state="{{wayPccdSt}}">{{wayPccd}}</span><span class="table__v" role="cell" data-state="{{waySerialSt}}">{{waySerial}}</span></div>
+                        <div class="table__row" role="row"><span class="table__k" role="rowheader">Browser</span><span class="table__v" role="cell">any</span><span class="table__v" role="cell">Chromium</span></div>
+                        <div class="table__row" role="row"><span class="table__k" role="rowheader">To install</span><span class="table__v" role="cell">one program</span><span class="table__v" role="cell">nothing</span></div>
+                        <div class="table__row" role="row"><span class="table__k" role="rowheader">Port</span><span class="table__v" role="cell">found by itself</span><span class="table__v" role="cell">chosen by you</span></div>
+                        <div class="table__row" role="row"><span class="table__k" role="rowheader">Tabs</span><span class="table__v" role="cell">many</span><span class="table__v" role="cell">one</span></div>
+                        <div class="table__row" role="row"><span class="table__k" role="rowheader">Recordings</span><span class="table__v" role="cell">day and night</span><span class="table__v" role="cell">while the page is open</span></div>
+                        <div class="table__row" role="row"><span class="table__k" role="rowheader">Time for this computer</span><span class="table__v" role="cell">with chrony</span><span class="table__v" role="cell">no</span></div>
+                      </div>
+                      <sc-if value="{{installOn}}" hint-placeholder-val="{{true}}">
+                        <div class="line"><h3 class="name">Install <span class="keep">pccd</span></h3><button class="btn" onClick="{{onCopyPccd}}">{{copyMac}}</button><button class="btn" onClick="{{onCopyPccdLinux}}">{{copyLinux}}</button><a class="btn" href="https://github.com/peterlewis/pcc/releases" target="_blank" rel="noopener">Releases</a></div>
+                      </sc-if>
+                    </div>
+                    <sc-if value="{{installOn}}" hint-placeholder-val="{{true}}"><div class="mod__foot"><p class="legend">Paste the copied line into a terminal. Open the address that pccd prints, then press CONNECT DEVICE.</p></div></sc-if>
+                  </section>
+                </sc-if>
+              </div>
+              <div class="stack">
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">This app</h2></div>
+                  <dl class="rows">
+                    <div class="row"><dt class="row__k">Comes from</dt><dd class="row__v">{{appFrom}}</dd></div>
+                    <div class="row"><dt class="row__k">Local copy</dt><dd class="row__v"><a href="{{localUrl}}">{{localUrl}}</a></dd></div>
+                  </dl>
+                  <sc-if value="{{hosted}}" hint-placeholder-val="{{false}}">
+                    <div class="mod__body">
+                      <h3 class="name">When <span class="keep">pccd</span> runs here</h3>
+                      <div class="seg" role="group" aria-label="When pccd runs here"><button class="seg__btn" aria-pressed="{{localAsk}}" onClick="{{oLocalAsk}}">Ask</button><button class="seg__btn" aria-pressed="{{localAlways}}" onClick="{{oLocalAlways}}">Open the local copy</button><button class="seg__btn" aria-pressed="{{localNever}}" onClick="{{oLocalNever}}">Stay here</button></div>
+                    </div>
+                  </sc-if>
+                </section>
+                <sc-if value="{{drillShow}}" hint-placeholder-val="{{false}}">
+                  <section class="mod">
+                    <div class="mod__head"><h2 class="mod__title">Simulation</h2></div>
+                    <div class="mod__body">
+                      <div class="cols" role="group" aria-label="Simulation"><button class="switch" role="switch" aria-checked="{{apGps}}" onClick="{{onGpsSignal}}">GPS SIGNAL</button><button class="switch" role="switch" aria-checked="{{apTl}}" onClick="{{onTimelapse}}">TIME-LAPSE</button><button class="switch" role="switch" aria-checked="{{apFade}}" onClick="{{onHoldoverFade}}">SIGNIFICANCE FADE</button></div>
+                    </div>
+                    <div class="mod__foot"><p class="legend">Without GPS SIGNAL the small digits end one by one. TIME-LAPSE makes the wait short. SIGNIFICANCE FADE dims a digit when the error (3σ) exceeds it.</p></div>
+                  </section>
+                </sc-if>
+              </div>
             </div>
           </div>
         </sc-if>
-
         <sc-if value="{{sec_devmodes}}" hint-placeholder-val="{{false}}">
-          <div class="pcc-cards" data-screen-label="devmodes" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch;max-width:1420px">
-            <section class="mod mod--col">
-                <div style="display:flex;align-items:center;height:27px;padding:0 11px;background:var(--strip);border-bottom:1px solid var(--line)"><span class="lbl">TIME · PRECISION</span></div>
-                <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:14px;flex:1">
-                  <div class="col">
-                    <span class="lbl">HOLDOVER TOLERANCES</span>
-                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;{{tolRowStyle}}">
-                      <label style="display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt3)">1 ms
-                        <input ref="{{refTol1In}}" type="number" min="0" max="4000000" defaultValue="{{tol1Val}}" disabled="{{tolDisabled}}" style="width:86px;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px"></label>
-                      <label style="display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt3)">10 ms
-                        <input ref="{{refTol10In}}" type="number" min="0" max="4000000" defaultValue="{{tol10Val}}" disabled="{{tolDisabled}}" style="width:86px;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px"></label>
-                      <label style="display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt3)">100 ms
-                        <input ref="{{refTol100In}}" type="number" min="0" max="4000000" defaultValue="{{tol100Val}}" disabled="{{tolDisabled}}" style="width:86px;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px"></label>
-                      <button onClick="{{onTolApply}}" disabled="{{tolDisabled}}" style="{{tolApplyStyle}}" style-hover="background:var(--led-fill)">APPLY</button>
-                    </div>
-                    <span style="font-family:var(--sans);font-size:var(--fs-label);color:var(--txt3);line-height:1.5;max-width:56ch">{{tolNote}}</span>
-                  </div>
-                  <div style="display:flex;align-items:center;gap:10px">
-                    <span class="lbl">TIME ZONE</span>
-                    <div class="seg">
-                      <button onClick="{{oSrcLocal}}" style="{{ssSrcLocal}}">LOCAL</button>
-                      <button onClick="{{oSrcUtc}}" style="{{ssSrcUtc}}">UTC</button>
-                    </div>
-                  </div>
-                  <button onClick="{{oStandby}}" style="display:flex;align-items:center;gap:8px;background:transparent;border:0;padding:0;cursor:pointer;font-family:var(--sans);font-size:var(--fs-data-sm);color:var(--txt);align-self:flex-start">
-                    <span style="{{cbStandby}}"></span>BLANK THE DISPLAY
-                  </button>
+          <div class="room" data-screen-label="Modes">
+            <div class="split">
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Display modes</h2><span class="mod__stat">{{modesOn}}</span><div class="mod__tools"><button class="btn btn--mini" disabled="{{modeOnly}}" onClick="{{onModePrev}}" aria-label="Previous mode">‹</button><span class="val" role="status">{{modeCurLabel}}</span><button class="btn btn--mini" disabled="{{modeOnly}}" onClick="{{onModeNext}}" aria-label="Next mode">›</button></div></div>
+                <div class="mod__body">
+                  <div class="group" role="group" aria-label="Date row"><h3 class="name">Date row</h3><div class="cols"><sc-for list="{{modesDate}}" as="m" hint-placeholder-count="6"><button class="switch" role="switch" aria-checked="{{m.on}}" disabled="{{m.off}}" onClick="{{m.set}}">{{m.name}}</button></sc-for></div></div>
+                  <div class="group" role="group" aria-label="Weekday"><h3 class="name">Weekday</h3><div class="cols"><sc-for list="{{modesDay}}" as="m" hint-placeholder-count="3"><button class="switch" role="switch" aria-checked="{{m.on}}" disabled="{{m.off}}" onClick="{{m.set}}">{{m.name}}</button></sc-for></div></div>
+                  <div class="group" role="group" aria-label="Time row"><h3 class="name">Time row</h3><div class="cols"><sc-for list="{{modesTime}}" as="m" hint-placeholder-count="5"><button class="switch" role="switch" aria-checked="{{m.on}}" disabled="{{m.off}}" onClick="{{m.set}}">{{m.name}}</button></sc-for></div></div>
+                  <div class="group" role="group" aria-label="Sky and place"><h3 class="name">Sky and place</h3><div class="cols"><sc-for list="{{modesSky}}" as="m" hint-placeholder-count="7"><button class="switch" role="switch" aria-checked="{{m.on}}" disabled="{{m.off}}" onClick="{{m.set}}">{{m.name}}</button></sc-for></div></div>
+                  <div class="group" role="group" aria-label="The clock itself"><h3 class="name">The clock itself</h3><div class="cols"><sc-for list="{{modesDiag}}" as="m" hint-placeholder-count="2"><button class="switch" role="switch" aria-checked="{{m.on}}" disabled="{{m.off}}" onClick="{{m.set}}">{{m.name}}</button></sc-for></div></div>
+                  <div class="group" role="group" aria-label="No mode"><h3 class="name">No mode</h3><div class="cols"><button class="switch" role="switch" aria-checked="{{blank}}" onClick="{{oStandby}}">BLANK DISPLAY</button></div></div>
                 </div>
+                <div class="mod__foot"><p class="legend">The buttons of the clock step through the modes that are on.<sc-if value="{{modesLack}}" hint-placeholder-val="{{false}}"> The firmware of this clock does not have the grey ones.</sc-if></p></div>
               </section>
-
-            <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">FORMATS</span>
-                </div>
-                <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:14px">
-                  <sc-if value="{{modesCapOn}}" hint-placeholder-val="{{false}}">
-                  <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:var(--beta-fill);border:1px solid color-mix(in srgb,var(--beta) 40%,transparent)">
-                    <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.08em;color:var(--beta)">⚠ {{modesCapNote}}</span>
+              <div class="stack">
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Time zone</h2></div>
+                  <div class="mod__body"><select class="inp inp--fill" ref="{{refTzSel}}" value="{{tzVal}}" onChange="{{onTz}}" aria-label="Time zone"></select></div>
+                  <div class="mod__foot"><p class="legend">AUTO is the zone of the place where the clock is.</p></div>
+                </section>
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Pages</h2></div>
+                  <div class="mod__body"><div class="line"><label class="fld">Each page<input class="inp inp--1" ref="{{refAstroDwellIn}}" type="number" min="250" max="65535" defaultValue="{{astroDwellVal}}"><span class="fld__u">ms</span></label><button class="btn" onClick="{{onAstroDwell}}" aria-label="Apply the page time">Apply</button></div></div>
+                  <div class="mod__foot"><p class="legend">Some modes have several pages, such as SUN RISE/SET.</p></div>
+                </section>
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Time without a pulse</h2></div>
+                  <div class="rows">
+                    <label class="row"><span class="row__k">1 ms digit</span><span class="row__v"><input class="inp inp--1" ref="{{refTol1In}}" type="number" min="0" max="4000000" defaultValue="{{tol1Val}}" disabled="{{tolDisabled}}"> <span class="fld__u">s</span></span></label>
+                    <label class="row"><span class="row__k">10 ms digit</span><span class="row__v"><input class="inp inp--1" ref="{{refTol10In}}" type="number" min="0" max="4000000" defaultValue="{{tol10Val}}" disabled="{{tolDisabled}}"> <span class="fld__u">s</span></span></label>
+                    <label class="row"><span class="row__k">100 ms digit</span><span class="row__v"><input class="inp inp--1" ref="{{refTol100In}}" type="number" min="0" max="4000000" defaultValue="{{tol100Val}}" disabled="{{tolDisabled}}"> <span class="fld__u">s</span></span></label>
                   </div>
-                  </sc-if>
-                  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:2px;border-bottom:1px solid var(--line)">
-                    <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2)">Tick to enable. The buttons cycle the enabled modes.</span>
-                    <span class="spacer"></span>
-                    <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.1em;color:var(--txt3)">ON FACE</span>
-                    <div class="seg">
-                      <button onClick="{{onModePrev}}" title="Previous mode (button 2)" style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);background:var(--well);border:0;border-right:1px solid var(--line);padding:5px 10px;cursor:pointer">‹</button>
-                      <span style="min-width:96px;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.04em;color:var(--face-led,#ff3b2e);padding:0 8px">{{modeCurLabel}}</span>
-                      <button onClick="{{onModeNext}}" title="Next mode (button 1)" style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);background:var(--well);border:0;border-left:1px solid var(--line);padding:5px 10px;cursor:pointer">›</button>
-                    </div>
-                    <span class="meta meta--wide">{{modeEnabledCount}} ENABLED</span>
-                  </div>
-                  <div class="col">
-                    <span class="lbl">DATE ROW</span>
-                    <div class="pcc-cards" style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px">
-                      <button onClick="{{oFmtIso}}" class="cbtn"><span style="{{cbIso}}"></span>ISO 8601</button>
-                      <button onClick="{{oFmtOrd}}" class="cbtn"><span style="{{cbOrd}}"></span>ISO ORDINAL</button>
-                      <button onClick="{{oFmtWeek}}" class="cbtn"><span style="{{cbWeek}}"></span>ISO WEEK</button>
-                      <button onClick="{{oFmtUnix}}" class="cbtn"><span style="{{cbUnix}}"></span>UNIX</button>
-                      <button onClick="{{oFmtJul}}" class="cbtn"><span style="{{cbJul}}"></span>JULIAN DATE</button>
-                      <button onClick="{{oFmtMjd}}" class="cbtn"><span style="{{cbMjd}}"></span>MODIFIED JD</button>
-                    </div>
-                  </div>
-                  <div class="col">
-                    <span class="lbl">WEEKDAY</span>
-                    <div class="pcc-cards" style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px">
-                      <button onClick="{{oWdFull}}" class="cbtn"><span style="{{cbWdFull}}"></span>WEEKDAY</button>
-                      <button onClick="{{oWdMmdd}}" class="cbtn"><span style="{{cbWdMmdd}}"></span>WDY MM-DD</button>
-                      <button onClick="{{oWdDd}}" class="cbtn"><span style="{{cbWdDd}}"></span>WEEKDAY DD</button>
-                    </div>
-                  </div>
-                  <div class="col">
-                    <span class="lbl">TIME ROW</span>
-                    <div class="pcc-cards" style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px">
-                      <button onClick="{{oTrSid}}" class="cbtn"><span style="{{cbTrSid}}"></span>SIDEREAL LST</button>
-                      <button onClick="{{oTrSol}}" class="cbtn"><span style="{{cbTrSol}}"></span>SOLAR TIME</button>
-                      <button onClick="{{oTrOff}}" class="cbtn"><span style="{{cbTrOff}}"></span>UTC OFFSET</button>
-                      <button onClick="{{oTrTz}}" class="cbtn"><span style="{{cbTrTz}}"></span>TZ NAME</button>
-                      <button onClick="{{oTrZone2}}" class="cbtn"><span style="{{cbTrZone2}}"></span>ZONE 2</button>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-            <section style="background:var(--panel);border:1px solid var(--line);grid-column:1/-1">
-                <div class="panelhead">
-                  <span class="lbl">ASTRO</span>
-                  <span class="meta meta--wide">SHOWN ON THE DATE ROW</span>
-                </div>
-                <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:14px">
-                  <div class="col">
-                    <span class="lbl">MODE</span>
-                    <div class="pcc-cards" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px 12px">
-                      <button onClick="{{oAstSun}}" class="cbtn"><span style="{{cbAstSun}}"></span>SUN RISE/SET</button>
-                      <button onClick="{{oAstAzel}}" class="cbtn"><span style="{{cbAstAzel}}"></span>SUN AZ · EL</button>
-                      <button onClick="{{oAstMoon}}" class="cbtn"><span style="{{cbAstMoon}}"></span>MOON PHASE</button>
-                      <button onClick="{{oAstGrid}}" class="cbtn"><span style="{{cbAstGrid}}"></span>MAIDENHEAD</button>
-                      <button onClick="{{oAstLl}}" class="cbtn"><span style="{{cbAstLl}}"></span>LAT · LON</button>
-                      <button onClick="{{oAstDark}}" class="cbtn"><span style="{{cbAstDark}}"></span>TWILIGHT</button>
-                      <button onClick="{{oAstStar}}" class="cbtn"><span style="{{cbAstStar}}"></span>STAR TRANSIT</button>
-                    </div>
-                  </div>
-                  <div class="col">
-                    <span class="lbl">PAGE DWELL</span>
-                    <div style="display:flex;gap:8px;align-items:center">
-                      <input ref="{{refAstroDwellIn}}" type="number" min="250" max="65535" defaultValue="{{astroDwellVal}}" style="width:104px;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px">
-                      <button onClick="{{onAstroDwell}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--led);color:var(--txt);cursor:pointer" style-hover="background:var(--led-fill)">APPLY</button>
-                      <span style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.05em;color:var(--txt3)" title="Sun and lat/lon sub-screens page at this rate">MS · MIN 250</span>
-                    </div>
-                  </div>
-                </div>
-              </section>
+                  <div class="mod__body"><div class="line"><button class="btn" onClick="{{onTolApply}}" disabled="{{tolDisabled}}" aria-label="Apply the limits">Apply</button></div></div>
+                  <div class="mod__foot"><p class="legend">{{tolNote}}</p></div>
+                </section>
+              </div>
+            </div>
           </div>
         </sc-if>
-
         <sc-if value="{{sec_devbright}}" hint-placeholder-val="{{false}}">
-          <div class="pcc-cards" data-screen-label="devbright" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch;max-width:1420px">
-            <!-- FACE — a CONTROL module (Law 2, depth 2): everything here is operable, so nothing
-                 here sits on the panel face except the LED BALANCE read-back, which the device
-                 wrote and therefore goes in a well. AMBIENT lives with the controls because it
-                 commands the emulator's phototransistor; it is an input, not a reading — except
-                 from a connected clock, whose own reading ($PMBRIT) the disabled slider shows. -->
-            <section class="mod">
-                <div class="mod__strip">
-                  <span>FACE</span>
+          <div class="room" data-screen-label="Brightness">
+            <div class="half">
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Display</h2></div>
+                <div class="mod__body">
+                  <div class="slide"><span class="name">Brightness</span><span class="slide__v">{{brightPctLabel}}</span><input class="range" type="range" min="5" max="100" step="1" value="{{brightVal}}" onInput="{{onBright}}" aria-label="Brightness"><span class="legend slide__n">{{brightNote}}</span></div>
+                  <button class="switch" role="switch" aria-checked="{{brightHeld}}" onClick="{{oBrightLock}}">Hold this brightness</button>
+                  <div class="slide"><span class="name">Light on the sensor</span><span class="slide__v">{{ambientLabel}}</span><input class="range" type="range" min="0" max="4095" step="1" value="{{ambientVal}}" disabled="{{ambientDisabled}}" onInput="{{onAmbient}}" aria-label="Light on the sensor"><span class="legend slide__n">{{ambientNote}}</span></div>
+                  <div class="slide"><span class="name">Gamma of the picture</span><span class="slide__v">{{gammaLabel}}</span><input class="range" type="range" min="0.5" max="2.4" step="0.05" value="{{gammaVal}}" onInput="{{onGamma}}" aria-label="Gamma of the picture"><span class="legend slide__n">Only for the clock on this page.</span></div>
                 </div>
-                <div class="mod__field mod__field--col">
-                  <div class="col">
-                    <div class="between">
-                      <span class="lbl">BRIGHTNESS</span>
-                      <span class="val">{{brightPctLabel}}</span>
-                    </div>
-                    <input type="range" min="5" max="100" step="1" value="{{brightVal}}" onChange="{{onBright}}">
-                    <button onClick="{{oBrightLock}}" class="cbtn"><span style="{{cbBrightLock}}"></span>LOCK BRIGHTNESS</button>
-                    <span class="meta meta--wide">{{brightLockNote}}</span>
-                  </div>
-                  <div class="col">
-                    <div class="between">
-                      <span class="lbl">AMBIENT (TEST)</span>
-                      <span class="val">{{ambientLabel}}</span>
-                    </div>
-                    <input type="range" min="0" max="4095" step="1" value="{{ambientVal}}" onChange="{{onAmbient}}" disabled="{{ambientDisabled}}">
-                    <span class="meta meta--wide">{{ambientNote}}</span>
-                  </div>
-                  <div class="col">
-                    <div class="between">
-                      <span class="lbl">FACE PREVIEW γ</span>
-                      <span class="val">{{gammaLabel}}</span>
-                    </div>
-                    <div class="slidrow">
-                      <input type="range" min="0.5" max="2.4" step="0.05" value="{{gammaVal}}" onChange="{{onGamma}}">
-                      <div class="well well--chart"><canvas ref="{{refGammaCurve}}" style="width:64px;height:46px"></canvas></div>
-                    </div>
-                    <span class="meta meta--wide">APP ONLY · NOT SENT TO THE CLOCK</span>
-                  </div>
-                  <div class="col">
-                    <span class="lbl">COLON STYLE</span>
-                    <div class="pcc-cards" style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px">
-                      <button onClick="{{oColSlow}}" class="cbtn"><span style="{{rbColSlow}}"></span>SLOWFADE</button>
-                      <button onClick="{{oColHeart}}" class="cbtn"><span style="{{rbColHeart}}"></span>HEARTBEAT</button>
-                      <button onClick="{{oColSaw}}" class="cbtn"><span style="{{rbColSaw}}"></span>1PPS SAWTOOTH</button>
-                      <button onClick="{{oColAlt}}" class="cbtn"><span style="{{rbColAlt}}"></span>ALT SAWTOOTH</button>
-                      <button onClick="{{oColTog}}" class="cbtn"><span style="{{rbColTog}}"></span>TOGGLE</button>
-                      <button onClick="{{oColSolid}}" class="cbtn"><span style="{{rbColSolid}}"></span>SOLID</button>
-                    </div>
-                    <span class="meta meta--wide">{{colonFreezeNote}}</span>
-                  </div>
-                  <div class="col">
-                    <span class="lbl">LED BALANCE</span>
-                    <div class="well">
-                      <div class="kv"><span class="kv__k">Per-segment</span><span class="kv__v">{{balSeg}}</span></div>
-                      <div class="kv"><span class="kv__k">Colon</span><span class="kv__v">{{balColon}}</span></div>
-                    </div>
-                    <span class="meta meta--wide">{{balNote}}</span>
-                  </div>
-                </div>
-                <div class="mod__legend">Ambient sets the emulator sensor only. Gamma changes this app's face only.</div>
               </section>
-
-            <section class="mod" style="grid-column:1/-1;max-width:1000px">
-              <div class="mod__strip">
-                <span>POINT VALUES · DAC CURVE</span>
-                <span class="mod__stat">{{dacApplyNote}}</span>
+              <div class="stack">
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Colon</h2></div>
+                  <div class="mod__body"><div class="cols" role="group" aria-label="Colon"><sc-for list="{{colons}}" as="c" hint-placeholder-count="6"><button class="pick" aria-pressed="{{c.on}}" onClick="{{c.set}}">{{c.name}}</button></sc-for></div></div>
+                  <div class="mod__foot"><p class="legend">{{colonNote}}</p></div>
+                </section>
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Even light</h2></div>
+                  <dl class="rows">
+                    <div class="row"><dt class="row__k">Segments</dt><dd class="row__v">{{balSeg}}</dd></div>
+                    <div class="row"><dt class="row__k">Colon</dt><dd class="row__v">{{balColon}}</dd></div>
+                  </dl>
+                  <div class="mod__foot"><p class="legend">Keeps a 1 as bright as an 8. {{balNote}}</p></div>
+                </section>
               </div>
-              <div class="mod__field dacwrap">
-                <div class="dacwrap__plot">
-                  <div class="well well--chart"><canvas ref="{{refDacCurve}}" style="width:100%;height:220px"></canvas></div>
-                  <span class="cap">DRAG A POINT · X = SENSOR ADC · Y = DAC · 0–4095 · GHOSTS = FACTORY CURVES</span>
-                </div>
-                <div class="dacwrap__rail">
-                  <div>
-                    <div class="dacpts__row dacpts__row--head"><span>PT</span><span>ADC</span><span>DAC</span><span></span></div>
-                    <sc-for list="{{dacPts}}" as="r">
-                      <div class="dacpts__row"><span class="dacpts__n">{{r.n}}</span><span>{{r.adc}}</span><span>{{r.dac}}</span><button class="btn btn--mini" onClick="{{r.onSend}}">SEND</button></div>
-                    </sc-for>
-                  </div>
-                  <div class="col">
-                    <span class="lbl lbl--nano">FACTORY</span>
-                    <div class="seg">
-                      <button class="seg__btn" aria-pressed="{{apDacRevC}}" onClick="{{oDacRevC}}">REV C</button>
-                      <button class="seg__btn" aria-pressed="{{apDacGl}}" onClick="{{oDacGl}}">GL5549</button>
-                      <button class="seg__btn" aria-pressed="{{apDacRevD}}" onClick="{{oDacRevD}}">REV D</button>
+            </div>
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">From light to brightness</h2></div>
+              <div class="mod__body">
+                <div class="split">
+                  <figure class="plot plot--fill" data-theme="dark"><canvas role="img" aria-label="The curve from the light on the sensor to the brightness of the display" ref="{{refDacCurve}}"></canvas></figure>
+                  <div class="stack">
+                    <div class="table" role="table" aria-label="Points of the curve">
+                      <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">Light</span><span class="table__h" role="columnheader">Brightness</span><span class="table__h" role="columnheader"></span></div>
+                      <div class="table__rows" role="rowgroup"><sc-for list="{{dacPts}}" as="p" hint-placeholder-count="5"><div class="table__row" role="row"><span class="table__k" role="rowheader">{{p.n}}</span><span class="table__v" role="cell"><input class="inp inp--1" inputmode="numeric" defaultValue="{{p.adc}}" onChange="{{p.setAdc}}" aria-label="{{p.adcName}}"></span><span class="table__v" role="cell"><input class="inp inp--1" inputmode="numeric" defaultValue="{{p.dac}}" onChange="{{p.setDac}}" aria-label="{{p.dacName}}"></span><span class="table__v" role="cell"><button class="btn btn--mini" onClick="{{p.send}}" aria-label="{{p.sendName}}">Send</button></span></div></sc-for></div>
                     </div>
-                  </div>
-                  <div class="col">
-                    <span class="lbl lbl--nano">SAVED CURVES</span>
-                    <div class="ctl">
-                      <input ref="{{refDacPresetName}}" class="inp" placeholder="NAME" maxLength="24" style="flex:1">
-                      <button class="btn" onClick="{{onDacSavePreset}}">SAVE</button>
-                    </div>
-                    <sc-if value="{{dacPresetsEmpty}}" hint-placeholder-val="{{false}}"><span class="meta meta--wide">NONE IN THIS BROWSER</span></sc-if>
-                    <sc-for list="{{dacPresets}}" as="p">
-                      <div class="ctl"><span class="val">{{p.name}}</span><span class="spacer"></span><button class="btn btn--mini" onClick="{{p.onLoad}}">LOAD</button><button class="btn btn--mini" onClick="{{p.onDel}}">DEL</button></div>
-                    </sc-for>
-                  </div>
-                  <div class="ctl">
-                    <button class="btn btn--primary" onClick="{{onDacApply}}">APPLY</button>
-                    <button class="btn" onClick="{{onDacRevert}}" disabled="{{dacRevertOff}}">REVERT TO CLOCK</button>
-                    <button class="btn" onClick="{{onDacCopy}}">COPY BS</button>
+                    <div class="line"><button class="btn btn--primary" onClick="{{onDacApply}}">Apply</button><button class="btn" onClick="{{onDacRevert}}" disabled="{{dacRevertOff}}">As in config.txt</button><button class="btn" onClick="{{onDacCopy}}">{{dacCopy}}</button></div>
+                    <div class="line"><h3 class="name">For the sensor of</h3><div class="line" role="group" aria-label="For the sensor of"><sc-for list="{{dacStock}}" as="s" hint-placeholder-count="3"><button class="btn" aria-pressed="{{s.on}}" onClick="{{s.load}}">{{s.name}}</button></sc-for></div></div>
+                    <div class="line"><label class="fld fld--fill">Name<input class="inp inp--fill" ref="{{refDacPresetName}}" maxLength="24"></label><button class="btn" onClick="{{onDacSavePreset}}">Keep in this browser</button></div>
+                    <sc-for list="{{dacPresets}}" as="p"><div class="line"><span class="val">{{p.name}}</span><button class="btn btn--mini" onClick="{{p.load}}" aria-label="{{p.loadName}}">Load</button><button class="btn btn--mini" onClick="{{p.del}}" aria-label="{{p.delName}}">Delete</button></div></sc-for>
                   </div>
                 </div>
               </div>
-              <div class="mod__legend">APPLY changes the clock until it restarts. SAVE TO CLOCK on CONFIG FILE keeps the curve.</div>
+              <div class="mod__foot"><p class="legend">Drag a point, or type its numbers, 0 to 4095. Grey: the curves of the three sensors. {{dacSays}}</p></div>
             </section>
           </div>
         </sc-if>
-
         <sc-if value="{{sec_devconfig}}" hint-placeholder-val="{{false}}">
-          <div data-screen-label="devconfig" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;max-width:1000px">
-            <section class="mod">
-              <div class="mod__strip">
-                <span class="lbl mod__stat--case">{{cfgTitle}}</span>
-                <span class="mod__stat mod__stat--case" data-state="{{cfgStatSt}}">{{cfgStat}}</span>
-              </div>
-              <div class="mod__field mod__field--col">
-                <sc-if value="{{cfgOfClock}}" hint-placeholder-val="{{false}}">
-                  <div class="ctl">
-                    <button class="btn" onClick="{{onReadConfig}}" disabled="{{readCfgDisabled}}">{{cfgReadLabel}}</button>
-                    <button onClick="{{onCfgWriteToggle}}" class="cbtn"><span style="{{cbCfgWrite}}"></span>ALLOW SAVE TO CLOCK</button>
-                    <span class="meta meta--wide">{{cfgDriveNote}}</span>
+          <div class="room" data-screen-label="Config file">
+            <div class="split">
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title"><span class="keep">config.txt</span> {{cfgWhose}}</h2><span class="mod__stat" data-state="{{cfgStatSt}}">{{cfgStat}}</span></div>
+                <div class="mod__body">
+                  <textarea class="inp inp--tall" ref="{{refCfgEditor}}" onInput="{{onCfgInput}}" spellcheck="false" aria-label="config.txt"></textarea>
+                  <div class="line">
+                    <sc-if value="{{cfgOfClock}}" hint-placeholder-val="{{false}}"><button class="btn" onClick="{{onReadConfig}}" disabled="{{readCfgDisabled}}">{{cfgReadLabel}}</button></sc-if>
+                    <button class="btn" onClick="{{onCfgImport}}">Import</button><button class="btn" onClick="{{onCfgExport}}">Export</button>
+                    <input ref="{{refCfgFile}}" type="file" accept=".txt,text/plain" aria-label="A file to import" hidden>
                   </div>
-                </sc-if>
+                </div>
+                <sc-if value="{{cfgOfClock}}" hint-placeholder-val="{{false}}"><div class="mod__foot"><p class="legend">{{cfgDriveNote}}</p></div></sc-if>
+              </section>
+              <div class="stack">
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">{{cfgListTitle}}</h2></div>
+                  <div class="mod__body">
+                    <sc-if value="{{cfgListOn}}" hint-placeholder-val="{{false}}"><div class="well chg" role="list"><sc-for list="{{cfgList}}" as="c"><div class="chg__row" role="listitem"><span class="row__k">{{c.key}}</span><span class="val"><span class="chg__was">{{c.from}}</span> → {{c.to}}</span><span class="legend">{{c.note}}</span></div></sc-for></div></sc-if>
+                    <sc-if value="{{cfgListOff}}" hint-placeholder-val="{{true}}"><p class="note">Edit the text. What it changes stands here first.</p></sc-if>
+                    <div class="line">
+                      <button class="btn btn--primary" onClick="{{onCfgSend}}" disabled="{{cfgSendOff}}">{{cfgSendLabel}}</button>
+                      <sc-if value="{{cfgOfClock}}" hint-placeholder-val="{{false}}"><button class="btn" onClick="{{onCfgSave}}" disabled="{{cfgSaveDisabled}}">Save to clock</button></sc-if>
+                      <button class="btn" onClick="{{onCfgRevert}}" disabled="{{cfgRevertOff}}">Revert</button>
+                    </div>
+                    <sc-if value="{{cfgOfClock}}" hint-placeholder-val="{{false}}"><button class="switch" role="switch" aria-checked="{{cfgMayWrite}}" onClick="{{onCfgWriteToggle}}">Allow SAVE TO CLOCK</button></sc-if>
+                  </div>
+                  <div class="mod__foot"><p class="legend" role="status">{{cfgSaid}}</p></div>
+                </section>
                 <sc-if value="{{menuOvrOn}}" hint-placeholder-val="{{false}}">
-                  <div class="well">
-                    <span class="lbl lbl--micro">SET ON THE CLOCK'S OWN MENU</span>
-                    <sc-for list="{{menuOvrRows}}" as="o">
-                      <div class="chg__row">
-                        <span class="chg__k">{{o.label}}</span>
-                        <span class="chg__v">{{o.value}}</span>
-                        <span class="chg__n" data-state="{{o.st}}">{{o.tag}}</span>
-                      </div>
-                    </sc-for>
-                    <div class="ctl chg__acts">
-                      <button class="btn" onClick="{{onMenuOvrMerge}}">MERGE INTO config.txt</button>
-                      <span class="mod__legend">{{menuOvrNote}}</span>
+                  <section class="mod">
+                    <div class="mod__head"><h2 class="mod__title">Set on the clock's own menu</h2></div>
+                    <div class="mod__body">
+                      <div class="well chg" role="list"><sc-for list="{{menuOvrRows}}" as="o"><div class="chg__row" role="listitem"><span class="row__k">{{o.label}}</span><span class="val">{{o.value}}</span><span class="legend" data-state="{{o.st}}">{{o.tag}}</span></div></sc-for></div>
+                      <div class="line"><button class="btn" onClick="{{onMenuOvrMerge}}">Merge into <span class="keep">config.txt</span></button></div>
                     </div>
-                  </div>
+                    <div class="mod__foot"><p class="legend">MERGE puts the values that the clock uses into the text. SAVE TO CLOCK keeps them.</p></div>
+                  </section>
                 </sc-if>
-                <textarea ref="{{refCfgEditor}}" onInput="{{onCfgInput}}" class="inp cfgtext" spellcheck="false" aria-label="config.txt"></textarea>
-                <sc-if value="{{cfgListOn}}" hint-placeholder-val="{{false}}">
-                  <div class="well">
-                    <span class="lbl lbl--micro">{{cfgListTitle}}</span>
-                    <div class="chg">
-                      <sc-for list="{{cfgList}}" as="c">
-                        <div class="chg__row">
-                          <span class="chg__k">{{c.key}}</span>
-                          <span class="chg__v"><span class="chg__was">{{c.from}}</span> → {{c.to}}</span>
-                          <span class="chg__n">{{c.note}}</span>
-                        </div>
-                      </sc-for>
-                    </div>
-                  </div>
-                </sc-if>
-                <div class="ctl">
-                  <button class="btn btn--primary" onClick="{{onCfgSend}}" disabled="{{cfgSendOff}}">{{cfgSendLabel}}</button>
-                  <sc-if value="{{cfgOfClock}}" hint-placeholder-val="{{false}}"><button class="btn" onClick="{{onCfgSave}}" disabled="{{cfgSaveDisabled}}">SAVE TO CLOCK</button></sc-if>
-                  <button class="btn" onClick="{{onCfgRevert}}" disabled="{{cfgRevertOff}}">REVERT</button>
-                  <span class="spacer"></span>
-                  <button class="btn" onClick="{{onCfgImport}}">IMPORT</button>
-                  <button class="btn" onClick="{{onCfgExport}}">EXPORT</button>
-                  <input ref="{{refCfgFile}}" type="file" accept=".txt,text/plain" style="display:none">
-                </div>
               </div>
-              <div class="mod__legend">{{cfgSaid}}</div>
-            </section>
+            </div>
           </div>
         </sc-if>
-
         <sc-if value="{{sec_devadvanced}}" hint-placeholder-val="{{false}}">
-          <div class="pcc-cards" data-screen-label="devadvanced" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch;max-width:1420px">
-            <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">CLOCK SETTINGS</span>
-                  <span class="lbl lbl--nano">{{advNote}}</span>
-                </div>
-                <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:11px">
-                  <div class="between">
-                    <span class="sub">Timezone override</span>
-                    <span style="position:relative;display:inline-flex;align-items:center">
-                      <select ref="{{refTzSel}}" value="{{tzVal}}" onChange="{{onTz}}" aria-label="Timezone override" style="appearance:none;-webkit-appearance:none;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);color:var(--txt);border:1px solid var(--line2);padding:4px 22px 4px 8px;border-radius:0;cursor:pointer">
-                      </select>
-                      <span style="position:absolute;right:7px;pointer-events:none;color:var(--txt3);font-size:var(--fs-pico)">▾</span>
-                    </span>
-                  </div>
-                  <div class="between">
-                    <span class="sub">Matrix frequency</span>
-                    <span style="position:relative;display:inline-flex;align-items:center">
-                      <select ref="{{refMxSel}}" value="{{mxVal}}" onChange="{{onMx}}" aria-label="Matrix frequency" style="appearance:none;-webkit-appearance:none;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);color:var(--txt);border:1px solid var(--line2);padding:4px 22px 4px 8px;border-radius:0;cursor:pointer">
-                      </select>
-                      <span style="position:absolute;right:7px;pointer-events:none;color:var(--txt3);font-size:var(--fs-pico)">▾</span>
-                    </span>
-                  </div>
-                  <div style="border-top:1px solid var(--line);padding-top:11px;display:flex;align-items:center;justify-content:space-between;gap:12px">
-                    <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.08em;color:var(--txt3)">RE-ENUMERATES USB · ≈3 S</span>
-                    <button onClick="{{onReboot}}" disabled="{{rebootDisabled}}" style="{{rebootStyle}}">{{rebootLabel}}</button>
-                  </div>
-                </div>
+          <div class="room" data-screen-label="Advanced">
+            <div class="half">
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Tests on the display</h2></div>
+                <div class="mod__body"><div class="cols" role="group" aria-label="Tests on the display"><sc-for list="{{tests}}" as="t" hint-placeholder-count="5"><button class="pick" aria-pressed="{{t.on}}" disabled="{{modeSelDisabled}}" onClick="{{t.set}}">{{t.name}}</button></sc-for></div></div>
+                <div class="mod__foot"><p class="legend">{{testsNote}}</p></div>
               </section>
-
-            <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">DIAGNOSTICS</span>
-                </div>
-                <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:10px">
-                  <div class="pcc-cards" style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px">
-                    <button onClick="{{oDgOff}}" disabled="{{modeSelDisabled}}" class="cbtn"><span style="{{rbDgOff}}"></span>OFF</button>
-                    <button onClick="{{oDgTest}}" disabled="{{modeSelDisabled}}" class="cbtn"><span style="{{rbDgTest}}"></span>DISPLAY TEST</button>
-                    <button onClick="{{oDgVbat}}" disabled="{{modeSelDisabled}}" class="cbtn"><span style="{{rbDgVbat}}"></span>BATTERY</button>
-                    <button onClick="{{oDgSat}}" disabled="{{modeSelDisabled}}" class="cbtn"><span style="{{rbDgSat}}"></span>SAT VIEW</button>
-                    <button onClick="{{oDgTtff}}" disabled="{{modeSelDisabled}}" class="cbtn"><span style="{{rbDgTtff}}"></span>FIRST FIX TIME</button>
-                    <button onClick="{{oDgTc}}" class="cbtn"><span style="{{cbDgTc}}"></span>TEMP COMP</button>
-                    <button onClick="{{oDgAdev}}" class="cbtn"><span style="{{cbDgAdev}}"></span>ALLAN DEV</button>
-                  </div>
-                  <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2)">A test stays on the display until OFF.</span>
-                </div>
-              </section>
+              <div class="stack">
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Matrix frequency</h2></div>
+                  <div class="mod__body"><select class="inp" ref="{{refMxSel}}" value="{{mxVal}}" onChange="{{onMx}}" aria-label="Matrix frequency"></select></div>
+                  <div class="mod__foot"><p class="legend">How often the display is drawn. Change it if a camera shows stripes.</p></div>
+                </section>
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Restart</h2></div>
+                  <div class="mod__body"><div class="line"><button class="btn btn--danger" onClick="{{onReboot}}" disabled="{{rebootDisabled}}">{{rebootLabel}}</button></div></div>
+                  <div class="mod__foot"><p class="legend">{{rebootNote}}</p></div>
+                </section>
+              </div>
+            </div>
           </div>
         </sc-if>
-
         <sc-if value="{{sec_devupdates}}" hint-placeholder-val="{{false}}">
-          <div class="pcc-cards" data-screen-label="devupdates" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch;max-width:1420px">
-            <section style="background:var(--panel);border:1px solid var(--line);grid-column:1/-1;max-width:1000px">
-              <div style="display:flex;align-items:center;height:27px;padding:0 11px;background:var(--strip);border-bottom:1px solid var(--line)"><span class="lbl">FIRMWARE &amp; DATA</span></div>
-              <div class="row row--lg"><span class="sub">Emulator firmware</span><span class="val">{{fwVer}}</span></div>
-              <div class="row row--lg"><span class="sub">Source</span><span class="val">{{fwSrc}}</span></div>
-              <div class="row row--lg"><span class="sub">Built</span><span class="val">{{fwBuilt}}</span></div>
-              <div class="row row--lg"><span class="sub">Checks against reference values</span><span class="val val--r">{{fwChecks}}</span></div>
-              <div class="row row--lg"><span class="sub">Timezone data</span><span class="val val--r">{{fwTz}}</span></div>
-              <div style="display:flex;align-items:center;gap:14px;padding:12px;flex-wrap:wrap">
-                <button onClick="{{onFwCheck}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:7px 16px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">CHECK GITHUB FOR FIRMWARE UPDATES</button>
-                <span style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.04em;color:{{fwUpdC}}">{{fwUpdState}}</span>
-              </div>
-              <div style="padding:0 12px 12px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">THE CHECK COMPARES THE BUILT-IN COMMIT TO rollup HEAD ON GITHUB.</div>
-            </section>
-            <sc-if value="{{pccdShown}}">
-            <section style="background:var(--panel);border:1px solid var(--line);grid-column:1/-1;max-width:1000px">
-              <div style="display:flex;align-items:center;height:27px;padding:0 11px;background:var(--strip);border-bottom:1px solid var(--line)"><span class="lbl">PCC BRIDGE · pccd</span></div>
-              <div class="row row--lg"><span class="sub">Installed</span><span class="val val--r">{{pccdVer}}</span></div>
-              <div style="display:flex;align-items:center;gap:14px;padding:12px;flex-wrap:wrap">
-                <button onClick="{{onPccdCheck}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:7px 16px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">CHECK FOR pccd UPDATES</button>
-                <sc-if value="{{pccdCanUpdate}}"><button onClick="{{onPccdUpdate}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:7px 16px;background:transparent;border:1px solid var(--lock);color:var(--lock);cursor:pointer;font-weight:600" style-hover="background:color-mix(in srgb,var(--lock) 12%,transparent)">UPDATE NOW</button></sc-if>
-                <span style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.04em;color:{{pccdUpdC}}">{{pccdUpdState}}</span>
-              </div>
-              <sc-if value="{{pccdShowManual}}">
-                <div style="padding:0 12px 12px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.04em;color:var(--txt3);line-height:1.7">DEV BUILD (-w). NO SELF-UPDATE. UPDATE BY HAND:<br><code style="color:var(--txt2);word-break:break-all">{{pccdCmd}}</code></div>
-              </sc-if>
-              <div style="padding:0 12px 12px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">UPDATE NOW DOWNLOADS, VERIFIES (SHA-256 + SELF-TEST) AND RESTARTS pccd.</div>
-              <sc-if value="{{pccdCanWeb}}">
-              <div style="display:flex;justify-content:space-between;gap:16px;padding:6px 12px;border-top:1px solid var(--line)"><span class="sub">App</span><span class="val val--r">{{pccdAppLine}}</span></div>
-              <div style="display:flex;align-items:center;gap:14px;padding:0 12px 12px;flex-wrap:wrap">
-                <button onClick="{{onPccdWebRefresh}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:7px 16px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">REFRESH APP FROM PAGES</button>
-                <span style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.04em;color:{{pccdWebC}}">{{pccdWebState}}</span>
-              </div>
-              <div style="padding:0 12px 12px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">REFRESH APP LOADS THE LATEST WEB APP FROM PAGES (SHA-256). pccd DOES NOT RESTART.</div>
-              </sc-if>
-            </section>
-            </sc-if>
+          <div class="room" data-screen-label="Updates">
+            <div class="half">
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Firmware of the emulator</h2></div>
+                <dl class="rows"><sc-for list="{{fwRows}}" as="r" hint-placeholder-count="6"><div class="row"><dt class="row__k">{{r.k}}</dt><dd class="row__v" data-state="{{r.st}}">{{r.v}}</dd></div></sc-for></dl>
+                <div class="mod__body"><div class="line"><button class="btn" onClick="{{onFwCheck}}">Check for new firmware</button><p class="legend" role="status" data-state="{{fwUpdSt}}">{{fwUpdState}}</p></div></div>
+                <div class="mod__foot"><p class="legend">A new firmware comes with a new version of this app. Your own clock is updated from its USB drive.</p></div>
+              </section>
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title"><span class="keep">pccd</span> on this computer</h2></div>
+                <sc-if value="{{pccdAway}}" hint-placeholder-val="{{true}}">
+                  <div class="mod__body"><p class="note">pccd does not run on this computer. CONNECTION shows how to install it.</p><div class="line"><button class="btn" onClick="{{onGoConnect}}">Open CONNECTION</button></div></div>
+                </sc-if>
+                <sc-if value="{{pccdShown}}" hint-placeholder-val="{{false}}">
+                  <dl class="rows"><sc-for list="{{pccdRows}}" as="r" hint-placeholder-count="3"><div class="row"><dt class="row__k">{{r.k}}</dt><dd class="row__v" data-state="{{r.st}}">{{r.v}}</dd></div></sc-for></dl>
+                  <div class="mod__body">
+                    <div class="line"><button class="btn" onClick="{{onPccdCheck}}">Check for a new <span class="keep">pccd</span></button><sc-if value="{{pccdCanUpdate}}" hint-placeholder-val="{{false}}"><button class="btn btn--primary" onClick="{{onPccdUpdate}}">Update now</button></sc-if><p class="legend" role="status" data-state="{{pccdUpdSt}}">{{pccdUpdState}}</p></div>
+                    <sc-if value="{{pccdShowManual}}" hint-placeholder-val="{{false}}"><div class="line line--ends"><p class="note">This pccd cannot update itself. Paste this into a terminal:</p><button class="btn btn--mini" onClick="{{onCopyCmd}}">{{copyCmd}}</button></div><pre class="code">{{pccdCmd}}</pre></sc-if>
+                    <sc-if value="{{pccdCanWeb}}" hint-placeholder-val="{{false}}"><div class="line"><button class="btn" onClick="{{onPccdWebRefresh}}">Get the newest app</button><p class="legend" role="status" data-state="{{pccdWebSt}}">{{pccdWebState}}</p></div></sc-if>
+                  </div>
+                  <div class="mod__foot"><p class="legend">Every download is checked before it is used. An update starts pccd again.</p></div>
+                </sc-if>
+              </section>
+            </div>
           </div>
         </sc-if>
-
         <sc-if value="{{sec_datalink}}" hint-placeholder-val="{{false}}">
           <div ref="{{refDatalink}}"></div>
         </sc-if>

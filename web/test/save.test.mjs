@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { run, startApp } from './app.mjs';
+import { pressOn } from './markup.mjs';
 import { tick } from './fakes.mjs';
 import { crc16ccitt, EE_MAGIC, EE_SCHEMA, EE_XMAGIC, EE_XSCHEMA } from '../js/settings-bin.js';
 
@@ -62,7 +63,7 @@ test('what is typed or clicked while SAVE writes stays', async () => {
     app.rv().onCfgSave();
     await tick(20);
     app.box((t) => t.replace('5000', '7000'));
-    app.rv().oColSolid();
+    pressOn(app, 'devbright', 'SOLID');
     await until(() => !app._cfgSaving, 'the file is stored');
     assert.equal(app.bridge.text('config.txt'), FILE.replace('3000', '5000'), 'the file has what was saved');
     assert.match(app.els.cfgEditor.value, /^colon_mode = solid\npage_ms = 7000$/m);
@@ -89,7 +90,7 @@ test('SEND sends every line of the list, and counts what went out', async () => 
     assert.deepEqual(sent(app, () => app.rv().onCfgSend()), ['MODE_MOON = on']);
     assert.match(app.state.cfgSaid, /^1 sent\. .*star_max_mag: with SAVE only\.$/);
     assert.deepEqual(list(app), [['MODE_MOON', 'DEFAULT', 'on', 'CLOCK HAS IT'], ['star_max_mag', 'DEFAULT', '4', 'SAVE ONLY']]);
-    assert.deepEqual(sent(app, () => app.rv().oAstSun()), ['MODE_SUN = enabled'], 'the controls work too');
+    assert.deepEqual(sent(app, () => pressOn(app, 'devmodes', 'SUN RISE/SET')), ['MODE_SUN = enabled'], 'the controls work too');
 });
 
 test('IMPORT shows its whole difference and sends nothing', async () => {
@@ -121,7 +122,7 @@ test('MERGE takes the choices of the clock\'s menu that stand, and after a SAVE 
     assert.deepEqual([app.state.colon, menu(), list(app)], ['solid', [['COLON', 'SOLID', 'OVERRIDES config.txt']], []]);
     app.rv().onMenuOvrMerge();
     assert.deepEqual(list(app), [['colon_mode', 'heartbeat', 'solid', 'CLOCK HAS IT']]);
-    app.rv().oColTog();
+    pressOn(app, 'devbright', 'TOGGLE');
     await app.save();
     assert.equal(app.bridge.text('config.txt'), FILE.replace('heartbeat', 'toggle'));
     assert.deepEqual([app.state.colon, menu()], ['toggle', []]);

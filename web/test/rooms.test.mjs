@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { inside, startApp, withClock, withSim } from './app.mjs';
 import { all, has, name, one, show, words } from './markup.mjs';
 
-const MOVED = ['timing', 'archive'];
+const MOVED = ['timing', 'archive', 'connect', 'devmodes', 'devbright', 'devconfig', 'devadvanced', 'devupdates'];
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8'), page = read('index.html');
 const kit = new Set([...read('css/pcc-components.css').replace(/\/\*[\s\S]*?\*\/|\{[^{}]*\}/g, ' ').matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
@@ -19,6 +19,7 @@ for (const room of MOVED) test(`${room}: made of the kit's parts`, () => {
     assert.deepEqual(list.flatMap((t) => (t.class || '').split(/\s+/)).filter((c) => c && !kit.has(c)), [], 'no class that the kit does not have');
     assert.deepEqual(list.filter((t) => t.onclick && !['button', 'a', 'input'].includes(t.tag)), [], 'what can be clicked can be reached with the keys');
     assert.deepEqual(list.filter((t) => t.tag === 'canvas' && !(t.role === 'img' && t['aria-label'])), [], 'a picture has a name');
+    assert.deepEqual(list.filter((t) => t.type === 'range' && !(t.oninput && !t.onchange)), [], 'a slider works while it moves');
     const plots = list.filter((t) => (t.class || '').split(/\s+/).includes('plot')).length;
     assert.equal(list.filter((t) => t.tag === 'canvas').length, plots, 'and a frame');
 });

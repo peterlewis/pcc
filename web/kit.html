@@ -172,7 +172,7 @@ than
             <section class="mod">
               <div class="mod__head"><h2 class="mod__title">On, off, one of a list</h2></div>
               <div class="mod__body">
-                <div class="cols" role="group" aria-label="Layers"><button class="switch" role="switch" aria-checked="true">Trails</button><button class="switch" role="switch" aria-checked="false">Horizon</button><button class="switch" role="switch" aria-checked="true" disabled>Disabled</button><button class="switch" role="switch" aria-checked="false" disabled>Disabled</button></div>
+                <div class="group" role="group" aria-label="Layers"><h3 class="name">Layers</h3><div class="cols"><button class="switch" role="switch" aria-checked="true">Trails</button><button class="switch" role="switch" aria-checked="false">Horizon</button><button class="switch" role="switch" aria-checked="true" disabled>Disabled</button><button class="switch" role="switch" aria-checked="false" disabled>Disabled</button></div></div>
                 <div class="cols" role="group" aria-label="Colon"><button class="pick" aria-pressed="true">Heartbeat</button><button class="pick" aria-pressed="false">Solid</button><button class="pick" aria-pressed="false" disabled>Disabled</button></div>
               </div>
             </section>
@@ -197,6 +197,13 @@ MODE_ISO8601_STD = enabled</textarea>
               </div>
             </section>
           </div>
+          <section class="mod">
+            <div class="mod__head"><h2 class="mod__title">Text file</h2></div>
+            <div class="mod__body"><textarea class="inp inp--tall" aria-label="A text file"># Precision Clock Mk IV: config.txt
+MODE_ISO8601_STD = enabled
+MODE_WEEKDAY     = enabled
+colon_mode       = heartbeat</textarea></div>
+          </section>
           <section class="mod" id="clock">
             <div class="mod__head"><h2 class="mod__title">Clock</h2><span class="mod__stat">Dark in both themes</span></div>
             <div class="mod__body half">

@@ -92,7 +92,7 @@ class Component extends DcLite {
     linkLost: null,    // the app waits for a clock: 'lost' (it was connected) | 'none' (pccd has no clock) | null
     localBand: null,   // hosted page's hand-off to the local app: 'detected' | 'blocked' | 'absent' | null (see localHandoff)
     cfgReopen: false,  // a CLOCK-drive handle is remembered but needs a click to re-open (permission not held)
-    cfgNote: '',       // one-line state of the drive read (overrides the derived cfgDriveNote while set)
+    cfgNote: '',       // what to do when the drive of last time could not be read
     // SPAN (s): how far back the TRAILS and HEATMAP layers reach in the sky/map/globe views — each
     // trail is the whole span, age-faded; the heatmap is sky occupancy over the same span. Default
     // 45 min; a connected clock reaches back through pccd's recorder (24 h), else the live buffer.
@@ -338,7 +338,7 @@ class Component extends DcLite {
     if (name === 'dacCurve') { this.bindDacCurve(el); this.drawChart('dacCurve'); return; }
     if (name === 'monLog') { this.scrollLog(true); return; }
     if (name === 'signalPath') { this.spCompute(); this.drawChart('signalPath'); return; }   // paint on mount; the timing room-hook kicks the intro sweep
-    if (['sky', 'cn0elev', 'cn0time', 'posScatter', 'dop', 'cont', 'phase', 'stair', 'ppmtemp', 'adev', 'archOffset', 'archAux', 'archSky', 'gammaCurve', 'map'].includes(name)) this.drawChart(name);
+    if (['sky', 'cn0elev', 'cn0time', 'posScatter', 'dop', 'cont', 'phase', 'stair', 'ppmtemp', 'adev', 'archOffset', 'archAux', 'archSky', 'map'].includes(name)) this.drawChart(name);
   }
 
   dropEl(name) {
@@ -756,7 +756,7 @@ class Component extends DcLite {
     else if (typed && this.state.standby && /^\s*mode_\w+\s*=\s*(on|enabled|1)\s*$/i.test(line)) this.setState({ standby: false });
     if (S && S.connected) this.session.log('tx', line);
   }
-  // UTC and LOCAL on FACE, and the list on ADVANCED. `auto` is the zone of the place: it is no zone, and with such a
+  // UTC and LOCAL on FACE, and the list on MODES. `auto` is the zone of the place: it is no zone, and with such a
   // name every firmware looks its own up from its position again. (An empty one it passes over.)
   setZone(zone) {
     this.setState({ tzOverride: zone, utc: zone === 'Etc/UTC' }, () => this.fillLists());
@@ -767,7 +767,7 @@ class Component extends DcLite {
     const tz = this.emu ? this.emu.tz() : { zone: this.state.utc ? 'Etc/UTC' : ownZone(), offsetSec: 0 };
     return { name: tz.zone, ...(zoneAt(tz.zone, at) || { offset: tz.offsetSec, summer: false }) };
   }
-  // The two lists on ADVANCED. What is set is always one of the choices.
+  // The zones on MODES and the frequencies on ADVANCED. What is set is always one of the choices.
   fillLists() {
     const { tzSel, mxSel } = this.els, { tzOverride, matrixFreq } = this.state;
     const fill = (el, list, now, label) => {
@@ -909,13 +909,13 @@ class Component extends DcLite {
     const here = st.section === 'devconfig', list = here ? ed.list() : [], n = list.filter((c) => c.on === 'both' || c.on === 'send').length;
     const NOTE = { save: 'CLOCK HAS IT', send: 'FILE HAS IT', file: 'SAVE ONLY', both: '' }, live = !!(S && S.real && S.connected);
     return {
-      cfgOfClock: clock, cfgTitle: 'config.txt · ' + (clock ? 'CLOCK' : 'EMULATOR'),
+      cfgOfClock: clock, cfgWhose: clock ? 'of the clock' : 'of the emulator',
       cfgStat: ed.edited && ed.from !== 'unread' ? (clock ? 'NOT SAVED' : 'NOT APPLIED') : !clock ? '' : ed.from === 'unread' ? 'NOT READ' : 'READ' + (this._cfgVia === 'bridge' ? ' VIA pccd' : ''),
-      cfgStatSt: ed.edited && ed.from !== 'unread' ? 'sim' : ed.from === 'clock' ? 'live' : '',
+      cfgStatSt: ed.edited && ed.from !== 'unread' ? 'warn' : ed.from === 'clock' ? 'live' : false,
       onCfgInput: () => { ed.edit(this.els.cfgEditor.value); this.setState({ cfgSaid: '' }); },
-      cfgListOn: list.length > 0, cfgListTitle: 'WILL CHANGE' + (!clock ? '' : !n ? ' IN config.txt' : n === list.length ? ' ON THE CLOCK' : ''),
-      cfgList: list.map((c) => ({ key: c.key, from: valueText(c.key, c.from), to: valueText(c.key, c.to), note: clock ? NOTE[c.on] : '' })),
-      cfgSendLabel: clock ? (n ? `SEND ${n} CHANGE${n === 1 ? '' : 'S'}` : 'SEND') : 'APPLY',
+      cfgListOn: list.length > 0, cfgListOff: !list.length, cfgListTitle: !list.length ? 'No changes' : 'Will change' + (!clock ? '' : !n ? ' in config.txt' : n === list.length ? ' on the clock' : ''),
+      cfgList: list.map((c) => ({ k: c.key, key: c.key, from: valueText(c.key, c.from), to: valueText(c.key, c.to), note: clock ? NOTE[c.on] : '' })),
+      cfgSendLabel: clock ? (n ? `Send ${n} change${n === 1 ? '' : 's'}` : 'Send') : 'Apply',
       cfgSendOff: clock ? !(n && live) : !ed.edited, onCfgSend: () => this.sendSettings(),
       cfgSaveDisabled: !(this.cfgCanSave() && st.cfgWrite && ed.edited), onCfgSave: () => this.saveSettings(),
       cfgRevertOff: !ed.edited, onCfgRevert: () => { ed.revert(); this.fillCfgEditor(); this.setState({ cfgSaid: '' }); },
@@ -924,7 +924,7 @@ class Component extends DcLite {
         : ed.from === 'unread' ? 'The clock\'s config.txt is not read. SEND sends only the lines that you edit.'
         : 'SEND changes the clock until it restarts. SAVE writes config.txt, and the clock reads it at once.'),
       onCfgWriteToggle: () => { const v = !st.cfgWrite; try { localStorage.setItem('pccweb.cfgWrite', v ? '1' : '0'); } catch (e) {} this.setState({ cfgWrite: v }); },
-      cbCfgWrite: this.cb(st.cfgWrite),
+      cfgMayWrite: st.cfgWrite,
     };
   }
 
@@ -1719,10 +1719,9 @@ class Component extends DcLite {
 
   drawCharts() {
     const s = this.state.section;
-    if (s === 'display') this.drawChart('gammaCurve');
     // BRIGHTNESS was painted only on mount, on drag and on preset load, so the curve's operating
     // point sat wherever it was left. Repaint it on the tick like every other live readout.
-    else if (s === 'devbright') { this.drawChart('gammaCurve'); this.drawChart('dacCurve'); }
+    if (s === 'devbright') this.drawChart('dacCurve');
     else if (s === 'satellites') this.drawChart('sky');
     else if (s === 'signal') { this.drawChart('cn0elev'); this.drawChart('cn0time'); }
     else if (s === 'position') { this.drawChart('posScatter'); this.drawChart('dop'); this.drawChart('cont'); }
@@ -1748,7 +1747,6 @@ class Component extends DcLite {
     const T = this.tok(el), S = this.session.S, CH = this.CH, st = this.state;
     const nowMs = this.viewNowMs(), nowS = Math.floor(nowMs / 1000);   // the playhead while REVIEWING
     const known = this.placeShown().lat != null;                       // a clock without a fix: its place is not
-    if (name === 'gammaCurve') return CH.drawGamma(el, T, st.gamma, st.brightness);
     if (name === 'dacCurve') return CH.drawDacCurve(el, T, st.dacCurve, this._dacDrag, {
       presets: Object.values(this.DAC_PRESETS).map((p) => p.map(([adc, dac]) => ({ adc, dac }))),
       interp: true, live: this.dacLive(),
@@ -1888,37 +1886,33 @@ class Component extends DcLite {
     el.addEventListener('pointercancel', up);
   }
 
-  // Drag the 5-point DAC curve — ports BrightnessView.handleDrag: grab the nearest point within
-  // 24px, then move it with adc clamped between its neighbours (points stay ordered) and both
-  // axes clamped 0..4095. Live curve feedback on move; numeric readout refreshes on release.
+  /// One value of a point, or both. The points stay in order, at least one step of the sensor apart. Returns the point.
+  setDacPoint(i, { adc, dac }) {
+    const c = this.state.dacCurve, was = c[i], to = (v, old, lo, hi) => (Number.isFinite(v) && lo <= hi ? Math.max(lo, Math.min(hi, Math.round(v))) : old);
+    const p = { adc: to(adc, was.adc, i ? c[i - 1].adc + 1 : 0, i < c.length - 1 ? c[i + 1].adc - 1 : 4095), dac: to(dac, was.dac, 0, 4095) };
+    this.setState({ dacCurve: c.map((q, j) => (j === i ? p : q)) });
+    this.drawChart('dacCurve');
+    return p;
+  }
+  // Take the point nearest to the finger, up to 24 px away, and move it. Elsewhere on the picture a finger moves the page.
   bindDacCurve(el) {
     if (el._pccBound) return;
     el._pccBound = 1;
-    el.style.touchAction = 'none';
-    el.style.cursor = 'crosshair';
+    const at = (e) => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, on: this.CH.dacPlot(r.width, r.height) }; };
+    const near = (e) => { const { x, y, on } = at(e), far = this.state.dacCurve.map((p) => Math.hypot(x - on.X(p.adc), y - on.Y(p.dac))), least = Math.min(...far); return least > 24 ? null : far.indexOf(least); };
+    el.addEventListener('touchstart', (e) => { if (near(e.touches[0]) != null) e.preventDefault(); }, { passive: false });
     el.addEventListener('pointerdown', (e) => {
-      const r = el.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
-      let best = -1, bestD = Infinity;
-      this.state.dacCurve.forEach((p, i) => {
-        const x = p.adc / 4095 * r.width, y = r.height - p.dac / 4095 * r.height;
-        const d = Math.hypot(px - x, py - y); if (d < bestD) { bestD = d; best = i; }
-      });
-      if (bestD > 24) return;
-      this._dacDrag = best;
+      this._dacDrag = near(e);
+      if (this._dacDrag == null) return;
       try { el.setPointerCapture(e.pointerId); } catch (x) {}
       this.drawChart('dacCurve');
     });
     el.addEventListener('pointermove', (e) => {
-      if (this._dacDrag == null) return;
-      const idx = this._dacDrag, pts = this.state.dacCurve, r = el.getBoundingClientRect();
-      let adc = Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * 4095);
-      const dac = Math.round(Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / r.height)) * 4095);
-      if (idx > 0) adc = Math.max(pts[idx - 1].adc, adc);
-      if (idx < 4) adc = Math.min(pts[idx + 1].adc, adc);
-      pts[idx] = { adc, dac };
-      this.drawChart('dacCurve');
+      if (this._dacDrag == null) { el.style.cursor = near(e) == null ? '' : 'grab'; return; }
+      const { x, y, on } = at(e);
+      this.setDacPoint(this._dacDrag, { adc: on.adc(x), dac: on.dac(y) });
     });
-    const up = () => { if (this._dacDrag != null) { this._dacDrag = null; this.drawChart('dacCurve'); this.setState({}); } };
+    const up = () => { if (this._dacDrag != null) { this._dacDrag = null; this.drawChart('dacCurve'); } };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
   }
@@ -2255,7 +2249,7 @@ class Component extends DcLite {
     const prevSec = this.state.section;
     (this._lastSub = this._lastSub || {})[this.roomOf(sec)] = sec; // remember the sub-tab per room
     this.traverseClock(prevSec, sec);   // measure the source BEFORE the rerender (setState is microtask-coalesced)
-    this.setState({ section: sec }, () => { const tab = this.els.tabs && this.els.tabs.querySelector('[aria-current="page"]'); if (tab && tab.scrollIntoView) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+    this.setState({ section: sec }, () => { const tab = this.els.tabs && this.els.tabs.querySelector('[aria-current="page"]'); if (tab && tab.scrollIntoView) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); this.drawCharts(); });
     localStorage.setItem('pccweb.section', sec);
     if (this.els.main) this.els.main.scrollTop = 0;
     if (sec === 'export') { this.refreshTelStats(); this.openReview(); }   // log counts + load the scrub model
@@ -2763,7 +2757,7 @@ class Component extends DcLite {
   // ---------- renderVals ----------
   renderVals() {
     const v = Object.assign({},
-      this.rvShell(), this.rvDisplay(), this.rvConnect(), this.rvConfig(), this.rvSats(),
+      this.rvShell(), this.rvDisplay(), this.rvConnect(), this.rvModes(), this.rvBright(), this.rvConfig(), this.rvAdvanced(), this.rvSats(),
       this.rvSignal(), this.rvPosition(), this.rvTiming(), this.rvGlobe(),
       this.rvMonitor(), this.rvExport(), this.rvFirmware(), this.rvArchive(), this.rvSignalPath());
     v.rack = this.rackOf(this.roomOf(this.state.section), v);
@@ -3113,115 +3107,6 @@ class Component extends DcLite {
       onCd1y: () => { const d = new Date(); d.setFullYear(d.getFullYear() + 1); this.setCdTarget(d.getTime()); },
       onCdNye: () => { const y = new Date().getFullYear(); this.setCdTarget(new Date(y + 1, 0, 1, 0, 0, 0).getTime()); }, // local midnight, next Jan 1
       cdTargetLabel: st.countdownTo ? this.msToLocalInput(st.countdownTo).replace('T', ' ') : '— NOT SET',
-      // MULTI-SELECT display modes — checkboxes = the firmware's modes_enabled[]. Toggling one
-      // enables/disables it on the emulator AND a connected clock; enabling jumps to it. The mode
-      // shown on the face (the "current" of the cycle) gets an accent ring.
-      cbIso: this.cb(!!st.modesEnabled.iso8601), oFmtIso: () => this.toggleMode('iso8601'),
-      cbOrd: this.cb(!!st.modesEnabled.ordinal), oFmtOrd: () => this.toggleMode('ordinal'),
-      cbWeek: this.cb(!!st.modesEnabled.isoweek), oFmtWeek: () => this.toggleMode('isoweek'),
-      cbUnix: this.cb(!!st.modesEnabled.unix), oFmtUnix: () => this.toggleMode('unix'),
-      cbJul: this.cb(!!st.modesEnabled.julian), oFmtJul: () => this.toggleMode('julian'),
-      cbMjd: this.cb(!!st.modesEnabled.mjd), oFmtMjd: () => this.toggleMode('mjd'),
-      cbAstSun: this.cb(!!st.modesEnabled.sun), oAstSun: () => this.toggleMode('sun'),
-      cbAstAzel: this.cb(!!st.modesEnabled.sun_azel), oAstAzel: () => this.toggleMode('sun_azel'),
-      cbAstMoon: this.cb(!!st.modesEnabled.moon), oAstMoon: () => this.toggleMode('moon'),
-      cbAstGrid: this.cb(!!st.modesEnabled.grid), oAstGrid: () => this.toggleMode('grid'),
-      cbAstLl: this.cb(!!st.modesEnabled.latlon), oAstLl: () => this.toggleMode('latlon'),
-      cbAstDark: this.cb(!!st.modesEnabled.dark), oAstDark: () => this.toggleMode('dark'),   // MODE_DARK — twilight ladder: civil/nautical/astronomical dusk + countdown to darkness
-      cbAstStar: this.cb(!!st.modesEnabled.star), oAstStar: () => this.toggleMode('star'),   // MODE_STAR — the NEXT TRANSITS panel needs an enable path (was config-only)
-      cbDgTc: this.cb(!!st.modesEnabled.tempcomp), oDgTc: () => this.toggleMode('tempcomp'),   // diagnostic read-out — lives in ADVANCED
-      cbDgAdev: this.cb(!!st.modesEnabled.adev), oDgAdev: () => this.toggleMode('adev'),   // MODE_ADEV — Allan-deviation page; parser + ingest existed but had no UI enable
-      cbWdFull: this.cb(!!st.modesEnabled.weekday), oWdFull: () => this.toggleMode('weekday'),
-      cbWdMmdd: this.cb(!!st.modesEnabled.wdy_mm_dd), oWdMmdd: () => this.toggleMode('wdy_mm_dd'),
-      cbWdDd: this.cb(!!st.modesEnabled.weekda_dd), oWdDd: () => this.toggleMode('weekda_dd'),
-      cbTrSid: this.cb(!!st.modesEnabled.sidereal), oTrSid: () => this.toggleMode('sidereal'),
-      cbTrSol: this.cb(!!st.modesEnabled.solar), oTrSol: () => this.toggleMode('solar'),
-      cbTrOff: this.cb(!!st.modesEnabled.offset), oTrOff: () => this.toggleMode('offset'),
-      cbTrTz: this.cb(!!st.modesEnabled.tz), oTrTz: () => this.toggleMode('tz'),
-      cbTrZone2: this.cb(!!st.modesEnabled.zone2), oTrZone2: () => this.toggleMode('zone2'),   // MODE_ZONE2 — second civil timezone as a live clock on the time row
-      // Capability note: when a stock clock is connected whose firmware lacks some rollup modes,
-      // say so (they still work in the emulator). Empty for the emulator / an unread device = full.
-      modesCapNote: (() => {
-        if (!this.devCaps) return '';
-        const lack = this.MODE_DEFS.filter((d) => !this._devCapListed(d.mode)).map((d) => d.label);
-        return lack.length ? ('DEVICE FIRMWARE LACKS ' + lack.join(' · ') + ' — EMULATOR ONLY') : '';
-      })(),
-      modesCapOn: !!(this.devCaps && this.MODE_DEFS.some((d) => !this._devCapListed(d.mode))),
-      // Cycle the enabled set (what the buttons do) + the "currently on the face" read-out.
-      onModePrev: () => this.cycleMode(-1), onModeNext: () => this.cycleMode(1),
-      modeCurLabel: !this.emu || this.appMode() === 'standby' ? (this.modeDef(st.currentMode) || { label: '—' }).label : st.standby ? SPECIAL.blank.label : this.shownBy(this.emu).label,
-      modeEnabledCount: this.enabledModeKeys().length,
-      astroDwellVal: String(st.astroDwell || 5500),
-      onAstroDwell: () => { const v = this.els.astroDwellIn && this.els.astroDwellIn.value; const n = parseInt(v, 10); if (Number.isFinite(n)) this.set2({ astroDwell: Math.max(250, n || 5500) }); },
-      // Holdover tolerances — the REAL firmware knobs (config.txt Tolerance_time_*). The old P0–P3
-      // "pick a level" selector was a design-era leftover: resolution is derived, never set.
-      // significance_fade is the EVOLUTION of this ladder: while it's enabled the firmware ignores
-      // these timers entirely (setPrecision's fade branch), so the panel disables and says so.
-      tol1Val: st.tol1, tol10Val: st.tol10, tol100Val: st.tol100,
-      ...(() => {
-        const fadeOn = !!(this.emu && this.emu.holdoverFadeOn && this.emu.holdoverFadeOn());
-        return {
-          tolDisabled: fadeOn,
-          tolRowStyle: fadeOn ? 'opacity:.38;pointer-events:none' : '',
-          tolApplyStyle: 'font-family:var(--sans);font-size:12px;padding:5px 14px;background:transparent;border:1px solid var(--led);color:var(--txt);cursor:' + (fadeOn ? 'not-allowed' : 'pointer'),
-          tolNote: fadeOn
-            ? 'OVERRIDDEN BY SIGNIFICANCE FADE (3σ). Turn the fade off to use these timers.'
-            : 'Holdover seconds until each digit dashes (Tolerance_time_*).',
-        };
-      })(),
-      onTolApply: () => {
-        if (this.emu && this.emu.holdoverFadeOn && this.emu.holdoverFadeOn()) return;   // ladder overridden
-        const E = this.els, { patch, lines } = tolerances({ tol1: E.tol1In && E.tol1In.value, tol10: E.tol10In && E.tol10In.value, tol100: E.tol100In && E.tol100In.value }, this.state);
-        for (const line of lines) this.command(line);
-        this.setState(patch);
-      },
-      brightVal: Math.round(st.brightness * 100), brightPctLabel: Math.round(st.brightness * 100) + '%',
-      // AMBIENT (TEST) — in simulation, the phototransistor code fed to the emulator. A connected
-      // clock cannot be commanded, but firmware with brightness_report sends its own sensor reading
-      // ($PMBRIT), so the disabled control becomes a read-out of it. Without that the clock has no
-      // ambient to report, and the control says so instead of pretending to know one.
-      ...(() => {
-        const conn = this.appMode() === 'connected', b = this.brightLive();
-        return {
-          ambientVal: b ? b.adc : st.ambientAdc,
-          ambientLabel: (b ? b.adc : conn ? '—' : st.ambientAdc) + ' / 4095',
-          ambientDisabled: conn,
-          ambientNote: !conn ? 'FED TO THE EMULATOR PHOTOTRANSISTOR (ADC1_IN10)'
-            : b ? 'MEASURED BY THE CLOCK · $PMBRIT'
-            : this.brightOverdue() ? 'NO $PMBRIT · NEEDS FIRMWARE WITH brightness_report'
-            : 'WAITING FOR $PMBRIT',
-        };
-      })(),
-      onAmbient: (e) => {
-        const v = Math.max(0, Math.min(4095, (+e.target.value) | 0));
-        this.setState({ ambientAdc: v });
-        if (this.emu && this.emu.setAdc) this.emu.setAdc(v);
-        this.drawChart('dacCurve');
-      },
-      // LED balance calibration read-back (#16): the seg/colon brightness equalisation was applied
-      // blind — surface the firmware's actual state here. The emulator reports its settings (OFF /
-      // AUTO / manual strength). A connected clock reports what they are doing right now ($PMBRIT):
-      // the strength applied at this rail and the colon scale, of 256. The emulator's settings are not
-      // the clock's, so without that report there is nothing honest to show.
-      ...(() => {
-        if (this.appMode() !== 'connected') {
-          const bs = this.emu && this.emu.balanceState ? this.emu.balanceState() : null;
-          return { balSeg: bs ? bs.seg : '—', balColon: bs ? bs.colon : '—',
-            balNote: 'CURRENT-SHARING COMPENSATION · SET IN config.txt OR MENU' };
-        }
-        const b = this.brightLive(), dark = b && b.src === 'S';
-        return {
-          balSeg: !b ? '—' : dark ? 'DISPLAY OFF' : b.segk ? String(b.segk) : 'OFF',
-          balColon: !b ? '—' : dark ? 'DISPLAY OFF' : b.colon + ' / 256',
-          balNote: b ? 'LIVE · STRENGTH AT THIS RAIL · COLON OF 256'
-            : this.brightOverdue() ? 'NO READ-BACK · NEEDS FIRMWARE WITH brightness_report'
-            : 'WAITING FOR $PMBRIT',
-        };
-      })(),
-      // The slider always drives the on-screen face. It reaches the clock and the emulator only
-      // while LOCK is on — that is what the override means, and moving a slider that the sensor is
-      // about to overrule would be a control with no effect.
-      onBright: (e) => { const b = (+e.target.value) / 100; this.setState({ brightness: b }); this.allFaces((f) => f.setBrightness(Math.pow(b, this.state.gamma))); this.drawChart('gammaCurve'); if (this.state.brightLock) this.devBright(b); },
       // Observer location shim: drives the emulator's virtual GPS (sidereal/solar/grid + real sky).
       ...((p) => ({ emuLatVal: p.lat == null ? '' : p.lat.toFixed(4), emuLonVal: p.lat == null ? '' : p.lon.toFixed(4) }))(this.placeShown()),
       emuObserverTag: this.emuObserverTag(),
@@ -3233,63 +3118,8 @@ class Component extends DcLite {
       obsSetStyle: 'font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--txt);background:var(--well);border:1px solid var(--line2);padding:6px 12px;margin-left:4px;cursor:' + (this.appMode() === 'connected' ? 'not-allowed;opacity:.4' : 'pointer'),
       onGeolocate: () => this.geolocate(false),
       onSetLoc: () => this.setPlace(parseFloat(this.els.emuLat && this.els.emuLat.value), parseFloat(this.els.emuLon && this.els.emuLon.value), 'manual'),
-      // CUCKOO schedule segmented control (persisted)
-      cbBrightLock: this.cb(st.brightLock), oBrightLock: () => this.toggleBrightLock(),
-      brightLockNote: st.brightLock ? 'UNLOCK RESTORES AUTO (SENSOR)' : 'LOCK TO HOLD THIS VALUE ON THE CLOCK',
-      gammaVal: st.gamma, gammaLabel: st.gamma.toFixed(2),
-      onGamma: (e) => { const g = +e.target.value; this.setState({ gamma: g }); this.allFaces((f) => f.setBrightness(Math.pow(this.state.brightness, g))); this.drawChart('gammaCurve'); },
-      // DAC-curve editor (Brightness tab). Points drag on the canvas; the numeric grid mirrors them
-      // and each row sends its own stop.
-      dacPts: st.dacCurve.map((p, i) => ({
-        key: 'P' + (i + 1), n: 'P' + (i + 1), adc: p.adc, dac: p.dac,
-        onSend: () => this.sendDacPoint(i),
-      })),
-      apDacRevC: this.dacPresetName() === 'revc' ? 'true' : 'false',
-      apDacGl: this.dacPresetName() === 'gl5549' ? 'true' : 'false',
-      apDacRevD: this.dacPresetName() === 'revd' ? 'true' : 'false',
-      oDacRevC: () => this.loadDacPreset('revc'), oDacGl: () => this.loadDacPreset('gl5549'), oDacRevD: () => this.loadDacPreset('revd'),
-      // Named curves, this browser only. LOAD/DEL ride their own row, the macOS submenu flattened.
-      dacPresets: st.dacPresets.map((p) => ({
-        k: p.name, name: p.name,
-        onLoad: () => this.loadDacCustom(p.name), onDel: () => this.deleteDacCustom(p.name),
-      })),
-      dacPresetsEmpty: st.dacPresets.length === 0,
-      onDacSavePreset: () => this.saveDacPreset(),
-      onDacRevert: () => this.revertDacCurve(),
-      dacRevertOff: !(st.deviceCurve && st.deviceCurve.length === 5),
-      onDacApply: () => this.applyDacCurve(),
-      onDacCopy: () => { try { navigator.clipboard.writeText(this.dacCommands().join('\n')); } catch (e) {} },
-      dacApplyNote: S && S.real ? 'APPLY SENDS BS1 TO BS5' : 'APPLY CHANGES THE EMULATOR',
-      rbColSlow: this.rb(st.colon === 'slowfade'), rbColHeart: this.rb(st.colon === 'heartbeat'), rbColSaw: this.rb(st.colon === 'sawtooth'), rbColAlt: this.rb(st.colon === 'alt_sawtooth'), rbColTog: this.rb(st.colon === 'toggle'), rbColSolid: this.rb(st.colon === 'solid'),
-      oColSlow: () => this.set2({ colon: 'slowfade' }), oColHeart: () => this.set2({ colon: 'heartbeat' }), oColSaw: () => this.set2({ colon: 'sawtooth' }), oColAlt: () => this.set2({ colon: 'alt_sawtooth' }), oColTog: () => this.set2({ colon: 'toggle' }), oColSolid: () => this.set2({ colon: 'solid' }),
-      colonFreezeNote: this.pulsing() || st.colon === 'solid' ? 'SYNCED TO THE EVEN UTC SECOND · 2 S CYCLE' : 'DARK · NO PULSE',
-      ssSrcLocal: this.seg(!st.utc, true), ssSrcUtc: this.seg(st.utc, false),
-      // .seg carries its own state in CSS off aria-pressed, so the segmented control no longer
-      // needs a computed style string pushed into markup — and it announces correctly.
       apSrcLocal: st.utc ? 'false' : 'true', apSrcUtc: st.utc ? 'true' : 'false',
       oSrcLocal: () => this.setZone('auto'), oSrcUtc: () => this.setZone('Etc/UTC'),
-      cbStandby: this.cb(st.standby), oStandby: () => this.set2({ standby: !st.standby }),
-      rbDgOff: this.rb(st.diag === 'off'), rbDgTest: this.rb(st.diag === 'test'), rbDgVbat: this.rb(st.diag === 'vbat'), rbDgSat: this.rb(st.diag === 'satview'), rbDgTtff: this.rb(st.diag === 'ttff'),
-      oDgOff: () => this.set2({ diag: 'off' }), oDgTest: () => this.set2({ diag: 'test', standby: false }), oDgVbat: () => this.set2({ diag: 'vbat', standby: false }), oDgSat: () => this.set2({ diag: 'satview', standby: false }), oDgTtff: () => this.set2({ diag: 'ttff', standby: false }),
-      tzVal: st.tzOverride, onTz: (e) => this.setZone(e.target.value),
-      mxVal: st.matrixFreq, onMx: (e) => { this.setState({ matrixFreq: e.target.value }); this.command('MATRIX_FREQUENCY = ' + e.target.value); },
-      advNote: _mode === 'connected' ? 'LIVE OVER SERIAL' : 'EMULATOR',
-      onReboot: () => {
-        if (!(this.session && this.session.S.connected && !this.session.S.rebooting)) return;
-        if (!this.state.rebootArm) {
-          clearTimeout(this.rebootTimer);
-          this.rebootTimer = setTimeout(() => this.setState({ rebootArm: false }), 3000);
-          this.setState({ rebootArm: true });
-          return;
-        }
-        clearTimeout(this.rebootTimer);
-        this.command('reboot');                          // a clock leaves the USB port and comes back
-        if (!this.session.S.real) { this.session.reboot(); this.runSettings(true); }
-        this.setState({ rebootArm: false });
-      },
-      rebootLabel: st.rebootArm ? 'CONFIRM — REBOOT NOW' : 'REBOOT DEVICE',
-      rebootDisabled: !(S && S.connected) || !!(S && S.rebooting),
-      rebootStyle: this.btn(false, !(S && S.connected) || !!(S && S.rebooting)) + (st.rebootArm ? ';border-color:var(--acq);color:var(--acq)' : ''),
     };
   }
 
@@ -3382,112 +3212,80 @@ class Component extends DcLite {
     return 'SIMULATED';
   }
 
+  // CONNECTION: the link to a clock and, while there is none, the two ways to get one.
   rvConnect() {
-    const st = this.state;
-    const S = this.session && this.session.S;
-    const conn = !!(S && S.connected);
-    const realSeen = typeof localStorage !== 'undefined' && localStorage.getItem('pcc.realDeviceSeen') === '1';
-    const serialOk = typeof navigator !== 'undefined' && !!navigator.serial;
-    const bridgeOk = !!st.bridgeInfo;
-    const ctxOk = typeof window !== 'undefined' && window.isSecureContext;
-    const chrom = typeof window !== 'undefined' && !!window.chrome;
-    // Served over https from a real host, with a browser that has no loopback carve-out → the local
-    // bridge is unreachable from this page no matter what the daemon is doing.
-    const bridgeBlocked = !bridgeOk && this.bridgeProbeBlocked();
-    const bridge = !!this.state.bridgeInfo;   // pccd answered its probe — the bridge transport is up
-    const hosted = this.hostedPage(), lpref = this.localPref();
-    const servedByPccd = bridge && typeof location !== 'undefined' && location.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+    const st = this.state, S = this.session && this.session.S, conn = !!(S && S.connected), real = conn && !!S.real, sim = this.appMode() === 'simulation', bi = st.bridgeInfo;
+    const serial = typeof navigator !== 'undefined' && !!navigator.serial, secure = typeof window !== 'undefined' && !!window.isSecureContext;
+    const blocked = !bi && this.bridgeProbeBlocked(), hosted = this.hostedPage(), pref = this.localPref(), way = serial || !!bi;
+    const via = real && this.realdev && this.realdev.transport ? this.realdev.transport() : null;        // 'bridge' (pccd) or 'serial'
+    // A browser that lets no https page talk to this computer (Safari, Firefox): pccd may well run, the page cannot know.
+    const note = real ? ['']
+      : st.linkLost === 'lost' ? ['The clock is gone from USB. The app connects again when it is back.']
+      : st.linkLost ? ['pccd runs, and no clock is on USB. The app connects when there is one.']
+      : sim ? ['A simulated clock runs in this page. No data here is from a real one.']
+      : way ? ['No clock is connected. The page shows the time of this computer.']
+      : ['This page cannot reach a clock.' + (blocked ? ' The browser keeps it from pccd: open the local copy.' : ' It needs pccd on this computer, or a Chromium browser on https or localhost.'), 'alert'];
+    const drive = via !== 'bridge' ? (st.cfgName ? ['READ BY THE BROWSER', 'live'] : ['NOT READ', 'warn'])
+      : bi && bi.drive ? [bi.drive, 'live']                            // the path as it is: case matters on Linux
+      : bi && bi.drive_error ? ['READ BY THE APP', 'live']             // mounted, and pccd may not read it (macOS)
+      : bi && 'drive' in bi ? ['NOT MOUNTED', 'warn'] : ['NEEDS pccd 0.8', 'warn'];
     return {
-      cPort: this.portName(S),
-      cDevice: conn ? (S.real ? 'Precision Clock Mk IV · STM32 CDC' : 'Emulated Mk IV · no hardware') : '—',
       cSession: S && S.t0 && !this._reviewing ? this.fmtDur(Date.now() / 1000 - S.t0) : '—',
       cFix: S && S.fix.valid ? fixKind(S.fix) + (S.fix.hdop == null ? '' : ' · HDOP ' + S.fix.hdop.toFixed(2)) : (conn ? 'NO FIX' : '—'),
       cSats: S && conn ? this.satCount().join(' / ') : '—',
       cAge: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
-      ...(() => {
-        const real = !!(S && S.real);
-        // Which transport carries the real clock: 'bridge' (pccd) or 'serial' (Web Serial); null when none.
-        const via = (conn && real && this.realdev && this.realdev.transport) ? this.realdev.transport() : null;
-        return {
-          // ---- CONNECTING A REAL CLOCK: each transport reports its READINESS AS A VALUE, so the
-          // room answers "can I use this, here, now?" instead of making you read a walkthrough and
-          // work it out. live = this one is carrying the clock; ready = usable now; warn = usable
-          // once something changes; absent = not available in this browser.
-          trWsSt: via === 'serial' ? 'live' : (ctxOk && chrom ? 'ready' : 'absent'),
-          trWsV: via === 'serial' ? 'CONNECTED'
-            : !chrom ? 'UNAVAILABLE — NOT CHROMIUM'
-            : !ctxOk ? 'UNAVAILABLE — NEEDS HTTPS OR LOCALHOST'
-            : 'AVAILABLE',
-          trBrSt: !bridge || this.computerOut() ? 'warn' : via === 'bridge' ? 'live' : 'ready',
-          trBrV: bridge ? (via === 'bridge' ? 'CONNECTED' : 'RUNNING — READY') + (this.computerOut() ? ' · COMPUTER ' + this.computerOut() + ' OUT' : '') : 'NOT RUNNING',
-          // The clock's USB drive as pccd sees it: mounted = config.txt reads itself over the bridge.
-          trDrSt: bridge ? ((st.bridgeInfo.drive || st.bridgeInfo.drive_error) ? 'ready' : ('drive' in st.bridgeInfo ? 'warn' : 'absent')) : 'absent',   // drive_error: mounted, the app reads it (macOS)
-          trDrV: bridge ? (st.bridgeInfo.drive ? 'MOUNTED · ' + st.bridgeInfo.drive : ('drive' in st.bridgeInfo ? (st.bridgeInfo.drive_error ? 'MOUNTED · READ BY THE APP' : 'NOT MOUNTED') : 'NEEDS pccd 0.8+')) : '—',   // the path as it is: case matters on Linux
-          // Which copy of the app this is, and — on the hosted one — what to do when pccd is around.
-          appOrgSt: hosted ? 'ready' : 'live',
-          appOrgV: hosted ? ('HOSTED · ' + (typeof location !== 'undefined' ? location.hostname.toUpperCase() : 'PCC.PTRL.WS')) : (servedByPccd ? 'LOCAL · SERVED BY pccd' : 'LOCAL · DEV SERVER'),
-          localPrefShow: hosted,
-          ssLocalAsk: this.seg(lpref === 'ask', true), ssLocalAlways: this.seg(lpref === 'always', false), ssLocalNever: this.seg(lpref === 'never', false),
-          oLocalAsk: () => this.setLocalPref('ask'), oLocalAlways: () => this.setLocalPref('always'), oLocalNever: () => this.setLocalPref('never'),
-        };
-      })(),
-      // ---- SIMULATION DRILL -----------------------------------------------------------------
-      // These three demonstrate the honest-digits behaviour: drop the fix, run time forward fast,
-      // and watch the sub-second digits stop being claimed. They only mean anything in simulation
-      // — you cannot fake a real receiver's signal — so the module they live in is not rendered at
-      // all outside it, rather than rendered greyed out. They used to sit in a panel on FACE, which
-      // put a demo rig in the room's prime position; DEVICE is where the simulation is started and
-      // stopped, so it is where its drills belong.
-      drillShow: this.appMode() === 'simulation' && !!this.emu,
-      onGpsSignal: () => { if (this.appMode() !== 'simulation' || !this.emu) return; this.emu.setSignal(!this.emu.state().signal); },
-      onTimelapse: () => { if (this.appMode() !== 'simulation' || !this.emu) return; this.emu.setTimelapse(!(this.emu.timelapseOn && this.emu.timelapseOn())); },
-      onHoldoverFade: () => { if (this.appMode() !== 'simulation' || !this.emu) return; this.emu.setHoldoverFade(!(this.emu.holdoverFadeOn && this.emu.holdoverFadeOn())); },
-      ...(() => {
-        const E = this.emu, on = (v) => (v ? 'true' : 'false');
-        if (!E || this.appMode() !== 'simulation') return { apGps: 'false', apTl: 'false', apFade: 'false' };
-        return {
-          apGps: on(E.state && E.state().signal),
-          apTl: on(E.timelapseOn && E.timelapseOn()),
-          apFade: on(E.holdoverFadeOn && E.holdoverFadeOn()),
-        };
-      })(),
-
-      // One command each, copied rather than transcribed from a wall of shell.
-      onCopyPccd: () => { try { navigator.clipboard.writeText('curl -L https://github.com/peterlewis/pcc/releases/latest/download/pccd-macos-universal.tar.gz | tar xz && cd pcc && ./pccd\n'); } catch (e) {} },
-      onCopyPccdLinux: () => { try { navigator.clipboard.writeText('curl -L https://github.com/peterlewis/pcc/releases/latest/download/pccd-linux-$(uname -m).tar.gz | tar xz && cd pcc && ./pccd\n'); } catch (e) {} },
-      onCopyChrony: () => { try { navigator.clipboard.writeText('refclock SOCK /var/run/chrony.pcc.sock refid PCC precision 1e-4\n'); } catch (e) {} },
-      // Real Mk IV over Web Serial (requires a genuine user gesture for requestPort).
+      connReal: real, connNote: note[0], connNoteOn: !!note[0], connNoteSt: note[1] || false,
+      cPort: this.portName(S), cDrive: drive[0], cDriveSt: drive[1],
+      cOutOn: real && !!this.computerOut(), cOut: this.computerOut() + ' OUT',
+      // Connect to a clock (Web Serial needs the click). Not offered while one is connected.
       onConnectReal: () => this.connectRealDevice(),
-      // Explore with a simulation — a clearly-labelled demo for anyone without hardware. NEVER
-      // greyed out (a visitor with no clock is exactly who needs it); only unavailable while a
-      // real Mk IV is connected, since sim and real never coexist.
-      simOn: !!st.sim,
-      simBtnDisabled: !!(S && S.real),
+      connectOn: !real, realDisabled: !way, connectName: st.linkLost ? 'Try now' : 'Connect device',
+      // A simulation, for a visitor without a clock.
+      simOn: !!st.sim, simBtnOn: !real && !st.linkLost, simBtnLabel: st.sim ? 'Stop the simulation' : 'Simulate',
       onConnect: () => this.setSim(!this.state.sim),
+      leaveOn: real || !!st.linkLost,
       onDisconnect: () => { if (conn || st.linkLost) this.leaveClock(); },
-      // Read config.txt off the mounted CLOCK drive → initialise the face to the device's REAL state
-      // (colon, enabled modes, brightness, zone). Serial can't read config back, so this is the only
-      // accurate-init path — and it mostly happens by itself now (readClockDrive): through pccd when it
-      // sees the drive, else a remembered handle; this button is the picker, or the one-click RE-OPEN.
+      // ---- the two ways, each with what it is worth here and now
+      waysOn: !real,
+      wayPccd: bi ? 'RUNNING · ' + (this.realdev && this.realdev.bridgeHasClock(bi) ? 'CLOCK FOUND' : 'NO CLOCK') : blocked ? 'BLOCKED BY THE BROWSER' : 'NOT RUNNING', wayPccdSt: bi ? 'live' : blocked ? 'warn' : 'absent',
+      waySerial: serial ? 'READY' : secure ? 'NOT IN THIS BROWSER' : 'NEEDS HTTPS OR LOCALHOST', waySerialSt: serial ? 'live' : 'absent',
+      installOn: !bi,
+      copyMac: this.copyName('mac', 'Copy for macOS'), copyLinux: this.copyName('linux', 'Copy for Linux'),
+      onCopyPccd: () => this.copy('mac', 'curl -L https://github.com/peterlewis/pcc/releases/latest/download/pccd-macos-universal.tar.gz | tar xz && cd pcc && ./pccd\n'),
+      onCopyPccdLinux: () => this.copy('linux', 'curl -L https://github.com/peterlewis/pcc/releases/latest/download/pccd-linux-$(uname -m).tar.gz | tar xz && cd pcc && ./pccd\n'),
+      // ---- which copy of the app this is, and what the hosted one does when pccd is around
+      appFrom: hosted ? location.hostname : bi && this.ownPage() ? 'pccd, on this computer' : 'this computer',
+      hosted, localAsk: pref === 'ask', localAlways: pref === 'always', localNever: pref === 'never',
+      oLocalAsk: () => this.setLocalPref('ask'), oLocalAlways: () => this.setLocalPref('always'), oLocalNever: () => this.setLocalPref('never'),
+      // ---- the switches of a simulation: the signal goes, time runs fast, and the small digits end
+      drillShow: sim && !!this.emu,
+      ...(() => {
+        const E = sim && this.emu, act = (f) => () => { if (this.appMode() === 'simulation' && this.emu) { f(this.emu); this.setState({}); } };
+        return {
+          apGps: !!(E && E.state().signal), apTl: !!(E && E.timelapseOn()), apFade: !!(E && E.holdoverFadeOn()),
+          onGpsSignal: act((e) => e.setSignal(!e.state().signal)), onTimelapse: act((e) => e.setTimelapse(!e.timelapseOn())), onHoldoverFade: act((e) => e.setHoldoverFade(!e.holdoverFadeOn())),
+        };
+      })(),
+      // ---- config.txt from the clock's drive, for the band on top and for CONFIG FILE. Serial does not send it back.
+      // It mostly comes by itself (readClockDrive). This is the picker, or one click to open the drive of last time.
       onReadConfig: () => this.readClockDrive(st.cfgReopen && !this.bridgeDrive() ? 'reopen' : 'pick'),
-      cfgReadLabel: (st.cfgReopen && !this.bridgeDrive()) ? 'RE-OPEN CLOCK DRIVE' : 'READ CLOCK DRIVE',
+      cfgReadLabel: st.cfgReopen && !this.bridgeDrive() ? 'Re-open clock drive' : 'Read clock drive',
       cfgDriveNote: this.cfgDriveNote(),
-      // MENU OVERRIDES — the on-device menu edits recovered from SETTINGS.BIN (≥v0.0.5), with the
-      // firmware's own precedence verdict per key. Rendered only after a volume read that found them.
+      readCfgDisabled: this.appMode() !== 'connected' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window))),
+      // What was set on the clock's own menu (SETTINGS.BIN), and whether it stands over config.txt. The firmware's own rule.
       menuOvrOn: !!(this._menuOvr && (this._menuOvr.entries.length || this._menuOvr.modes.length)),
       menuOvrRows: this._menuOvr ? [
         ...this._menuOvr.entries.map((e) => ({
           k: 'e' + e.id, label: e.label, value: e.value,
-          tag: e.wins ? (e.cfgHasIt ? 'OVERRIDES config.txt' : 'MENU ONLY') : 'config.txt OVERRIDES IT', st: e.wins ? 'live' : '',
+          tag: e.wins ? (e.cfgHasIt ? 'OVERRIDES config.txt' : 'MENU ONLY') : 'config.txt OVERRIDES IT', st: e.wins ? 'live' : false,
         })),
         ...this._menuOvr.modes.map((m) => ({
           k: 'm' + m.ordinal, label: m.name.replace(/^MODE_/, '').replace(/_/g, ' '), value: m.on ? 'ENABLED' : 'DISABLED',
-          tag: m.known === false ? 'NOT IN THIS FIRMWARE · IGNORED'
+          tag: m.known === false ? 'NOT IN THIS FIRMWARE'
             : m.wins ? (m.cfgHasIt ? 'OVERRIDES config.txt' : 'MENU ONLY') : 'config.txt OVERRIDES IT',
-          st: m.wins ? 'live' : '',
+          st: m.wins ? 'live' : false,
         })),
       ] : [],
-      menuOvrNote: 'Puts the values that the clock uses into the text. SAVE TO CLOCK keeps them.',
       // The choices of the clock's menu that stand, on their lines in the text. The list then shows what SAVE changes.
       onMenuOvrMerge: () => {
         const p = this._menuOvrParsed, ovr = this._menuOvr;
@@ -3495,27 +3293,100 @@ class Component extends DcLite {
         this.cfgEd.edit(setLines(this.cfgEd.text, this.SB.menuToConfigLines(p, ovr, true)));
         this.fillCfgEditor(); this.setState({ cfgSaid: '' });
       },
-      // Readable when something can read it: the picker (Chromium) or pccd's view of the drive (any browser).
-      readCfgDisabled: this.appMode() !== 'connected' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window))),
-      readCfgStyle: this.btn(false, this.appMode() !== 'connected' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window)))),
-      // SIMULATE is a toggle, never greyed by history — only blocked while a real device is live.
-      // CONNECT DEVICE needs A transport: Web Serial or a detected pccd bridge (any browser).
-      realDisabled: !!(S && S.real) || !(serialOk || bridgeOk), connectDisabled: !!(S && S.real), discDisabled: !conn && !st.linkLost,
-      btnRealStyle: this.btn(true, !!(S && S.real) || !(serialOk || bridgeOk)), btnConnStyle: this.btn(false, !!(S && S.real)), btnDiscStyle: this.btn(false, !conn && !st.linkLost),
-      simBtnLabel: st.sim ? 'STOP SIMULATION' : 'SIMULATE',
-      realSeen, isReal: !!(S && S.real),
-      supSerial: serialOk ? 'AVAILABLE' : 'NOT AVAILABLE', supSerialC: serialOk ? 'var(--lock)' : 'var(--none)',
-      // A non-Chromium browser on an https page CANNOT reach the bridge: Safari and Firefox block
-      // every http subresource from an https document, and unlike Chromium they make no exception
-      // for loopback. The probe never leaves the browser, so "NOT RUNNING" would be a lie about a
-      // daemon that is very likely running — say what is actually true, and offer the way through.
-      supBridge: bridgeOk ? ('DETECTED v' + (st.bridgeInfo.version || '?') + ' — ' + (st.bridgeInfo.device || 'no device'))
-                          : (bridgeBlocked ? 'UNREACHABLE FROM THIS PAGE' : 'NOT RUNNING'),
-      supBridgeC: bridgeOk ? 'var(--lock)' : (bridgeBlocked ? 'var(--acq)' : 'var(--txt3)'),
-      bridgeBlocked, bridgeLocalUrl: LOCAL_APP_URL,
-      supCtx: ctxOk ? 'SECURE' : 'INSECURE', supCtxC: ctxOk ? 'var(--lock)' : 'var(--none)',
-      supChrom: chrom ? 'CHROMIUM' : 'NON-CHROMIUM', supChromC: chrom ? 'var(--lock)' : 'var(--acq)',
-      gateVisible: (!serialOk || !ctxOk) && !bridgeOk,
+    };
+  }
+
+  // MODES: what the display can show. The buttons of the clock step through the modes that are on.
+  rvModes() {
+    const st = this.state, emu = this.emu, fade = !!(emu && emu.holdoverFadeOn && emu.holdoverFadeOn()), n = this.enabledModeKeys().length;
+    const lacks = (d) => !this.deviceSupportsMode(d.mode);
+    const group = (name) => this.MODE_DEFS.filter((d) => d.group === name).map((d) => ({ k: d.key, name: d.label, on: !!st.modesEnabled[d.key], off: lacks(d), set: () => this.toggleMode(d.key) }));
+    return {
+      modesDate: group('DATE ROW'), modesDay: group('WEEKDAY'), modesTime: group('TIME ROW'), modesSky: group('ASTRO'), modesDiag: group('DIAGNOSTIC'),
+      modesLack: this.MODE_DEFS.some(lacks), modesOn: n + ' ON', modeOnly: n < 2,
+      modeCurLabel: !emu || this.appMode() === 'standby' ? (this.modeDef(st.currentMode) || { label: '—' }).label : st.standby ? SPECIAL.blank.label : this.shownBy(emu).label,
+      onModePrev: () => this.cycleMode(-1), onModeNext: () => this.cycleMode(1),
+      astroDwellVal: String(st.astroDwell || 5500),
+      onAstroDwell: () => { const v = this.els.astroDwellIn && this.els.astroDwellIn.value; const n = parseInt(v, 10); if (Number.isFinite(n)) this.set2({ astroDwell: Math.max(250, n || 5500) }); },
+      // How long each digit stays without a pulse (Tolerance_time_*). With significance_fade the firmware does not use them.
+      tol1Val: st.tol1, tol10Val: st.tol10, tol100Val: st.tol100, tolDisabled: fade,
+      tolNote: fade ? 'SIGNIFICANCE FADE is on, so these limits are not in use.' : 'Then the digit shows a dash.',
+      onTolApply: () => {
+        if (fade) return;
+        const E = this.els, { patch, lines } = tolerances({ tol1: E.tol1In && E.tol1In.value, tol10: E.tol10In && E.tol10In.value, tol100: E.tol100In && E.tol100In.value }, this.state);
+        for (const line of lines) this.command(line);
+        this.setState(patch);
+      },
+      tzVal: st.tzOverride, onTz: (e) => this.setZone(e.target.value),
+      blank: st.standby, oStandby: () => this.set2({ standby: !st.standby }),
+    };
+  }
+
+  // BRIGHTNESS: of the clock and of its picture on this page, the colon, and the curve from light to brightness.
+  rvBright() {
+    const st = this.state, conn = this.appMode() === 'connected', b = this.brightLive(), late = this.brightOverdue(), who = conn ? 'clock' : 'emulator';
+    const emu = !conn && this.emu && this.emu.balanceState ? this.emu.balanceState() : null, dark = b && b.src === 'S', preset = this.dacPresetName();
+    const typed = (i, key) => (e) => { const v = e.target.value.trim(); e.target.value = String(this.setDacPoint(i, { [key]: v ? +v : NaN })[key]); };
+    const colon = (key, name) => ({ k: key, name, on: st.colon === key, set: () => this.set2({ colon: key }) });
+    return {
+      // The slider sets the picture. The clock gets it only while the brightness is held: without that its sensor decides.
+      brightVal: Math.round(st.brightness * 100), brightPctLabel: Math.round(st.brightness * 100) + ' %',
+      onBright: (e) => { const b = (+e.target.value) / 100; this.setState({ brightness: b }); this.allFaces((f) => f.setBrightness(Math.pow(b, this.state.gamma))); if (this.state.brightLock) this.devBright(b); },
+      brightHeld: st.brightLock, oBrightLock: () => this.toggleBrightLock(),
+      brightNote: st.brightLock ? `The ${who} keeps this brightness.` : `The ${who} follows its light sensor. The slider sets only the picture on this page.`,
+      gammaVal: st.gamma, gammaLabel: st.gamma.toFixed(2),
+      onGamma: (e) => { const g = +e.target.value; this.setState({ gamma: g }); this.allFaces((f) => f.setBrightness(Math.pow(this.state.brightness, g))); },
+      // The light: what the simulated sensor reads, or what the sensor of the clock says that it read ($PMBRIT).
+      ambientVal: b ? b.adc : st.ambientAdc, ambientLabel: (b ? b.adc : conn ? '—' : st.ambientAdc) + ' / 4095', ambientDisabled: conn,
+      ambientNote: !conn ? 'For the emulator. 0 is dark.' : b ? 'Measured by the clock.' : late ? 'The firmware of this clock does not report it.' : 'Waiting for the clock.',
+      onAmbient: (e) => {
+        const v = Math.max(0, Math.min(4095, (+e.target.value) | 0));
+        this.setState({ ambientAdc: v });
+        if (this.emu && this.emu.setAdc) this.emu.setAdc(v);
+        this.drawChart('dacCurve');
+      },
+      colons: [colon('slowfade', 'SLOWFADE'), colon('heartbeat', 'HEARTBEAT'), colon('sawtooth', '1PPS SAWTOOTH'), colon('alt_sawtooth', 'ALT SAWTOOTH'), colon('toggle', 'TOGGLE'), colon('solid', 'SOLID')],
+      colonNote: this.pulsing() || st.colon === 'solid' ? 'A pattern lasts two seconds, from an even second of UTC.' : 'Dark: there is no pulse.',
+      // Equal light for a digit with few segments and one with many. The emulator says how it is set, a clock what it does now.
+      balSeg: emu ? emu.seg : !b ? '—' : dark ? 'DISPLAY OFF' : b.segk ? String(b.segk) : 'OFF', balColon: emu ? emu.colon : !b ? '—' : dark ? 'DISPLAY OFF' : b.colon + ' / 256',
+      balNote: b ? 'What the clock does now.' : !conn ? 'Set in config.txt, or on the menu of the clock.' : late ? 'The firmware of this clock does not report it.' : 'Waiting for the clock.',
+      // The curve: five points, on the picture and as numbers.
+      dacPts: st.dacCurve.map((p, i) => ({
+        k: i, n: 'P' + (i + 1), adc: p.adc, dac: p.dac, adcName: `Point ${i + 1}, light`, dacName: `Point ${i + 1}, brightness`, sendName: `Send point ${i + 1}`,
+        setAdc: typed(i, 'adc'), setDac: typed(i, 'dac'), send: () => this.sendDacPoint(i),
+      })),
+      dacStock: [['revc', 'REV C'], ['gl5549', 'GL5549'], ['revd', 'REV D']].map(([k, name]) => ({ k, name, on: preset === k, load: () => this.loadDacPreset(k) })),
+      dacPresets: st.dacPresets.map((p) => ({ k: p.name, name: p.name, loadName: 'Load ' + p.name, delName: 'Delete ' + p.name, load: () => this.loadDacCustom(p.name), del: () => this.deleteDacCustom(p.name) })),
+      onDacSavePreset: () => this.saveDacPreset(),
+      onDacRevert: () => this.revertDacCurve(), dacRevertOff: !(st.deviceCurve && st.deviceCurve.length === 5),
+      onDacApply: () => this.applyDacCurve(), dacSays: conn ? 'APPLY sends the five points. The clock has them until it restarts: SAVE TO CLOCK on CONFIG FILE keeps them.' : 'APPLY gives the five points to the emulator.',
+      onDacCopy: () => this.copy('dac', this.dacCommands().join('\n')), dacCopy: this.copyName('dac', 'Copy as text'),
+    };
+  }
+
+  // ADVANCED: tests on the display, how often it is drawn, a restart.
+  rvAdvanced() {
+    const st = this.state, S = this.session && this.session.S;
+    const pick = (k, name) => ({ k, name, on: st.diag === k, set: () => this.set2(k === 'off' ? { diag: k } : { diag: k, standby: false }) });
+    return {
+      tests: [pick('off', 'OFF'), pick('test', 'DISPLAY TEST'), pick('vbat', 'BATTERY'), pick('satview', 'SAT VIEW'), pick('ttff', 'FIRST FIX TIME')],
+      testsNote: this.appMode() === 'standby' ? 'A test needs a clock, or a simulation.' : 'A test stays on the display until OFF.',
+      mxVal: st.matrixFreq, onMx: (e) => { this.setState({ matrixFreq: e.target.value }); this.command('MATRIX_FREQUENCY = ' + e.target.value); },
+      onReboot: () => {
+        if (!(this.session && this.session.S.connected && !this.session.S.rebooting)) return;
+        clearTimeout(this.rebootTimer);
+        if (!this.state.rebootArm) {
+          this.rebootTimer = setTimeout(() => this.setState({ rebootArm: false }), 3000);
+          this.setState({ rebootArm: true });
+          return;
+        }
+        this.command('reboot');                          // a clock leaves the USB port and comes back
+        if (!this.session.S.real) { this.session.reboot(); this.runSettings(true); }
+        this.setState({ rebootArm: false });
+      },
+      rebootLabel: st.rebootArm ? 'Press again to reboot' : 'Reboot',
+      rebootDisabled: !(S && S.connected) || !!(S && S.rebooting),
+      rebootNote: S && S.real ? 'The clock leaves USB for about three seconds.' : 'The emulator starts again.',
     };
   }
 
@@ -3820,7 +3691,7 @@ class Component extends DcLite {
         }
         if (got === 'gone') {
           if (mode === 'reopen') { this.setState({ cfgReopen: false, cfgNote: '' }); r = await this.realdev.readClockVolume(); }
-          else { this.setState({ cfgReopen: false, cfgNote: 'REMEMBERED DRIVE NOT FOUND · PLUG IN THE CLOCK OR PICK AGAIN' }); return; }
+          else { this.setState({ cfgReopen: false, cfgNote: 'The drive of last time is not there. Plug in the clock, or pick it again.' }); return; }
         } else if (!got) {
           // Nothing readable without a click. Say whether a click would do (a handle is remembered).
           const has = await this.realdev.hasRememberedVolume();
@@ -3839,17 +3710,17 @@ class Component extends DcLite {
       this.setState({});
     } finally { this._cfgReading = false; }
   }
-  // One line under the config buttons saying where config.txt comes from here, and whether it did.
+  // Where the config.txt of this clock comes from.
   cfgDriveNote() {
-    const st = this.state, bi = st.bridgeInfo, via = this._cfgVia, S = this.session && this.session.S;
+    const st = this.state, bi = st.bridgeInfo, via = this._cfgVia, bridge = this.realdev && this.realdev.transport && this.realdev.transport() === 'bridge';
     if (st.cfgNote) return st.cfgNote;
-    if (this.bridgeDrive()) return 'CLOCK DRIVE ' + bi.drive + ' · VIA pccd · ' + (via === 'bridge' ? 'AUTO-READ' : 'NO PICKER NEEDED');
-    if (S && S.real && this.realdev && this.realdev.transport && this.realdev.transport() === 'bridge')
-      return (bi && 'drive' in bi) ? (bi.drive_error ? 'CLOCK DRIVE · READ BY THE APP · pccd HAS NO ACCESS' : 'CLOCK DRIVE NOT MOUNTED ON THE pccd HOST') : 'pccd < 0.8 HAS NO /drive · UPDATE (DEVICE › UPDATES) OR USE THE PICKER';
-    if (via === 'remembered') return 'CLOCK DRIVE · REMEMBERED · AUTO-READ';
-    if (st.cfgReopen) return 'CLOCK DRIVE REMEMBERED · ONE CLICK TO RE-OPEN';
-    if (via === 'picker') return 'CLOCK DRIVE · PICKED · REMEMBERED';
-    return '';
+    if (this.bridgeDrive()) return `pccd reads and writes it on ${bi.drive}.`;
+    if (bridge && bi && !('drive' in bi)) return 'This pccd cannot read the drive of the clock. Update it, or pick the drive.';
+    if (bridge && bi && !bi.drive && !bi.drive_error) return 'The drive of the clock is not mounted on this computer.';
+    if (via === 'remembered') return 'Read from the drive that you picked last time.';
+    if (st.cfgReopen) return 'One click opens the drive that you picked last time.';
+    if (via === 'picker') return 'Read from the drive that you picked.';
+    return bridge && bi && bi.drive_error ? 'pccd may not read the drive of the clock. Pick it, and the app reads it.' : 'Pick the drive of the clock, and the app reads it.';
   }
   // The clock's drive was read, by any route. config.txt, with the choices of the clock's own menu that stand
   // (SETTINGS.BIN), is what the clock runs: the editor, the emulator and the controls take it.
@@ -4212,20 +4083,19 @@ class Component extends DcLite {
   checkPccdUpdate(manual) {
     const bi = this.state.bridgeInfo;
     if (!bi) return;
-    if (manual) { this._pccdUpd = { s: 'CHECKING GITHUB…', c: 'var(--txt2)' }; this.setState({}); }
+    if (manual) { this._pccdUpd = { s: 'Asking GitHub…' }; this.setState({}); }
     fetch('https://api.github.com/repos/peterlewis/pcc/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
       .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then((j) => {
         const tag = j.tag_name || '';
         const newer = this.verNewer(bi.version || '', tag);
         this._pccdNewerTag = newer ? tag : null;
-        this._pccdUpd = !tag ? { s: 'CHECK FAILED — UNEXPECTED RESPONSE', c: 'var(--acq)' }
-          : !newer ? { s: 'UP TO DATE — ' + tag, c: 'var(--lock)' }
-          : bi.updatable ? { s: 'UPDATE AVAILABLE — ' + tag, c: 'var(--acq)' }
-          : { s: 'UPDATE AVAILABLE — ' + tag + ' · DEV BUILD (-w): UPDATE BY HAND', c: 'var(--acq)' };
+        this._pccdUpd = !tag ? { s: 'GitHub names no version.', st: 'warn' }
+          : !newer ? { s: 'Up to date: ' + tag, st: 'live' }
+          : { s: 'New: ' + tag, st: 'warn' };
         this.setState({});
       })
-      .catch(() => { if (manual) { this._pccdUpd = { s: 'CHECK FAILED — OFFLINE OR RATE-LIMITED', c: 'var(--acq)' }; this.setState({}); } });
+      .catch(() => { if (manual) { this._pccdUpd = { s: 'No answer from GitHub.', st: 'warn' }; this.setState({}); } });
   }
 
   // Ask the running pccd to download the latest release, verify it, and relaunch itself. Streams the
@@ -4235,20 +4105,20 @@ class Component extends DcLite {
     this._pccdUpdating = true;                          // also: freezes probeBridge + suppresses the RX watchdog
     const oldV = (this.state.bridgeInfo || {}).version || '';
     const want = this._pccdNewerTag;
-    this._pccdUpd = { s: 'STARTING UPDATE…', c: 'var(--txt2)' };
+    this._pccdUpd = { s: 'Starting…' };
     this.setState({});
     this.realdev.updateBridge((line) => {
-      this._pccdUpd = { s: line.toUpperCase(), c: line.startsWith('error') ? 'var(--acq)' : 'var(--txt2)' };
+      this._pccdUpd = { s: line, st: line.startsWith('error') && 'warn' };
       this.setState({});
     }).then((res) => {
-      if (res.msg === 'already up to date') { this._pccdUpdating = false; this._pccdNewerTag = null; this._pccdUpd = { s: 'ALREADY CURRENT', c: 'var(--txt2)' }; this.setState({}); return; }
+      if (res.msg === 'already up to date') { this._pccdUpdating = false; this._pccdNewerTag = null; this._pccdUpd = { s: 'Up to date.', st: 'live' }; this.setState({}); return; }
       // /health after reconnect is the GROUND TRUTH. The daemon re-execs itself to swap the binary, which
       // KILLS the WebSocket — so a dropped bridge (ws error/close) is the signature of a SUCCESSFUL relaunch,
       // not a failure. An explicit daemon 'error…' instead means it stayed up on the old binary. So verify by
       // OUTCOME (did the version bump?) rather than trusting a handshake that execv cuts off. This fixes the
       // false "UPDATE FAILED — BRIDGE NOT REACHABLE" reported when the update had actually succeeded.
       const failMsg = res.ok ? null : String(res.msg || '');
-      this._pccdUpd = { s: res.ok ? 'UPDATED — RECONNECTING…' : 'VERIFYING…', c: 'var(--txt2)' };
+      this._pccdUpd = { s: res.ok ? 'Updated. Connecting again…' : 'Looking for the new version…' };
       this.setState({});
       let tries = 0, lastJ = null;
       const rc = setInterval(() => {
@@ -4262,7 +4132,7 @@ class Component extends DcLite {
             // conclude from a transient reply — only from a version bump here, or the timeout below.
             clearInterval(rc); this._pccdUpdating = false; this._pccdNewerTag = null;
             this.setState({ bridgeInfo: j });
-            this._pccdUpd = { s: 'UPDATED TO v' + (j.version || '?'), c: 'var(--lock)' };
+            this._pccdUpd = { s: 'Updated to v' + (j.version || '?'), st: 'live' };
             if (this.state.linkLost) { this._tries = 0; this.keepConnected(j); }   // back to the clock at once
             this.setState({});
           } else if (tries > 40) {
@@ -4272,12 +4142,12 @@ class Component extends DcLite {
             if (lastJ) this.setState({ bridgeInfo: lastJ });
             if (failMsg && failMsg.startsWith('error')) {
               this._pccdNewerTag = want;
-              this._pccdUpd = { s: 'UPDATE FAILED — ' + failMsg.toUpperCase(), c: 'var(--acq)' };
+              this._pccdUpd = { s: 'Not updated: ' + failMsg, st: 'warn' };
             } else if (lastJ && !this.verNewer(oldV, lastJ.version || '')) {
               this._pccdNewerTag = want;   // daemon stayed on the old binary → let them retry
-              this._pccdUpd = { s: 'STILL v' + (lastJ.version || '?') + ' — TRY AGAIN', c: 'var(--acq)' };
+              this._pccdUpd = { s: 'Still v' + (lastJ.version || '?') + '. Try again.', st: 'warn' };
             } else {
-              this._pccdUpd = { s: 'UPDATED — REFRESH TO RECONNECT', c: 'var(--acq)' };
+              this._pccdUpd = { s: 'pccd does not answer. Load this page again.', st: 'warn' };
             }
             this.setState({});
           }
@@ -4303,7 +4173,7 @@ class Component extends DcLite {
 
   // Identify the served web app by its manifest hash (exactly what pccd's refresh compares) and say whether
   // it matches the latest on Pages. GitHub Pages is CORS-open, so the compare runs client-side. Sets
-  // this._appId (the running app's short id) and this._pccdWeb (the green UP TO DATE / amber NEW BUILD line).
+  // this._appId (the running app's short id) and this._pccdWeb (up to date, or a newer one is there).
   checkAppFromPages() {
     if (!(window.crypto && crypto.subtle)) return;   // needs a secure context (localhost / https — both are)
     const digest12 = async (text) => {
@@ -4319,8 +4189,8 @@ class Component extends DcLite {
       if (pagesTxt) {
         const latest = await digest12(pagesTxt);
         this._pccdWeb = (this._appId === latest)
-          ? { s: 'UP TO DATE — #' + this._appId, c: 'var(--lock)' }
-          : { s: 'NEW BUILD ON PAGES — REFRESH', c: 'var(--acq)' };
+          ? { s: 'The app is up to date.', st: 'live' }
+          : { s: 'A newer app is on pcc.ptrl.ws.', st: 'warn' };
       }
       this.setState({});
     }).catch(() => {});
@@ -4332,78 +4202,68 @@ class Component extends DcLite {
   refreshPccdApp() {
     if (!this.realdev || this._pccdWebBusy) return;
     this._pccdWebBusy = true;
-    this._pccdWeb = { s: 'STARTING…', c: 'var(--txt2)' }; this.setState({});
+    this._pccdWeb = { s: 'Starting…' }; this.setState({});
     this.realdev.refreshBridgeApp((line) => {
-      this._pccdWeb = { s: line.toUpperCase(), c: line.startsWith('error') ? 'var(--acq)' : 'var(--txt2)' };
+      this._pccdWeb = { s: line, st: line.startsWith('error') && 'warn' };
       this.setState({});
     }).then((res) => {
       this._pccdWebBusy = false;
       if (res.ok && res.msg === 'done') {
-        this._pccdWeb = { s: 'APP UPDATED — RELOADING…', c: 'var(--lock)' }; this.setState({});
+        this._pccdWeb = { s: 'Updated. The page loads again…', st: 'live' }; this.setState({});
         setTimeout(() => { try { location.reload(); } catch (e) { /* ignore */ } }, 1200);
       } else if (res.ok) {
-        this._pccdWeb = { s: 'ALREADY CURRENT', c: 'var(--lock)' }; this.setState({});
+        this._pccdWeb = { s: 'The app is up to date.', st: 'live' }; this.setState({});
       } else {
-        this._pccdWeb = { s: 'REFRESH FAILED — ' + String(res.msg || '').toUpperCase(), c: 'var(--acq)' }; this.setState({});
+        this._pccdWeb = { s: 'Not updated: ' + String(res.msg || ''), st: 'warn' }; this.setState({});
       }
     });
   }
 
-  // DEVICE→UPDATES "FIRMWARE & DATA": what firmware the in-app emulator IS (version + exact
+  // UPDATES: what firmware the emulator of this app is (version + exact
   // clock4 commit the WASM was compiled from — build.mjs writes build-info.json), the tz data
   // shipped alongside, and a user-triggered GitHub check of the rollup branch head.
   rvFirmware() {
-    const bi = this.buildInfo;
-    const kb = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB');
-    const zone = (() => { try { const z = this.emu && this.emu.tz(); return z && z.zone ? z.zone : null; } catch (e) { return null; } })();
-    const upd = this._fwUpd || { s: '', c: 'var(--txt3)' };
-    // pccd bridge self-update block (only meaningful when a bridge is present)
-    const bri = this.state.bridgeInfo;
-    const pu = this._pccdUpd || { s: '', c: 'var(--txt3)' };
-    // The manual command runs ON the daemon's own host — but this branch only shows when the daemon
-    // reports NO platform (a dev build), so hard-guessing macOS would hand a Linux dev the wrong tarball.
-    // Let the user's shell derive the asset with uname (exact, and the same trick the Connection room uses).
+    const bi = this.buildInfo, bri = this.state.bridgeInfo, kb = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB');
+    const fw = this._fwUpd || {}, pu = this._pccdUpd || {}, pw = this._pccdWeb || {};
+    const row = (k, v) => ({ k, v: v || '—', st: v ? false : 'absent' });
+    // The command runs on the computer of pccd. Without a platform in its answer the shell there finds the right file.
     const asset = (bri && bri.platform) || '$(uname -s | grep -qi darwin && echo macos-universal || echo linux-$(uname -m))';
     return {
-      pccdShown: !!bri,
-      pccdVer: bri ? ('v' + (bri.version || '?') + (bri.platform ? ' · ' + bri.platform.toUpperCase() : '') + (bri.updatable ? '' : ' · SELF-UPDATE OFF (DEV / -w)')) : '—',
-      pccdUpdState: pu.s, pccdUpdC: pu.c,
-      pccdCanUpdate: !!(bri && bri.updatable && this._pccdNewerTag && !this._pccdUpdating),   // hide UPDATE NOW while one is in flight
-      pccdShowManual: !!(bri && !bri.updatable && this._pccdNewerTag),
-      pccdCmd: 'curl -L https://github.com/peterlewis/pcc/releases/latest/download/pccd-' + asset + '.tar.gz | tar xz && cd pcc && ./pccd',
-      onPccdCheck: () => this.checkPccdUpdate(true),
-      onPccdUpdate: () => this.runPccdUpdate(),
-      // Pages web-overlay: pull web-only app fixes between releases (no relaunch). Shown only when the daemon
-      // actually understands pccd:web-refresh (/health webrefresh) — a pre-0.6 daemon hides it, not errors.
-      pccdCanWeb: !!(bri && bri.webrefresh && !this._pccdWebBusy),
-      pccdWebState: (this._pccdWeb || {}).s || '', pccdWebC: (this._pccdWeb || {}).c || 'var(--txt3)',
-      pccdAppLine: this._appId ? ((bi && bi.builtAt ? bi.builtAt + ' · ' : '') + '#' + this._appId) : '—',
-      onPccdWebRefresh: () => this.refreshPccdApp(),
-      fwVer: bi ? bi.version + ' — WASM, BUILT FROM SOURCE' + (bi.dateVersion ? ' · DATE BOARD ' + bi.dateVersion.replace(/^Version\s*/i, '').trim() : '') : 'BUILT FROM SOURCE (run build.mjs for provenance)',
-      fwSrc: bi ? 'clock4 @ ' + bi.fwSha.slice(0, 7) + ' (' + bi.fwBranch + ')' : 'web/emu/firmware submodule',
-      fwBuilt: bi ? bi.builtAt + (bi.emcc ? ' · emcc ' + bi.emcc : '') : '—',
-      fwChecks: bi && bi.checks ? bi.checks.toLocaleString('en-GB') + ' PASSED IN THIS BUILD' : '—',
-      fwTz: (bi && bi.tzrules ? 'IANA RULES ' + kb(bi.tzrules) : 'IANA RULES (tzrules.bin)')
-        + (bi && bi.tzmap ? ' · ZONEDETECT MAP ' + kb(bi.tzmap) + ' (LAZY)' : ' · ZONEDETECT MAP (LAZY)')
-        + (zone ? ' · ACTIVE ' + zone.toUpperCase() : ''),
-      fwUpdState: upd.s, fwUpdC: upd.c,
+      fwRows: [
+        row('Clock', bi && bi.version), row('Date board', bi && String(bi.dateVersion || '').replace(/^Version\s*/i, '').trim()),
+        row('Source', bi && `clock4 ${bi.fwSha.slice(0, 7)}, ${bi.fwBranch}`), row('Built', bi && bi.builtAt + (bi.emcc ? ', emcc ' + bi.emcc : '')),
+        row('Reference checks passed', bi && bi.checks && bi.checks.toLocaleString('en-GB')),
+        row('Time zones', bi && bi.tzrules && 'rules ' + kb(bi.tzrules) + (bi.tzmap ? ', map ' + kb(bi.tzmap) : '')),
+      ],
+      fwUpdState: fw.s || '', fwUpdSt: fw.st || false,
       onFwCheck: () => {
-        this._fwUpd = { s: 'CHECKING GITHUB…', c: 'var(--txt2)' };
-        this.setState({});
+        const say = (s, st) => { this._fwUpd = { s, st }; this.setState({}); };
+        say('Asking GitHub…');
         fetch('https://api.github.com/repos/peterlewis/clock4/commits/rollup', { headers: { Accept: 'application/vnd.github+json' } })
           .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
           .then((j) => {
-            const sha = j.sha || '';
-            const date = ((j.commit || {}).committer || {}).date || '';
-            const head = sha.slice(0, 7) + (date ? ' · ' + date.slice(0, 10) : '');
-            this._fwUpd = !sha ? { s: 'CHECK FAILED — UNEXPECTED RESPONSE', c: 'var(--acq)' }
-              : (bi && bi.fwSha === sha) ? { s: 'UP TO DATE — rollup @ ' + head, c: 'var(--lock)' }
-              : bi ? { s: 'NEWER FIRMWARE ON rollup — ' + head + ' (BUILT FROM ' + bi.fwSha.slice(0, 7) + ')', c: 'var(--acq)' }
-              : { s: 'rollup HEAD ' + head + ' — LOCAL BUILD COMMIT UNKNOWN', c: 'var(--txt2)' };
-            this.setState({});
+            const sha = j.sha || '', date = String(((j.commit || {}).committer || {}).date || '').slice(0, 10), head = sha.slice(0, 7) + (date && ` of ${date}`);
+            if (!sha) say('GitHub names no version.', 'warn');
+            else if (!bi) say('The newest is ' + head + '. This copy of the app has no record of its own.');
+            else if (bi.fwSha === sha) say('Up to date: ' + head, 'live');
+            else say('New: ' + head, 'warn');
           })
-          .catch(() => { this._fwUpd = { s: 'CHECK FAILED — OFFLINE OR RATE-LIMITED', c: 'var(--acq)' }; this.setState({}); });
+          .catch(() => say('No answer from GitHub.', 'warn'));
       },
+      // pccd, when it runs here.
+      pccdShown: !!bri, pccdAway: !bri, onGoConnect: () => this.go('connect'),
+      pccdRows: bri ? [row('Version', bri.version), row('Made for', bri.platform), row('App', this._appId && (bi && bi.builtAt ? bi.builtAt + ', ' : '') + '#' + this._appId)] : [],
+      pccdUpdState: pu.s || '', pccdUpdSt: pu.st || false,
+      pccdCanUpdate: !!(bri && bri.updatable && this._pccdNewerTag && !this._pccdUpdating),   // not while one is on its way
+      pccdShowManual: !!(bri && !bri.updatable && this._pccdNewerTag),
+      pccdCmd: 'curl -L https://github.com/peterlewis/pcc/releases/latest/download/pccd-' + asset + '.tar.gz | tar xz && cd pcc && ./pccd',
+      copyCmd: this.copyName('cmd'), onCopyCmd: () => this.copy('cmd', this.renderVals().pccdCmd + '\n'),
+      onPccdCheck: () => this.checkPccdUpdate(true),
+      onPccdUpdate: () => this.runPccdUpdate(),
+      // The newest app from pcc.ptrl.ws between two releases (pccd 0.6 and later).
+      pccdCanWeb: !!(bri && bri.webrefresh && !this._pccdWebBusy),
+      pccdWebState: pw.s || '', pccdWebSt: pw.st || false,
+      onPccdWebRefresh: () => this.refreshPccdApp(),
     };
   }
 

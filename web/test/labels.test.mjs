@@ -3,7 +3,7 @@ process.env.TZ = 'UTC';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeCanvas } from './fakes.mjs';
-import { drawAdev, drawArchiveAux, drawArchiveOffset, drawArchiveSky, drawPhase, drawPpmTemp, drawSignalPath, drawStair } from '../js/charts.js';
+import { drawAdev, drawArchiveAux, drawArchiveOffset, drawArchiveSky, drawDacCurve, drawPhase, drawPpmTemp, drawSignalPath, drawStair } from '../js/charts.js';
 import { driftFit } from '../js/readings.js';
 import { modelStream, runPrefilter } from '../js/prefilter.mjs';
 
@@ -66,3 +66,7 @@ for (const us of [10, 400]) {
     for (const at of [20, 90, 479]) sound(`SIGNAL PATH: ±${us} µs, sample ${at}`, (c) => drawSignalPath(c, TOK, pf, { K: 3, window: 64, nowIdx: at }));
 }
 sound('SIGNAL PATH: nothing', (c) => drawSignalPath(c, TOK, null, {}));
+
+const CURVES = [[[0, 0], [131, 365], [1076, 1422], [2774, 2665], [3849, 4095]], [[0, 0], [1024, 500], [2048, 1500], [3072, 3000], [4095, 4095]]].map((c) => c.map(([adc, dac]) => ({ adc, dac })));
+for (const [what, live] of [['no reading', null], ['dark', { adc: 0, dac: 0 }], ['bright', { adc: 4095, dac: 4095 }], ['the corner of the words', { adc: 3900, dac: 200 }]])
+    sound(`the brightness curve: ${what}`, (c) => drawDacCurve(c, TOK, CURVES[0], 2, { presets: CURVES, live }));

@@ -45,10 +45,6 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: color var(--t-tick);
 }
-.rack__v--word { font-size: var(--fs-data); }   /* a word, not a numeral (MODES, IO91wm) */
-.rack__u {                             /* unit rides the value, never its own cell */
-  font-size: var(--fs-nano); font-weight: 400; color: var(--txt3); margin-left: 3px;
-}
 .rack__s {                             /* provenance / qualifier — the sub-line */
   font-family: var(--mono); font-size: var(--fs-nano); color: var(--txt3);
   margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -62,28 +58,8 @@
 .rack__cell[data-state="stale"]  .rack__v { color: var(--txt2); }
 .rack__cell[data-state="absent"] .rack__v { color: var(--txt3); }
 .rack__cell[data-state="alert"]  .rack__v { color: var(--none); }
-/* ---- FRESHNESS (direction D's graft) --------------------------------------
-   A rack answers "what is true right now?". That claim expires. When a connected
-   clock stops sending, every value stays on screen looking exactly as confident
-   as it did a second ago — which is the one thing an instrument must not do.
-   So the rack carries its own age, and the whole rack reports it at once: these
-   values come from one stream, so one statement is the honest unit, not six.
-       live  — a line arrived within the last few seconds
-       stale — nothing for a while; values are last-known, not current
-       dead  — the link is gone; what you are reading is history
-   Colour only, per the motion budget: nothing moves, nothing flashes.
-   ORDER MATTERS: these selectors carry the SAME specificity as the per-cell
-   data-state rules above, so they must come AFTER them to win. A stale rack
-   dims even the cells that individually still believe they are live. */
-.rack__age {
-  font-family: var(--mono); font-size: var(--fs-nano); letter-spacing: var(--ls-micro);
-  text-transform: uppercase; color: var(--txt3);
-  transition: color var(--t-tick);
-}
 .rack[data-fresh="stale"] .rack__v { color: var(--txt2); }
-.rack[data-fresh="stale"] .rack__age { color: var(--acq); }
 .rack[data-fresh="dead"]  .rack__v { color: var(--txt3); }
-.rack[data-fresh="dead"]  .rack__age { color: var(--none); }
 
 
 
@@ -210,7 +186,6 @@
   display: flex; justify-content: space-between; gap: 16px;
   padding: 5px 12px; border-bottom: 1px solid var(--line);
 }
-.row--lg { padding: 6px 12px; }
 .panelhead {
   display: flex; align-items: center; justify-content: space-between;
   padding: var(--pad-panel-y) var(--pad-panel-x) 0;
@@ -243,7 +218,6 @@
 .val {
   font-family: var(--mono); font-size: var(--fs-data-sm); color: var(--txt);
 }
-.val--r { text-align: right; }
 .sub { font-size: var(--fs-data-sm); color: var(--txt2); }
 
 /* ---- second-pass primitives -----------------------------------------------
@@ -252,7 +226,6 @@
    for. A component layer earns its keep by absorbing repetition, not by existing —
    naming a one-off is just moving it somewhere harder to read. */
 .meta { font-family: var(--mono); font-size: var(--fs-nano); color: var(--txt3); }
-.meta--wide { font-size: var(--fs-meta); letter-spacing: .06em; }
 .between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .col { display: flex; flex-direction: column; gap: 7px; }
 .mod--col { display: flex; flex-direction: column; }
@@ -277,43 +250,7 @@
 }
 .inp:focus-visible { outline: 1px solid var(--led); outline-offset: -1px; }
 .inp[disabled] { color: var(--txt3); cursor: not-allowed; }
-
-/* ---- a chart is a readout --------------------------------------------------
-   Law 2 puts every plot at depth 0, so the well IS the chart's bezel and its
-   padding drops to the hairline. Used by the DAC-curve editor and the gamma
-   sparkline beside its slider; the canvas carries its own size. */
-.well--chart { padding: 4px; }
-.well--chart > canvas { display: block; }
-
-/* ---- BRIGHTNESS · the ADC->DAC curve editor --------------------------------
-   One module at two depths, which is Law 2's enforcing rule made literal: the
-   plot is the device's law (a well), the points rail beside it is control (the
-   panel face). Dragging edits the points ON the readout — the same hybrid the
-   macOS pane has, and the only place a well accepts a gesture. */
-.dacwrap { display: flex; gap: 16px; flex-wrap: wrap; }
-.dacwrap__plot { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 8px; }
-.dacwrap__rail { width: 236px; display: flex; flex-direction: column; gap: 16px; }
-.dacpts__row {
-  display: grid; grid-template-columns: 24px 1fr 1fr 52px; gap: 8px; align-items: center;
-  padding: 2px 0; font-family: var(--mono); font-size: var(--fs-data-sm); color: var(--txt);
-}
-.dacpts__row--head {
-  font-size: var(--fs-meta); letter-spacing: .1em; color: var(--txt3);
-  padding-bottom: 3px; border-bottom: 1px solid var(--line-soft);
-}
-.dacpts__n { color: var(--txt3); }
-.btn--mini { padding: 3px 5px; letter-spacing: .06em; }   /* a row action, sized to its row */
-
-/* A slider and the readout it feeds, side by side. */
-.slidrow { display: flex; align-items: center; gap: 12px; }
-.slidrow > input[type="range"] { flex: 1; min-width: 0; }
-
-/* ---- the shared work surface ---------------------------------------------- */
-.grid12 { display: grid; grid-template-columns: repeat(12, 1fr); gap: var(--gap-grid); }
-.span-4  { grid-column: span 4; }
-.span-6  { grid-column: span 6; }
-.span-8  { grid-column: span 8; }
-.span-12 { grid-column: span 12; }
+.btn--mini { padding: 3px 5px; letter-spacing: .06em; }
 
 /* SKY's plot | rail split is declared minmax(430px,1.5fr) minmax(300px,1fr) with a 14px gap —
    744px of TRACK MINIMA before the room's own padding. Below roughly 960px of viewport the grid
@@ -345,50 +282,14 @@
    is to send you somewhere else, so it is green (ready), not amber (warning). */
 .band { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 7px 16px;
   background: var(--strip); border-bottom: 1px solid var(--line2); }
-.band--local { border-color: var(--lock); }
-.band--warn { border-color: var(--acq); }   /* something the clock needs from you: amber */
-.band--warn .band__dot { background: var(--acq); box-shadow: 0 0 8px var(--acq); }
-.band__dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--lock); box-shadow: 0 0 8px var(--lock); }
 .band__title { font-family: var(--mono); font-size: var(--fs-label); font-weight: 700; letter-spacing: .1em; color: var(--txt); white-space: nowrap; }
-.band__msg { font-family: var(--mono); font-size: var(--fs-meta); letter-spacing: .06em; color: var(--txt2); line-height: 1.5; max-width: 760px; }
 .band__acts { display: flex; flex: none; gap: 8px; margin-left: auto; }   /* the answers stay on one line */
 .band .btn { text-decoration: none; }
 .btn--go { color: var(--lock); border-color: var(--lock); }
 .btn--go:hover { color: var(--lock); border-color: var(--lock); background: var(--led-fill); }
-
-.brg-blocked { margin: 2px 12px 8px; }
-.brg-blocked__a { display: inline-block; margin-top: 8px; font-family: var(--mono); font-size: var(--fs-data-sm); color: var(--led); }
-
-/* ---- REC lamp: who keeps the clock's record right now (the header). Opens the RECORDER panel. --------
-   Red and lit while a recorder writes (pccd's or this browser's); a dark dot when nothing records. */
-.reclamp { display: flex; align-items: center; gap: 8px; padding: 0 14px; background: transparent;
-  border: 0; border-left: 1px solid var(--line-soft); cursor: pointer; white-space: nowrap;
-  font-family: var(--mono); font-size: var(--fs-nano); letter-spacing: .14em; color: var(--txt3);
-  transition: color var(--t-ui), background var(--t-ui); }
-.reclamp:hover { color: var(--txt); background: var(--strip); }
-.reclamp:focus-visible { outline: 1px solid var(--led); outline-offset: -1px; }
-.reclamp__dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--line2); }
-.reclamp[data-state="live"] { color: var(--txt2); }
-.reclamp[data-state="live"] .reclamp__dot { background: var(--led); box-shadow: 0 0 7px var(--led); }
 /* A button that erases: the none (orange) accent, as the old CLEAR LOG wore it inline. */
 .btn--danger { color: var(--none); border-color: var(--none); }
 .btn--danger:hover { color: var(--none); border-color: var(--none); background: var(--led-fill); }
-
-/* ---- the change list -------------------------------------------------------
-   What a button is about to change, before it does: the key, its value now, the
-   new one, and a note. DEVICE > CONFIG uses it for SEND and SAVE, and for the
-   choices made on the clock's own menu. */
-.chg { max-height: 236px; overflow: auto; margin-top: 4px; }
-.chg__row { display: grid; grid-template-columns: minmax(130px, 190px) 1fr auto; gap: 12px; align-items: baseline;
-  padding: 3px 0; font-family: var(--mono); font-size: var(--fs-data-sm); }
-.chg__row + .chg__row { border-top: 1px solid var(--line-soft); }
-.chg__k { color: var(--txt2); overflow-wrap: anywhere; }
-.chg__v { color: var(--txt-hi); overflow-wrap: anywhere; }
-.chg__was { color: var(--txt3); }
-.chg__n { font-size: var(--fs-nano); letter-spacing: var(--ls-micro); color: var(--txt3); }
-.chg__n[data-state="live"] { color: var(--lock); }
-.chg__acts { margin-top: 8px; }
-.cfgtext { width: 100%; height: 320px; resize: vertical; padding: 10px; line-height: 1.55; white-space: pre; overflow: auto; }
 
 /* ---- On-device MENU button strip (FACE room) ------------------------------------------------
    Stand-ins for the two physical Mk IV switches now that the board furniture is hidden. Tactile
@@ -418,11 +319,11 @@
    horizontal overflow. Relax it so content shrinks to fit, and collapse the fixed 2-column
    card grids (class pcc-cards) to a single column so panes stack instead of cramming. */
 @media (max-width: 1040px) {
-  [data-screen-label] { min-width: 0 !important; }
+  [data-screen-label]:not(.room) { min-width: 0 !important; }
   .pcc-cards { grid-template-columns: 1fr !important; grid-auto-rows: auto !important; }
 }
 @media (max-width: 720px) {
-  [data-screen-label] { padding: 10px !important; }
+  [data-screen-label]:not(.room) { padding: 10px !important; }
 }
 
 /* ---- phone layout -------------------------------------------------------------------------
@@ -456,7 +357,7 @@
 
   /* stack every inline 2-column grid the room layouts build with flex/grid */
   .pcc-cards { grid-template-columns: 1fr !important; }
-  [data-screen-label] { min-width: 0 !important; }
+  [data-screen-label]:not(.room) { min-width: 0 !important; }
 }
 
 input[type="range"]:not(.range) { -webkit-appearance:none; appearance:none; background:transparent; cursor:pointer; height:16px; padding:0; }

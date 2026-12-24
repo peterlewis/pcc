@@ -100,7 +100,7 @@ test('a computer whose time is out is named, and its pulses are not shown', asyn
     app.spSyncSource();
     const v = app.rv();
     assert.equal(v.ppsBanner, 'COMPUTER 2.1 s OUT');
-    assert.deepEqual([v.trBrSt, v.trBrV], ['warn', 'CONNECTED · COMPUTER 2.1 s OUT']);
+    assert.deepEqual([v.cOutOn, v.cOut], [true, '2.1 s OUT']);
     assert.deepEqual([v.spOn, v.spAbsent], [false, true]);
     assert.match(v.spAbsentMsg, /^This computer is 2\.1 s out\./);
     assert.equal(v.tJitterU, 'ns', 'the clock measures these by itself');

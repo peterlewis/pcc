@@ -3,6 +3,7 @@ process.env.TZ = 'Europe/London';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { run, startApp } from './app.mjs';
+import { pressOn } from './markup.mjs';
 import { tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 
@@ -32,7 +33,7 @@ const say = (app, text) => { app.els.textInput = { value: text }; app.rv().onSen
 
 test('pccd starts again while the clock runs on: the app goes on where it was', async () => {
     const app = await start();
-    app.rv().oColSolid(); say(app, 'HELLO');
+    pressOn(app, 'devbright', 'SOLID'); say(app, 'HELLO');
     assert.deepEqual(sent(app), ['colon_mode = solid', 'text = HELLO', 'MODE_TEXT = enabled']);
     app.bridge.drop();
     assert.deepEqual([app.appMode(), app.state.linkLost], ['standby', 'lost']);
@@ -62,7 +63,7 @@ test('a look at the drive changes nothing on the display, until its file has cha
 
 test('the clock starts again: it runs its file, and what was sent is an edit', async () => {
     const app = await start();
-    app.rv().oColSolid(); say(app, 'HELLO');
+    pressOn(app, 'devbright', 'SOLID'); say(app, 'HELLO');
     sent(app);
     run(app, 1, { seq: 2 });                         // behind pccd: the connection stays, and the count begins anew
     await until(() => app.state.linkLost === 'lost', 'the app sees the restart');
@@ -75,7 +76,7 @@ test('the clock starts again: it runs its file, and what was sent is an edit', a
 
 test('REBOOT DEVICE is a restart, whatever the clock sends after it', async () => {
     const app = await start();
-    app.rv().oColSolid();
+    pressOn(app, 'devbright', 'SOLID');
     app.rv().onReboot(); app.rv().onReboot();
     assert.deepEqual(sent(app), ['colon_mode = solid', 'reboot']);
     await until(() => app.state.linkLost === 'lost', 'the app waits for the clock');
@@ -86,7 +87,7 @@ test('REBOOT DEVICE is a restart, whatever the clock sends after it', async () =
 test('a control that is used while the app waits is an edit, and the clock keeps what it had', async () => {
     const app = await start();
     app.bridge.drop();
-    app.rv().oColSolid(); say(app, 'BYE');
+    pressOn(app, 'devbright', 'SOLID'); say(app, 'BYE');
     assert.deepEqual(list(app), [['colon_mode', 'solid', 'both']]);
     await back(app);
     assert.deepEqual([app.state.colon, app.emu.colonName(), app.state.mode, list(app), sent(app)], ['heartbeat', 'heartbeat', 'time', [['colon_mode', 'solid', 'both']], []]);
@@ -96,12 +97,12 @@ test('a control that is used while the app waits is an edit, and the clock keeps
 
 test('SIMULATE while the app waits for the clock: a simulation with the settings of the app', async () => {
     const app = await start();
-    app.rv().oColSolid(); sent(app);
+    pressOn(app, 'devbright', 'SOLID'); sent(app);
     app.bridge.plugged = false; app.bridge.drop();
     app.rv().onStandbyExplore();
     app.frame(1000);
     assert.deepEqual([app.appMode(), app.state.linkLost, app.cfgEd === app.appCfg, app.state.colon, app.emu.colonName()], ['simulation', null, true, 'heartbeat', 'heartbeat']);
-    app.rv().oColTog();
+    pressOn(app, 'devbright', 'TOGGLE');
     assert.deepEqual(list(app), []);
     app.bridge.plugged = true;                       // the clock is back meanwhile
     await tick(2500);

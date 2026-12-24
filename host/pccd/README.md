@@ -108,7 +108,7 @@ restarting** (timekeeping never pauses), leaving the bundled app intact as fallb
     ./pccd --web-refresh         # fetch the latest app from Pages, verify, swap it in
     ./pccd --web-refresh-dry     # fetch + verify only; change nothing
 
-or click **REFRESH APP FROM PAGES** in DEVICE → UPDATES. Integrity: Pages ships an
+or click **GET THE NEWEST APP** in DEVICE → UPDATES. Integrity: Pages ships an
 `app-manifest.sha256` over the deployed tree; pccd re-validates every path, downloads
 only changed files, and gates the swap on `shasum -c` — any mismatch refuses. Trust
 rests on HTTPS + your own Pages origin (there is no signature), so it is **opt-in**.

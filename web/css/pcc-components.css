@@ -24,6 +24,8 @@
 .split { grid-template-columns:minmax(0,1.618fr) minmax(0,1fr); }
 .half { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .stack { display:grid; gap:var(--sp-4); align-content:start; min-width:0; }
+/* A few controls under a small name of their own. */
+.group { display:grid; gap:var(--sp-1); min-width:0; }
 .stack--fill { grid-template-rows:1fr; align-content:stretch; }
 .wide { grid-column:1 / -1; }
 @container room (max-width: 776px) { .split, .half { grid-template-columns:minmax(0,1fr); } }
@@ -164,6 +166,8 @@
 .inp[aria-invalid="true"] { border-color:var(--none); }
 .inp[disabled] { color:var(--txt3); border-color:var(--line); cursor:not-allowed; }
 textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); white-space:pre; overflow:auto; resize:vertical; }
+.inp--tall { width:100%; height:var(--h-text); }
+@container room (max-width: 776px) { .inp--tall { height:var(--h-plot-3); } }
 
 /* A slider: its name, its value, the track, a line about it. */
 .slide { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:var(--sp-1) var(--sp-4); min-width:0; }
@@ -234,11 +238,12 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .nav:focus-visible { outline-offset:-2px; }
 .rail__foot { display:grid; margin-top:auto; padding:var(--sp-5) var(--sp-5) 0; }
 
-.tabs { position:sticky; top:0; z-index:6; display:flex; padding:0 var(--sp-3); background:var(--panel); border-bottom:1px solid var(--line); }
+.tabs { position:sticky; top:0; z-index:6; display:flex; padding:0 var(--sp-3); background:var(--panel); border-bottom:1px solid var(--line); overflow-x:auto; scrollbar-width:none; }
 .tab { flex:none; height:var(--sp-6); padding:0 var(--sp-4); background:transparent; border:0; color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; cursor:pointer; transition:color var(--t-2); }
 .tab:hover { color:var(--txt-hi); }
 .tab[aria-current="page"] { color:var(--txt-hi); box-shadow:inset 0 -2px 0 var(--led); }
 .tab:focus-visible { outline-offset:-2px; }
+@container room (max-width: 776px) { .tab { padding:0 var(--sp-3); } }
 
 .only-narrow { display:none; }
 @container app (max-width: 987px) {
@@ -287,7 +292,8 @@ button.head__part:focus-visible { outline-offset:-2px; }
 
 /* What a button is about to change, before it does: the setting, its value now, the new one. */
 .chg { max-height:var(--h-plot-2); overflow:auto; }
-.chg__row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.618fr) auto; gap:0 var(--sp-4); align-items:baseline; padding:var(--sp-1) var(--sp-4); }
+.chg__row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 var(--sp-4); align-items:baseline; padding:var(--sp-2) var(--sp-4); }
+.chg__row > :nth-child(2) { grid-area:2 / 1 / auto / -1; overflow-wrap:anywhere; }
 .chg__row + .chg__row { border-top:1px solid var(--line-soft); }
 .chg__was { color:var(--txt3); }
 

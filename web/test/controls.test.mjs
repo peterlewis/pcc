@@ -2,6 +2,7 @@ process.env.TZ = 'Asia/Tokyo';                  // the browser's zone, far from 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readout, run, startApp } from './app.mjs';
+import { pressOn } from './markup.mjs';
 import { tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 
@@ -23,10 +24,10 @@ test('DIAGNOSTICS: OFF ends the display that was on', async () => {
     const app = await withClock();
     run(app, 2);
     const date = row(app);
-    assert.deepEqual(sent(app, () => app.rv().oDgTest()), ['MODE_DISPLAYTEST = enabled']);
+    assert.deepEqual(sent(app, () => pressOn(app, 'devadvanced', 'DISPLAY TEST')), ['MODE_DISPLAYTEST = enabled']);
     assert.notEqual(row(app), date);
-    assert.deepEqual(sent(app, () => app.rv().oDgSat()), ['MODE_SATVIEW = enabled', 'MODE_DISPLAYTEST = disabled']);
-    assert.deepEqual(sent(app, () => app.rv().oDgOff()), ['MODE_ISO8601_STD = enabled', 'MODE_SATVIEW = disabled']);
+    assert.deepEqual(sent(app, () => pressOn(app, 'devadvanced', 'SAT VIEW')), ['MODE_SATVIEW = enabled', 'MODE_DISPLAYTEST = disabled']);
+    assert.deepEqual(sent(app, () => pressOn(app, 'devadvanced', 'OFF')), ['MODE_ISO8601_STD = enabled', 'MODE_SATVIEW = disabled']);
     assert.deepEqual([app.state.diag, row(app)], ['off', date]);
 });
 
@@ -105,10 +106,10 @@ test('DISPLAY MODES: one that goes on is shown, and a text ends', async () => {
     run(app, 1);
     type(app, 'textInput', 'HI');
     app.rv().onSendText();
-    assert.deepEqual(sent(app, () => app.rv().oAstMoon()), ['MODE_MOON = enabled', 'MODE_TEXT = disabled', 'text = ']);
+    assert.deepEqual(sent(app, () => pressOn(app, 'devmodes', 'MOON PHASE')), ['MODE_MOON = enabled', 'MODE_TEXT = disabled', 'text = ']);
     assert.match(row(app), /^MOON/);
     assert.deepEqual([app.state.mode, app.rv().modeCurLabel], ['time', 'MOON PHASE']);
-    assert.deepEqual(sent(app, () => app.rv().oAstMoon()), ['MODE_ISO8601_STD = enabled', 'MODE_MOON = disabled']);
+    assert.deepEqual(sent(app, () => pressOn(app, 'devmodes', 'MOON PHASE')), ['MODE_ISO8601_STD = enabled', 'MODE_MOON = disabled']);
     assert.match(row(app), /^\d{4}-/);
 });
 
@@ -171,7 +172,7 @@ test('REBOOT in a simulation starts the emulator again', async () => {
 test('without a clock a control changes the app, and nothing fails', async () => {
     const app = await startApp({ clock: false, left: true });
     const rv = app.rv();
-    rv.oColSolid(); rv.onDacApply(); rv.oBrightLock(); rv.oStandby(); rv.oStandby();
+    for (const [page, name] of [['devbright', 'SOLID'], ['devbright', 'Apply'], ['devbright', 'Hold this brightness'], ['devmodes', 'BLANK DISPLAY'], ['devmodes', 'BLANK DISPLAY']]) pressOn(app, page, name);
     await tick(250);
     assert.deepEqual([app.state.colon, app.emu.colonName(), errors(app)], ['solid', 'solid', []]);
     assert.deepEqual([rv.simOn, rv.modeSelDisabled], [false, true], 'the date row source has nothing to act on');

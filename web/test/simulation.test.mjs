@@ -207,8 +207,9 @@ test('the number of firmware checks is the build\'s', async () => {
     const info = new URL('../build-info.json', import.meta.url).href, sha = 'a'.repeat(40);
     let app = await startApp({ clock: false, left: true, web: { [info]: () => ({ fwSha: sha, fwBranch: 'rollup', checks: 1234 }) } });
     await tick(20);
-    assert.match(app.rv().fwChecks, /^1,234 /);
+    const checks = () => app.rv().fwRows.find((r) => r.k === 'Reference checks passed').v;
+    assert.equal(checks(), '1,234');
     app = await startApp({ clock: false, left: true, web: { [info]: () => ({ version: 'x' }) } });
     await tick(20);
-    assert.doesNotMatch(app.rv().fwChecks, /\d/);
+    assert.equal(checks(), '—');
 });
