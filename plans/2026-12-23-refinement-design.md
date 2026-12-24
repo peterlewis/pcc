@@ -53,6 +53,17 @@ other candidate. Its free licence covers "internal business purposes" only, leav
 can be withdrawn, and its components are for React and Angular, while PCC is a public app in plain
 JavaScript. The cost of our own kit is that we maintain it.
 
+**The kit is golden** (Peter's decision, 2026-12-24). Its measures step by the golden ratio, 1.618, rounded
+to whole pixels so that the hairlines stay sharp:
+
+- Space: 3, 5, 8, 13, 21, 34, 55 px.
+- Type: 11, 14, 18, 23, 29, 37 px. These are half steps (1.272), because 11 followed by 18 leaves no size
+  for running text. Every second size is 1.618 times larger.
+- Splits: the main part of a room is 1.618 times as wide as the side part (62 % and 38 %).
+
+The tokens hold these values and no others, the kit's CSS takes every size and gap from the tokens, and a
+test checks both. The reference page shows the scales.
+
 **How `pccd` stops waiting for clients.** Three ways were possible:
 
 - *Never block, and hand long answers to a child process* (chosen). Live lines go out without waiting,
