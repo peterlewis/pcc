@@ -82,6 +82,64 @@ test('a file that changed on the drive is not overwritten', async () => {
     assert.equal(app.bridge.text('config.txt'), theirs.replace('3000', '5000'));
 });
 
+/// A file of the drive as the browser hands it out to a page.
+const onDisk = (text) => {
+    const h = {
+        text, queryPermission: async () => 'granted', getFile: async () => ({ name: 'config.txt', arrayBuffer: async () => new TextEncoder().encode(h.text).buffer }),
+        createWritable: async () => { let next; return { write: async (b) => { next = new TextDecoder().decode(b); }, close: async () => { h.text = next; } }; },
+    };
+    return h;
+};
+test('the same without pccd, in the folder that the person picked', async () => {
+    const app = await config(FILE), fh = onDisk(FILE), theirs = FILE.replace('heartbeat', 'toggle');
+    app.adoptClockVolume({ name: 'config.txt', text: FILE, bytewise: false, fh, mtime: Date.now(), settings: null });
+    app.box((t) => t.replace('3000', '5000'));
+    fh.text = theirs;
+    await app.save();
+    assert.equal(fh.text, theirs);
+    assert.equal(app.state.cfgSaid, 'config.txt changed on the drive. Check the list, then save again.');
+    assert.deepEqual([list(app), app.state.colon], [[['page_ms', '3000', '5000', '']], 'toggle']);
+    pressOn(app, 'devbright', 'SOLID');
+    await app.save();
+    assert.equal(fh.text, theirs.replace('3000', '5000').replace('toggle', 'solid'));
+    assert.deepEqual([list(app), app.cfgEd.edited], [[], false]);
+    assert.deepEqual(sent(app, () => app.rv().onDisconnect()).filter((l) => /colon/.test(l)), [], 'the clock goes on as its file says');
+});
+
+for (const [route, fh] of [['through pccd', null], ['in the picked folder', onDisk(FILE)]]) test(`a SAVE ${route} finds a newer file: DISCONNECT goes back to that one`, async () => {
+    const app = await config(FILE), theirs = FILE + 'text = HOME\r\nMODE_TEXT = on\r\n';
+    if (fh) app.adoptClockVolume({ name: 'config.txt', text: FILE, bytewise: false, fh, mtime: Date.now(), settings: null });
+    app.box((t) => t.replace('3000', '5000'));
+    if (fh) fh.text = theirs; else app.bridge.drive['config.txt'] = theirs;
+    await app.save();
+    assert.match(app.state.cfgSaid, /changed on the drive/);
+    app.els.textInput = { value: 'HELLO' }; app.rv().onSendText();
+    assert.deepEqual(sent(app, () => app.rv().onDisconnect()).filter((l) => /text/i.test(l)), ['text = HOME']);
+});
+
+test('pccd stores the file, and has no room for a copy of the old one: the app says that', async () => {
+    const app = await config(FILE), drive = app.bridge.routes['/drive']; let backup = true;
+    app.bridge.routes['/drive'] = async (u, init) => (init.method === 'POST' ? Response.json({ ...await (await drive(u, init)).json(), backup }) : drive(u, init));
+    app.box((t) => t.replace('3000', '5000')); await app.save();
+    assert.equal(app.state.cfgSaid, 'Saved. The clock reads the file now.');
+    backup = false; app.box((t) => t.replace('5000', '4000')); await app.save();
+    assert.equal(app.state.cfgSaid, 'Saved. The clock reads the file now. No copy of the old file was kept.');
+    assert.match(app.bridge.text('config.txt'), /4000/);
+});
+
+test('a SAVE that ends after DISCONNECT changes the file, and nothing in the app', async () => {
+    const app = await config(FILE), drive = app.bridge.routes['/drive'];
+    app.bridge.routes['/drive'] = async (u, init) => { if (init.method === 'POST') await tick(60); return drive(u, init); };
+    app.box((t) => t.replace('3000', '5000'));
+    app.rv().onCfgSave();
+    await tick(20);
+    app.rv().onDisconnect();
+    const now = () => [app.cfgEd === app.appCfg, app.cfgEd.from, app.cfgEd.text, app._cfgRead, app.state.cfgSaid], was = now();
+    await until(() => !app._cfgSaving, 'the file is stored');
+    assert.equal(app.bridge.text('config.txt'), FILE.replace('3000', '5000'));
+    assert.deepEqual([was[0], now()], [true, was]);
+});
+
 test('SEND sends every line of the list, and counts what went out', async () => {
     // A short file does not name MOON. That says nothing about the firmware.
     const app = await config('MODE_ISO8601_STD = on\r\n');

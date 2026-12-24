@@ -1,5 +1,5 @@
 // clock-commands.js: the serial lines that a control on the page stands for. No page and no clock in here.
-import { POWER_ON, effective, plainText } from './clock-settings.js?v=3';
+import { POWER_ON, effective, plainText } from './clock-settings.js?v=4';
 
 const TOLERANCES = { tol1: 'Tolerance_time_1ms', tol10: 'Tolerance_time_10ms', tol100: 'Tolerance_time_100ms' };
 

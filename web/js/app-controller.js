@@ -7,14 +7,14 @@ import * as ASTRO from './astro-fw.js?v=91';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=9';
 import { prepReview, drawReview, tAtX } from './review.js?v=5';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=14';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=15';
 import { groundPoint } from './satpass.js?v=4';
-import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
-import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=3';
-import { SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=3';
+import { DEFAULT_CONFIG, configToState } from './default-config.js?v=13';
+import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=4';
+import { SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=4';
 import { ownZone, zoneAt } from './zones.js?v=1';
 import { driftFit, filled, fixKind, fixName, lasted, lockState, num, pulses, reach, tiny } from './readings.js?v=3';
-import { SettingsEditor, valueText } from './settings-editor.js?v=4';
+import { SettingsEditor, valueText } from './settings-editor.js?v=5';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 import { horizon } from './horizon.js?v=1';
@@ -39,6 +39,12 @@ function* recordedSats(rows) {
 const entry = (k, v, st = v === '—' ? 'absent' : '') => ({ k, v, st });
 /// What the light sensor of the clock read last ($PMBRIT, once a second), or null when it has not said so for three seconds.
 const lightOf = (S, now) => (S.bright && now - S.bright.at < 3000 ? S.bright : null);
+/// The second of the day (UTC) that began with a pulse of the receiver, when a line of the clock tells of one, or null.
+/// $PMTXTS tells of each pulse. A time line stands for one with a fix only: without it the receiver gives none.
+const pulseOf = (line) => {
+  const m = /^\$(?:G.RMC,(\d\d)(\d\d)(\d\d)[^,]*,A,|PMTXTS,\d+,(\d+),)/.exec(line);
+  return !m ? null : m[4] ? +m[4] % 86400 : +m[1] * 3600 + +m[2] * 60 + +m[3];
+};
 /// '1 row', '2 rows'.
 const many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 /// `map` holds a list for each key: this adds one.
@@ -137,7 +143,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=110'), import('./charts.js?v=117'), import('./realdev.js?v=134'), import('./emu-driver.js?v=53'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=111'), import('./charts.js?v=117'), import('./realdev.js?v=135'), import('./emu-driver.js?v=54'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -433,16 +439,17 @@ class Component extends DcLite {
     const S = this.session && this.session.S;
     if (!S || !S.connected || !S.real || this._reviewing) return;   // REVIEW's S is the replayed past, not this sky
     const m2a = (m) => [...m.entries()];
+    const paint = !!this.pccdRecorder();
     const payload = {
       v: 1, savedAt: Date.now(), obs: S.obs ? { lat: S.obs.lat, lon: S.obs.lon } : null,
       trails: m2a(S.trails), gtrails: m2a(S.gtrails),
       // With a pccd archive on the bridge host, that is the system of record — this store becomes a
       // paint cache for instant reload, so the bulky series keep only a short tail. Web Serial (no
       // daemon) keeps the full depth: nothing else records it.
-      cn0: [...S.cn0Hist.entries()].map(([k, h]) => [k, h.slice(this.state.bridgeInfo && this.state.bridgeInfo.history ? -120 : -600)]),
-      posHist: (this.state.bridgeInfo && this.state.bridgeInfo.history) ? S.posHist.slice(-600) : S.posHist,
-      dopHist: (this.state.bridgeInfo && this.state.bridgeInfo.history) ? S.dopHist.slice(-600) : S.dopHist,
-      fixHist: (this.state.bridgeInfo && this.state.bridgeInfo.history) ? S.fixHist.slice(-600) : S.fixHist,
+      cn0: [...S.cn0Hist.entries()].map(([k, h]) => [k, h.slice(paint ? -120 : -600)]),
+      posHist: paint ? S.posHist.slice(-600) : S.posHist,
+      dopHist: paint ? S.dopHist.slice(-600) : S.dopHist,
+      fixHist: paint ? S.fixHist.slice(-600) : S.fixHist,
     };
     try { localStorage.setItem(this.SKY_HIST, JSON.stringify(payload)); }
     catch (e) {
@@ -596,16 +603,11 @@ class Component extends DcLite {
         if (!it || typeof it !== 'object' || this._fedNmea.has(it)) continue;
         this._fedNmea.add(it);
         if (it.dir !== 'rx' || it.err || typeof it.text !== 'string' || it.text[0] !== '$') continue;
+        // The line names the second that has begun, so its pulse comes first: after the line, it would begin the next one.
+        // One pulse for each second, though several lines name it.
+        const sec = pulseOf(it.text);
+        if (sec !== null && sec !== this._lastPpsSec) { this._lastPpsSec = sec; this.emu.pulsePps(Date.now() - it.t); }
         this.emu.feedLine(it.text);
-        // Pulse PPS at MOST once per GPS second. The Mk IV emits SEVERAL RMC talkers per second
-        // (GPRMC + GNRMC …); pulsing on each resets the firmware's sub-second before it can climb past
-        // the .900 boundary that STAGES the next display — so the whole second freezes while the ms
-        // loop keeps running, even though currentTime still tracks from RMC (why it looked like it
-        // worked). Key the pulse on the fix's SECOND so multi-talker bursts collapse to one pulse.
-        let ppsSec = null, m = it.text.match(/RMC,\d{4}(\d{2})/);
-        if (m) ppsSec = m[1];
-        else if (/PMTXTS/.test(it.text)) { m = it.text.match(/PMTXTS,\d+,(\d+)/); if (m) ppsSec = String(+m[1] % 60).padStart(2, '0'); }
-        if (ppsSec !== null && ppsSec !== this._lastPpsSec) { this._lastPpsSec = ppsSec; this.emu.pulsePps(); }
       }
       // The observer is where the clock's own fix is. Only a real move counts (0.0001 degree, about 10 m).
       const F = this.session.S.fix, at = this.here;
@@ -825,22 +827,25 @@ class Component extends DcLite {
     ed.text = ed.wanted; this.fillCfgEditor();         // the box shows what goes into the file
     const text = ed.text, was = this._cfgRead, viaBridge = !this.cfgHandle;
     try {
-      const version = viaBridge ? await this.realdev.writeConfigBridge(text, was) : (await this.realdev.writeConfigFile(this.cfgHandle, text, was), null);
+      const { version, backup } = viaBridge ? await this.realdev.writeConfigBridge(text, was) : await this.realdev.writeConfigFile(this.cfgHandle, text, was);
       log(`[config] wrote ${st.cfgName} (${toBytes(text, was.bytewise).length} bytes) to the CLOCK drive` + (viaBridge ? ' via pccd' : ''));
       if (this.cfgEd !== ed) return;                   // DISCONNECT, meanwhile
       this._cfgRead = { ...was, text, version };
-      ed.saved(text, this.menuOver(text, Date.now(), was.text));
+      const menu = this.menuOver(text, Date.now(), was.text);
+      ed.saved(text, menu);
+      this.realdev.settingsRead(readSettings(running(text, menu)));      // DISCONNECT goes back to these
       this.fillCfgEditor();
       this.runSettings();
-      this.setState({ cfgSaid: 'Saved. The clock reads the file now.' });
+      this.setState({ cfgSaid: 'Saved. The clock reads the file now.' + (backup === false ? ' No copy of the old file was kept.' : '') });
     } catch (e) {
       log('config write failed: ' + ((e && e.message) || e), true);
       this.setState({ cfgSaid: 'Not saved: ' + ((e && e.message) || e) });
       if (e && e.changed && this.cfgEd === ed) {
         if (viaBridge) await this.readClockDrive('auto');
         else {
-          this._cfgRead = await this.realdev.readFile(this.cfgHandle);
-          ed.load(this._cfgRead.text, 'clock', this.menuOver(this._cfgRead.text, Date.now(), was.text), true);
+          const now = this._cfgRead = await this.realdev.readFile(this.cfgHandle), menu = this.menuOver(now.text, Date.now(), was.text);
+          ed.load(now.text, 'clock', menu, true);
+          this.realdev.settingsRead(readSettings(running(now.text, menu)));
           this.fillCfgEditor(); this.runSettings();
         }
         this.setState({ cfgSaid: 'config.txt changed on the drive. Check the list, then save again.' });
@@ -3021,6 +3026,7 @@ class Component extends DcLite {
     this._connecting = true;
     try {
       await this.realdev.connect({ quiet });
+      this.restoreSkyHistory();               // before the first line: a history that has begun is not filled
       clearTimeout(this._retry);
       const back = this.state.linkLost === 'lost';
       if (this.state.linkLost) this.setState({ linkLost: null });
@@ -3028,11 +3034,8 @@ class Component extends DcLite {
       else if (this.session.S.real) this.editClock(back);
       if (!this.session.S.real) return;       // gone again, or left, while this waited
       try { localStorage.setItem('pcc.realDeviceSeen', '1'); } catch (e) { /* private mode */ }
-      this.restoreSkyHistory();
       this.setState({});
-      // config.txt by itself: through pccd when it sees the drive, else a remembered handle whose permission
-      // still holds. Deferred a beat so the connect's own log lines land first.
-      setTimeout(() => this.readClockDrive('auto'), 400);
+      this.readWhenThere();
       if (!this.state.bridgeInfo && this.realdev.transport() === 'bridge') this.askPccd();   // pccd started after the page: its drive now, not at the next question
     } catch (e) {
       if (quiet || (e && e.left)) return;   // the clock is not back yet, or nobody waits for it any more
@@ -3439,14 +3442,28 @@ class Component extends DcLite {
   // pccd's flight recorder is behind this connection (bridge transport, recorder on): the browser log
   // pauses so the daemon's archive is the one record.
   pccdRecords() {
-    const S = this.session && this.session.S, bi = this.state.bridgeInfo;
-    return !!(S && S.real && S.connected && bi && bi.history && this.realdev && this.realdev.transport && this.realdev.transport() === 'bridge');
+    const S = this.session && this.session.S;
+    return !!(S && S.real && S.connected && this.pccdRecorder() && this.realdev && this.realdev.transport && this.realdev.transport() === 'bridge');
+  }
+  // What pccd has recorded, while it can write. When it cannot (a full disk), /health says why, and this browser records.
+  pccdRecorder() {
+    const bi = this.state.bridgeInfo;
+    return (bi && !bi.history_error && bi.history) || null;
   }
   // `key = value` lines a config.txt actually sets (comments and blanks skipped) — the CONFIG tile's count.
   cfgKeyCount(text) {
     let n = 0;
     for (const raw of String(text || '').split(/\r?\n/)) { const l = raw.trim(); if (l && l[0] !== '#' && l[0] !== ';' && l.includes('=')) n++; }
     return n;
+  }
+  /// The clock's own settings, by themselves: through pccd, else from the folder that the browser remembers. After a restart
+  /// of the clock its drive comes some seconds after its port, so the app looks again, less and less often, for 100 seconds.
+  readWhenThere(wait = 400) {
+    clearTimeout(this._driveTimer);
+    this._driveTimer = setTimeout(async () => {
+      await this.readClockDrive('auto');
+      if (this.cfgEd.from === 'unread' && this.appMode() === 'connected' && wait < 30000) this.readWhenThere(wait * 2);
+    }, wait);
   }
   async readClockDrive(mode) {
     const here = () => !!(this.session && this.session.S.real);      // the drive of the clock that the app is with
@@ -4135,14 +4152,14 @@ class Component extends DcLite {
   // panel both read this.
   // The browser keeps the record: its log is on and no pccd recorder sits behind this connection.
   browserRecords() {
-    const tl = this.telemetryLog, bi = this.state.bridgeInfo;
+    const tl = this.telemetryLog;
     if (!tl || !tl.enabled) return false;
-    return !(bi && bi.history && this.realdev && this.realdev.transport && this.realdev.transport() === 'bridge');
+    return !(this.pccdRecorder() && this.realdev && this.realdev.transport && this.realdev.transport() === 'bridge');
   }
   recorderState() {
-    const bi = this.state.bridgeInfo, tl = this.telemetryLog;
-    if (bi && bi.history) {
-      const on = !!bi.serial_open;
+    const tl = this.telemetryLog;
+    if (this.pccdRecorder()) {
+      const on = !!this.state.bridgeInfo.serial_open;
       return { kind: 'pccd', on, lamp: on ? 'REC · pccd' : 'NOT RECORDING' };
     }
     const on = !!(tl && tl.recording);
@@ -4180,14 +4197,15 @@ class Component extends DcLite {
           file('CHRONY', 'As in refclocks.log of chrony', '', false, () => this.pccdDownload('series=timing&format=chrony' + whole)),
         ] };
     }
-    const s = this._telStats, si = s && s.stream, kept = tl ? tl.retention : 31536000, ps = tl && tl.persistence;
+    const s = this._telStats, si = s && s.stream, kept = tl ? tl.retention : 31536000;
+    const note = bi && bi.history_error ? `pccd cannot write its recording: ${bi.history_error}.` : tl && tl.persistence === 'evictable' ? 'The browser can delete this log when the disk is full.' : '';
     return { ...out,
       recRows: [entry('Source', 'This browser' + (s && s.bytes ? ', ' + this.fmtBytes(s.bytes) : '')), entry('Every line', si ? reach((si.to - si.from) / 1000) + ' of 24 h' : '—'), entry('Summary', s && s.days ? (kept < 3650 * 86400 ? `${s.days} of ${many(Math.round(kept / 86400), 'day')}` : many(s.days, 'day')) : '—')],
       recItems: [
         file('NMEA', 'Every line of the last 24 h, as received', '', !si, async () => this.dlBlob('pcc-stream-' + new Date().toISOString().slice(0, 13) + '.nmea', await tl.nmeaBlob())),
         file('SUMMARY CSV', 'One row for each minute', '', !(s && s.days), () => this.exportMinuteCsv()),
       ],
-      recNote: ps === 'evictable' ? 'The browser can delete this log when the disk is full.' : '', recNoteOn: ps === 'evictable',
+      recNote: note, recNoteOn: !!note,
       telOn: !!(tl && tl.enabled), onTelLog: () => { if (tl) { tl.setEnabled(!tl.enabled); this.setState({}); } },
       telRetVal: String(kept), onTelRet: (e) => { if (tl) tl.setRetention(+e.target.value).then(() => this.refreshTelStats()); },
       telClearOff: !(s && (si || s.days)),
@@ -4484,19 +4502,17 @@ class Component extends DcLite {
       if (k >= 0) { const from = run[k].t - SEED_MS; lines = run.filter((it) => rx(it) && it.t > from); }
     }
     emu.setLive(true);
-    let cur = lines[0].t, sec = null;
-    emu.applyConfig(this.cfgEd.runningText, Math.floor(cur / 1000));   // the settings and the mode of the live face
+    let cur = Math.floor(lines[0].t / 1000) * 1000, sec = null;
+    emu.applyConfig(this.cfgEd.runningText, cur / 1000);               // the settings and the mode of the live face
     const mode = this.emu.state().mode;
     for (let g = 0; emu.state().mode !== mode && g < 40; g++) emu.button1();
     emu.reported(this.selfReport(S, endMs));
     const run = (to) => { while (cur < to) { const d = Math.min(250, to - cur); emu.tick(d); cur += d; } };
     for (const it of lines) {
-      let m = it.text.match(/RMC,\d{4}(\d{2})/), s = null, edge = null;
-      if (m) { s = +m[1]; for (let k = Math.floor(it.t / 1000), n = 0; n < 3; k--, n++) if (k % 60 === s) { edge = k * 1000; break; } }
-      else if ((m = it.text.match(/PMTXTS,\d+,(\d+)/))) { s = +m[1] % 60; edge = +m[1] * 1000; }
+      const s = pulseOf(it.text), at = Math.floor(it.t / 1000);
       if (s !== null && s !== sec) {
         sec = s;
-        run(edge != null && edge <= it.t && it.t - edge < 1000 ? edge : it.t);
+        run(at % 86400 === s ? at * 1000 : it.t);
         emu.pulsePps();
       }
       run(it.t);

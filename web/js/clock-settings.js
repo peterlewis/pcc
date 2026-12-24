@@ -202,6 +202,46 @@ export function setLines(text, pairs) {
     return lines.join('\n');
 }
 
+/// Two edits of one text, put together: `mine` and `theirs` are both `was` after an edit. A line that one of them added is
+/// in the answer, and a line that one of them took out is gone. A setting's line is the same line whatever its value, and
+/// a setting that `mine` changed counts, for every other one `theirs` does. The line ends are those of `theirs`.
+export function merge(was, mine, theirs) {
+    const lines = (t) => t.split('\n').map((raw) => {
+        const text = raw.replace(/\r$/, ''), m = /^ *(\w+) *=/.exec(text);
+        return { raw, text, key: !!m, id: m ? '=' + m[1].toLowerCase() : text };
+    });
+    const W = lines(was), M = lines(mine), T = lines(theirs), m = beside(W, M), t = beside(W, T), out = [];
+    const ids = (list) => new Set(list.filter(Boolean).map((l) => l.id)), id = (key) => '=' + key.toLowerCase();
+    const edits = changes(was, mine), here = new Set(edits.map((c) => id(c.key))), own = ids(M), all = ids([...M, ...T]);
+    const old = ids(W), stays = ids(t.kept), fresh = ids(t.added.flat());
+    for (let i = 0; i <= W.length; i++) {
+        out.push(...t.added[i].filter((l) => !here.has(l.id)));
+        // What both added stands once. A setting that only moved here goes the way that it went there.
+        out.push(...m.added[i].filter((l) => !l.text || here.has(l.id) || (l.key && old.has(l.id) ? stays.has(l.id) : !fresh.has(l.id))));
+        const a = m.kept[i], b = t.kept[i];
+        if (a && b) out.push(a.text === W[i].text || b.text !== W[i].text ? b : a);
+        else if (a && here.has(a.id)) out.push(a);
+    }
+    const end = (T.length > 1 ? theirs : mine).includes('\r\n') ? '\r' : '', last = T[T.length - 1];
+    const text = out.map((l, i) => (i === out.length - 1 ? l.text : T.includes(l) && l !== last ? l.raw : l.text + end)).join('\n');
+    // ISO 8601 can be on without a line, when no other mode is: nobody wrote that, so it becomes no line here.
+    const want = new Map(readSettings(theirs));
+    for (const { key, to } of edits) if (to != null && own.has(id(key))) want.set(key.toLowerCase(), { key, value: to }); else want.delete(key.toLowerCase());
+    return setLines(text, changes(text, want).filter((c) => c.to == null || all.has(id(c.key))).map((c) => [c.key, c.to]));
+}
+// The lines of `now` beside those of `was`, by the longest run that both have: `kept[i]` is old line i as it is now (none:
+// it was taken out), `added[i]` are the new lines before it.
+function beside(was, now) {
+    const n = was.length, m = now.length, run = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1)), kept = [], added = Array.from({ length: n + 1 }, () => []);
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) run[i][j] = was[i].id === now[j].id ? run[i + 1][j + 1] + 1 : Math.max(run[i + 1][j], run[i][j + 1]);
+    for (let i = 0, j = 0; i < n || j < m;) {
+        if (i < n && j < m && was[i].id === now[j].id) kept[i++] = now[j++];
+        else if (j < m && (i === n || run[i][j + 1] >= run[i + 1][j])) added[i].push(now[j++]);
+        else i++;
+    }
+    return { kept, added };
+}
+
 /// config.txt as the clock runs it: the file, with the choices of the clock's own menu that stand
 /// (settings-bin.js, menuToConfigLines) laid over it.
 export function running(text, menuLines = []) { return setLines(text, menuLines); }

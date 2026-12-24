@@ -3,7 +3,7 @@
 // Three things are kept apart: what the clock runs (its file, the choices of its own menu that stand, and
 // what this app has sent), what the file on its drive holds, and the text in the editor. SEND is the
 // difference to the first, SAVE the difference to the second. No page and no clock in here.
-import { changes, commandsFor, effective, isSetting, meaning, readSettings, running, setLines, showable, withEnds } from './clock-settings.js?v=3';
+import { changes, commandsFor, effective, isSetting, meaning, merge, readSettings, running, setLines, showable, withEnds } from './clock-settings.js?v=4';
 
 // Shown for a moment, or asked for by the app itself: these come and go without being the clock's settings.
 const PASSING = /^(text|countdown_to|mode_(text|countdown|standby|satview|displaytest|vbat|ttff|firmware_crc|debug_\w+)|nmea|pps|brightness_report)$/;
@@ -14,12 +14,10 @@ export class SettingsEditor {
 
     /// Start from a text. `from` is 'clock' (its config.txt; `menuLines` are the choices of its menu that
     /// stand), 'app' (what the emulator runs) or 'unread' (a clock whose settings are not known: the text is
-    /// only a form to fill in). With `keep` this is the same visit going on: what was sent still runs, and
-    /// settings that were edited since `base` go onto the new text. A text with other edits (a comment) stays whole.
+    /// only a form to fill in). With `keep` this is the same visit going on: what was sent still runs, and what was
+    /// edited since `base` goes onto the new text, line by line.
     load(text, from = 'clock', menuLines = [], keep = false, base = this._file ?? this._start) {
         const before = this._file, edited = keep && this.text !== base;
-        const lines = edited ? changes(base, this.text).map((e) => [e.key, e.to]) : [];
-        const whole = edited && before != null && setLines(base, lines) !== this.text;
         if (!keep) this._sent = new Map();
         this.from = from;
         this._menu = menuLines;
@@ -33,7 +31,8 @@ export class SettingsEditor {
             put(this._runs, s.key, s.value);
             if (before == null) start = lay(start, s.key, s.value);
         }
-        if (!whole) this.text = setLines(start, lines);
+        if (!edited) this.text = start;
+        else if (start !== base) this.text = merge(base, this.text, start);
     }
 
     /// SAVE stored `text`, and the clock reads it at once. `menuLines`: the choices of its menu that stand then. What was

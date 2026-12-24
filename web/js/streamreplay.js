@@ -15,7 +15,7 @@
 // drag) feeds only the new lines. Hours are fetched once and cached; a newer seek supersedes an older
 // one mid-feed.
 
-import { createRealDevice } from './realdev.js?v=134';
+import { createRealDevice } from './realdev.js?v=135';
 import { noPulses } from './ppsts.js?v=19';
 
 export const WINDOW_S = 2700;      // 45 min before the playhead

@@ -108,9 +108,9 @@ export function second(t, { lat = 51.4779, lon = -0.0015, fix = true, seq = t % 
     const at = fix ? `${dm(lat, 2)},${lat < 0 ? 'S' : 'N'},${dm(lon, 3)},${lon < 0 ? 'W' : 'E'}` : ',,,';
     const ticks = Math.round(ns / 12.5), subms = ticks < 0 ? 999 : 0, systick = ticks < 0 ? -ticks : 79999 - ticks;
     return [
+        ...(fix || flags & 2 ? [frame(`PMTXTS,${seq},${t},${subms},${systick},79999,${calerr},${sincecal},${temp},${flags}`)] : []),
         frame(`GNRMC,${hms},${fix ? 'A' : 'V'},${at},0.00,0.00,${dmy},,,${fix ? 'A' : 'N'}`),
         frame(`GNGGA,${hms},${at},${fix ? 1 : 0},${String(fix ? sats : 0).padStart(2, '0')},${fix ? '0.90' : '25.5'},${fix ? '46.0,M,45.5,M' : ',,,'},,`),
-        ...(fix || flags & 2 ? [frame(`PMTXTS,${seq},${t},${subms},${systick},79999,${calerr},${sincecal},${temp},${flags}`)] : []),
     ];
 }
 /// Seconds of a clock, one after the other, each drawn by the app. `seq`: its count of pulses in the first one. Returns the next second.

@@ -10,7 +10,7 @@ import factory from '../emu/clock-fw.mjs?v=17';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
 import { Pulses, cycles, temperature } from './crystals.js?v=2';
 import { createSatTracker } from './sat-tracker.js?v=5';
-import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=3';
+import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=4';
 import { ownZone } from './zones.js?v=1';
 
 const SEG = [0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f]; // 0-9 seven-seg
@@ -184,8 +184,8 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // `sent` for the session, as [second, line].
   let gps, pulses, sent = [];
   let due = 0, seen = 0;       // how far its time should be by now, and the computer's time at the last frame (ms)
-  // The picture of a connected clock: did its last second begin with a pulse, and for how long has it waited for the next one?
-  let pulsed = false, held = 0, fresh = false;      // fresh: a pulse since the last frame
+  // The picture of a connected clock: did its last second begin with a pulse, and how much time has passed that it has not gone through?
+  let pulsed = false, held = 0, since = Infinity;      // since: at most this much (ms) has passed since the last pulse, if one came since the last frame
   let bootMs = 1e9;   // ms since (re)boot; huge => already revealed (first paint isn't a "reboot")
 
   // The satellites that are up are the real ones, from CelesTrak's orbits.
@@ -344,24 +344,24 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   }
 
   return {
-    // One frame, `dtMs` after the last. A clock on the wire (live) brings its own seconds; the simulated one goes on
-    // with its receiver, and catches up when the page slept (a tab in the background, a computer that was off): an hour
-    // at most, a minute of it in each frame.
+    // One frame, `dtMs` after the last. The page can sleep between two (a tab in the background, a computer that was off,
+    // when `dtMs` may not count it), and both clocks catch up: the simulated one goes on with its receiver, an hour at most
+    // and a minute of it in each frame, the picture of a clock on the wire (live) an hour in each frame.
     tick(dtMs) {
       if (!(dtMs > 0)) return;
+      const now = Date.now(), passed = now - seen > dtMs + 1500 ? now - seen : dtMs;
+      seen = now;
       if (state.live) {
         // The pulse ends the clock's second, and the line that tells of it comes some milliseconds later. The picture
         // waits for it at .999. Without one it goes on after 150 ms, and makes up for them.
-        // A slow page draws seldom: a second at most since a pulse, else what has passed, up to a minute.
-        let n = held + Math.round(Math.min(dtMs, fresh ? 1000 : 60e3));
-        for (held = 0, fresh = false; n > 0; n--) {
-          if (pulsed && E.subms() === 999) { if (n <= 150) { held = n; break; } pulsed = false; }
+        let n = held + Math.round(Math.min(passed, since));
+        for (held = Math.max(0, n - 3600e3), n -= held, since = Infinity; n > 0; n--) {
+          if (pulsed && E.subms() === 999) { if (held + n <= 150) { held = n; break; } pulsed = false; }
           E.tick(); drain();
         }
       }
       else {
-        const now = Date.now(), passed = now - seen; seen = now;
-        due += passed > dtMs + 1500 ? passed : dtMs;
+        due += passed;
         if (due - gps.time > 3600e3) gps.jump(due - 3600e3);
         for (let n = Math.min(Math.floor(due - gps.time), 60e3); n > 0; n--) if (!gps.tick()) { E.tick(); drain(); }
       }
@@ -383,7 +383,8 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // is the elegant half of "one renderer": swap the virtual GPS for the real serial stream. ---
     setLive(on) { if (state.live === !!on) return; state.live = !!on; applyTz(); if (on) { told = {}; tell(); } },   // the virtual GPS stops; the zone is no longer that of a place set by hand
     feedLine(nmea) { if (nmea) { E.feedNmea(nmea); drain(); } },   // one raw $Gx sentence from the device
-    pulsePps() { E.pps(); drain(); tell(); pulsed = fresh = true; held = 0; },                              // one PPS edge (from $PMTXTS or the RMC second)
+    // One pulse, as a line of the clock told of it `ago` ms before now. (A page that draws seldom comes to it up to a second late.)
+    pulsePps(ago = 0) { E.pps(); drain(); tell(); pulsed = true; held = 0; since = Math.max(1000, ago); },
     reported(what) { told = what; },                               // see tell(): from the next pulse on
     frame,
     // Boot reveal 0..1: the display comes up BLANK (all LEDs at the off/ghost floor) for a beat,

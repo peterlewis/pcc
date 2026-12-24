@@ -11,7 +11,7 @@
 // retemplate() lays any config.txt onto it: that file's settings, this file's layout and comments.
 //
 // Keys use the CURRENT firmware spellings (e.g. MODE_SOLAR, not the older MODE_SUNDIAL).
-import { POWER_ON, brightnessOf, meaning, readSettings } from './clock-settings.js?v=3';
+import { POWER_ON, brightnessOf, meaning, readSettings } from './clock-settings.js?v=4';
 
 export const DEFAULT_CONFIG = `# =============================================================================
 # Precision Clock Mk IV: config.txt

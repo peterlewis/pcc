@@ -2,7 +2,7 @@
 process.env.TZ = 'Europe/London';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { run, startApp } from './app.mjs';
+import { run, second, setTime, startApp } from './app.mjs';
 import { control, pressOn } from './markup.mjs';
 import { tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
@@ -115,6 +115,26 @@ test('SIMULATE while the app waits for the clock: a simulation with the settings
     assert.deepEqual([app.state.colon, list(app), sent(app)], ['heartbeat', [], []]);
 });
 
+test('a try that breaks off before the first pulse does not end the visit', async () => {
+    const app = await start();
+    pressOn(app, 'devbright', 'SOLID'); sent(app);
+    app.bridge.drop();
+    await until(() => app.session.S.real, 'connected, and the clock has said nothing yet');
+    app.bridge.drop();
+    await until(() => app.state.linkLost === 'lost', 'gone again');
+    await back(app);
+    assert.deepEqual([list(app), app.state.colon], [[['colon_mode', 'solid', 'save']], 'solid'], 'the clock has it still');
+});
+
+test('the clock comes back without GPS: the app waits three seconds for a pulse, and no longer', async (t) => {
+    const app = await start();
+    pressOn(app, 'devbright', 'SOLID'); sent(app);
+    app.bridge.drop(); app._cfgRead = null;
+    let now = Math.floor(Date.now() / 1000), i = 0; t.after(() => setTime(null));
+    await until(() => { setTime(now * 1000 + (i++ % 5) * 200); if (i % 5 === 0) { now++; run(app, 1, { from: now, fix: false }); } return app.appMode() === 'connected' && !app._connecting && app._cfgRead; }, 'the app goes on without a pulse');
+    assert.deepEqual(list(app), [['colon_mode', 'solid', 'both']], 'it may have started again, so this is an edit');
+});
+
 test('DISCONNECT and SIMULATE stop an attempt that is on its way', async () => {
     for (const click of ['onDisconnect', 'onConnect']) {              // onConnect: SIMULATE
         const app = await start();
@@ -152,3 +172,58 @@ test('the drive is read for a clock that is there, and for nothing else', async 
         assert.deepEqual([picked, app.cfgEd === app.appCfg, app.cfgEd.from, app._cfgRead], [0, true, 'app', null], mode);
     }
 });
+
+for (const [name, seq] of [['ran on', null], ['started again', 3]])
+    test(`the clock ${name}: the sky and the positions of the hours before are there again`, async () => {
+        const app = await start(), S = app.session.S, held = () => [S.posHist.length, S.dopHist.length, S.fixHist.length];
+        run(app, 120, { from: Math.floor(Date.now() / 1000) - 130 });
+        app.saveSkyHistory();
+        const had = held();
+        app.bridge.drop();
+        assert.deepEqual(held(), [0, 0, 0]);
+        // The lines of the receiver come before the pulse that says if it ran on.
+        let i = 0, t = Math.floor(Date.now() / 1000);
+        await until(() => { if (i++ % 5 === 0) for (const l of second(t++, seq == null ? {} : { seq: seq + i / 5 })) if (i > 40 || !/PMTXTS/.test(l)) app.bridge.line(l); return app.appMode() === 'connected' && !app._connecting; }, 'the app is with the clock again');
+        run(app, 2, { from: t, ...(seq == null ? {} : { seq: seq + 1000 }) });
+        held().forEach((n, i) => assert.ok(n > had[i], `${n} points, and ${had[i]} before`));
+    });
+
+test('DISCONNECT leaves a text that was saved', async () => {
+    const app = await start();
+    say(app, 'HELLO');
+    app.setState({ cfgWrite: true });
+    const ed = app.cfgEd; ed.edit(ed.wanted.replace(/^MODE_TEXT\s*=.*$/m, 'MODE_TEXT = on').replace(/^text\s*=.*$/m, 'text = HELLO'));
+    await app.saveSettings();
+    assert.match(app.bridge.text('config.txt'), /^MODE_TEXT = on$/m);
+    sent(app);
+    app.rv().onDisconnect(); await tick(20);
+    for (const l of sent(app).filter((l) => /text/i.test(l))) assert.equal(l, 'text = HELLO', 'the clock goes on as its file says');
+});
+
+test('the drive appears after the connection: its file is read then, without a click', async () => {
+    const app = await startApp({ files }), route = app.bridge.routes['/drive'];
+    app.bridge.routes['/drive'] = () => new Response('', { status: 404 });
+    await until(() => app.appMode() === 'connected', 'the clock connects');
+    await tick(600);                                 // the app looks 0.4 s after the connection
+    assert.equal(app.cfgEd.from, 'unread');
+    app.bridge.routes['/drive'] = route;
+    await until(() => app.cfgEd.from === 'clock', 'the file is read');
+});
+
+for (const waiting of [0, 1, 120])
+    test(`the computer slept for eight hours, and ${waiting} s of lines were waiting for the page: the visit goes on`, async (t) => {
+        let now = Date.UTC(2026, 11, 20, 12) / 1000;
+        setTime(now * 1000); t.after(() => setTime(null));
+        const app = await startApp({ files }), count = 500000 - now, hear = (s) => { for (const l of second(s, { seq: count + s })) app.bridge.line(l); app.frame(100); };
+        await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects');
+        for (let i = 0; i < 5; i++, now++) { setTime(now * 1000 + 20); hear(now); }
+        say(app, 'HELLO'); pressOn(app, 'devbright', 'SOLID');
+        const slept = now; now += 8 * 3600; setTime(now * 1000 + 300);
+        for (let i = 0; i < waiting; i++) hear(slept + i);           // the browser hands these over when it wakes up
+        app.bridge.drop(); app._cfgRead = null;
+        let i = 0;
+        await until(() => { if (i++ % 100 === 0) { now++; setTime(now * 1000 + 20); hear(now); } return app.appMode() === 'connected' && app._cfgRead && !app._connecting; }, 'the app is with the clock again');
+        assert.deepEqual(list(app), [['colon_mode', 'solid', 'save']], 'the clock has it already');
+        sent(app); app.rv().onDisconnect(); await tick(30);
+        assert.deepEqual(sent(app).filter((l) => /text/i.test(l)), ['mode_text = disabled']);
+    });

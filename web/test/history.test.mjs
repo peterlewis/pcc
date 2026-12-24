@@ -111,6 +111,21 @@ test('each part of the window counts as long as it lasted, whether or not the pa
     assert.ok(Math.abs(cep - (5 - mean)) < 0.2, `half of the time within ${cep}`);
 });
 
+test('the recording says "no fix" for minutes without a position, and never beside one', async (t) => {
+    const app = await connected(t), hole = [NOW - 3 * HOUR, NOW - 2 * HOUR], full = recorder(), out = (at) => at >= hole[0] && at < hole[1];
+    // Each minute's row has the state at its end: one inside the good hours says no fix as well.
+    app.bridge.routes['/history'] = async (u) => {
+        const series = u.searchParams.get('series'), [head, ...rows] = (await full(u).text()).trim().split('\n');
+        return new Response([head, ...rows.filter((r) => series !== 'pos' || !out(+r.split(',')[0])).map((r) => { const f = r.split(','), at = +f[0]; if (series === 'sky' && (out(at) || at % 1800 < 60)) f[1] = 0; return f.join(','); }), ''].join('\n'));
+    };
+    app.setPosWindow(6 * HOUR);
+    await until(() => { app.onTickStats(); return app._archHist && app._archHist.win === 6 * HOUR; });
+    const { fixHist } = app._archHist, none = fixHist.filter((p) => p.type === 0).map((p) => p.t);
+    assert.ok(none.length >= 57 && none.length <= 60, none.length + ' minutes without a fix');
+    assert.ok(none.every(out), 'only there');
+    assert.ok(fixHist.every((p, i) => !i || p.t >= fixHist[i - 1].t));
+});
+
 test('a clock without a fix: nothing is worked out for a place that nobody knows', async (t) => {
     const app = await connected(t);
     app.bridge.routes['/history'] = () => new Response('t\n');

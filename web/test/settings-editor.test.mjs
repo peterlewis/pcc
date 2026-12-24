@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeBridge } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
-import { setLines } from '../js/clock-settings.js';
+import { changes, readSettings, setLines } from '../js/clock-settings.js';
 import { SettingsEditor, valueText } from '../js/settings-editor.js';
 import { BridgeClock } from '../js/serial.js';
 
@@ -150,12 +150,60 @@ test('a file that changed on the drive gets the edited settings, and keeps its o
     ed.load(theirs, 'clock', [], true);
     assert.equal(ed.text, theirs.replace('page_ms = 3000', 'page_ms = 5000'));
     assert.deepEqual(short(ed.fileRows()), ['page_ms: 3000 > 5000']);
-    // With other edits too (a comment), the text stays whole, and the list shows what that would undo.
+    // With a comment of its own too, and the file changes once more.
     ed.edit('# the shelf\r\n' + ed.text);
-    const mine = ed.text;
     ed.load(FILE, 'clock', [], true);
-    assert.equal(ed.text, mine);
-    assert.deepEqual(short(ed.fileRows()).sort(), ['colon_mode: solid > toggle', 'page_ms: 3000 > 5000']);
+    assert.equal(ed.text, '# the shelf\r\n' + FILE.replace('page_ms = 3000', 'page_ms = 5000'));
+    assert.deepEqual(short(ed.fileRows()), ['page_ms: 3000 > 5000']);
+});
+
+test('a comment is typed while somebody else changes the file: both edits stay', () => {
+    const after = (mine, theirs, base = FILE) => { const ed = new SettingsEditor(); ed.load(base); ed.edit(mine); ed.load(theirs, 'clock', [], true); return ed; };
+    const mine = FILE.replace('page_ms', '# slower\r\npage_ms');
+    // The menu of the clock changed page_ms, and pccd wrote it.
+    let ed = after(mine, FILE.replace('page_ms = 3000', 'page_ms = 2250'));
+    assert.deepEqual([ed.text, ed.list()], [mine.replace('page_ms = 3000', 'page_ms = 2250'), []]);
+    // Another tab wrote two comments, and a setting that this text does not have.
+    const theirs = '# in the hall\r\n' + FILE + '# since May\r\nstar_max_mag = 3\r\n';
+    ed = after(mine, theirs);
+    assert.equal(ed.text, theirs.replace('page_ms', '# slower\r\npage_ms'));
+    // A line that was taken out here stays out, although the other one changed it.
+    ed = after(FILE.replace('page_ms = 3000\r\n', ''), FILE.replace('page_ms = 3000', 'page_ms = 2250'));
+    assert.deepEqual([ed.text, short(ed.fileRows())], [FILE.replace('page_ms = 3000\r\n', ''), ['page_ms: 2250 > null']]);
+    // A line that only moved has the value of the other one.
+    ed = after('page_ms = 3000\r\n' + FILE.replace('page_ms = 3000\r\n', ''), FILE.replace('page_ms = 3000', 'page_ms = 2250'));
+    assert.deepEqual([ed.fileRows(), /^page_ms = 2250\r$/m.test(ed.text)], [[], true]);
+    // The same line in both: this text counts, and the list says so.
+    ed = after(FILE.replace('3000', '9000'), FILE.replace('3000', '2250'));
+    assert.deepEqual([ed.text, short(ed.fileRows())], [FILE.replace('3000', '9000'), ['page_ms: 2250 > 9000']]);
+});
+
+test('another clock is plugged in: its file keeps its own lines', () => {
+    const own = (t) => FILE + t, ed = new SettingsEditor();
+    ed.load(own('tc_lse_a = 1.11\r\n'));
+    ed.edit(ed.text.replace('# my clock\r\n', '# my clock\r\n# in the hall\r\n'));
+    ed.unread();
+    const second = own('tc_lse_a = 7.77\r\n').replace('# my clock', '# the kitchen').replace('3000', '2000');
+    ed.load(second, 'clock', [], true);
+    assert.deepEqual([ed.fileRows(), ed.text.replace('# in the hall\r\n', '')], [[], second]);
+});
+
+test('two edits of one file, put together: 3,000 random pairs', () => {
+    let seed = 7; const dice = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    const KEYS = ['page_ms', 'brightness', 'MATRIX_FREQUENCY', 'colon_floor', 'star_max_mag', 'tc_t0'], line = () => (dice(4) ? `${KEYS[dice(6)]} = ${1000 + dice(50) * 100}` : dice(3) ? `# note ${dice(1000)}` : '');
+    const change = (list) => { const out = [...list]; for (let n = 1 + dice(3); n > 0; n--) { const at = dice(out.length + 1), how = dice(3); if (how === 0) out.splice(at, 0, line()); else if (how === 1) out.splice(at, 1); else if (at < out.length) out[at] = line(); } return out; };
+    const comments = (list) => list.filter((l) => l[0] === '#');
+    for (let i = 0; i < 3000; i++) {
+        const end = dice(2) ? '\r\n' : '\n', text = (list) => list.join(end) + (list.length ? end : ''), base = Array.from({ length: 1 + dice(12) }, line), mine = change(base), theirs = change(base);
+        const ed = new SettingsEditor(); ed.load(text(base)); ed.edit(text(mine)); ed.load(text(theirs), 'clock', [], true);
+        const got = ed.text.split(/\r?\n/), what = JSON.stringify({ base, mine, theirs, got }), left = comments(got);
+        // The settings: those of the other one, with what was changed here. Nothing else.
+        const want = new Map(readSettings(text(theirs))); for (const c of changes(text(base), text(mine))) if (c.to == null) want.delete(c.key.toLowerCase()); else want.set(c.key.toLowerCase(), { key: c.key, value: c.to });
+        assert.deepEqual(changes(want, ed.text), [], what);
+        // The comments: no one's is lost, except where one of the two took it out.
+        for (const [a, b] of [[mine, theirs], [theirs, mine]]) for (const c of comments(a)) if (!base.includes(c) || b.includes(c)) assert.ok(left.includes(c), c + ' ' + what);
+        assert.ok(!end.includes('\r') || !/[^\r]\n/.test(ed.text), 'the line ends of the file ' + what);
+    }
 });
 
 test('what was sent before the drive was read is running still', () => {

@@ -189,6 +189,24 @@ test('EXPORT: what pccd has recorded, and its downloads', async (t) => {
     assert.deepEqual(new URLSearchParams(got[0]).get('from'), String(Date.UTC(2026, 11, 24, 9) / 1000));
 });
 
+test('EXPORT: pccd cannot write its recording: it says why, and the browser records until it can', async (t) => {
+    const app = await recorded(t), rec = () => mod(app, 'export', 'Recorder'), kept = () => { app.saveSkyHistory(); return JSON.parse(localStorage.getItem(app.SKY_HIST)).posHist.length; };
+    Object.defineProperty(app.telemetryLog, 'recording', { get: () => app.browserRecords() });        // there is no IndexedDB here
+    hear(app, T0 + 200, 700);
+    assert.equal(kept(), 600, 'pccd has the rest');
+    for (const history of [RECORDER, null]) {
+        Object.assign(app.bridge.health, { history, history_error: 'No space left on device' });
+        await app.askPccd();
+        assert.deepEqual([stat(rec()), app.rv().recLamp], [['REC · BROWSER', 'live'], 'REC · BROWSER']);
+        assert.match(words(rec()), /pccd cannot write its recording: No space left on device\./);
+        assert.deepEqual(app.rackOf('device', app.rv()).filter((c) => c.k === 'Recorder').map((c) => [c.v, c.s]), [['ON', 'BROWSER · 24 H']]);
+        assert.ok(kept() > 700, 'and nobody else has the rest');
+    }
+    Object.assign(app.bridge.health, { history: RECORDER, history_error: undefined });
+    await app.askPccd();
+    assert.deepEqual([stat(rec()), app.browserRecords()], [['REC · pccd', 'live'], false]);
+});
+
 test('EXPORT: the browser records when pccd does not', async () => {
     const app = await standby(), rec = () => mod(app, 'export', 'Recorder');
     assert.deepEqual([stat(rec()), rows(rec())], [['NOT RECORDING', 'absent'], { Source: ['This browser', ''], 'Every line': ['—', 'absent'], Summary: ['—', 'absent'] }]);

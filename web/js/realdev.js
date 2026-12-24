@@ -13,8 +13,8 @@
 // Chromium only (Web Serial). Gate the connect button on isSupported().
 
 import { Clock, BridgeClock } from './serial.js?v=29';
-import { ClockSession } from './clock-session.js?v=2';
-import { fromBytes, toBytes } from './clock-settings.js?v=3';
+import { ClockSession } from './clock-session.js?v=3';
+import { fromBytes, toBytes } from './clock-settings.js?v=4';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=5';
 import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=19';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
@@ -757,13 +757,14 @@ export function createRealDevice(session, opts = {}) {
         },
         /// Rewrite config.txt on the clock's drive through pccd (origin-gated there; temp file + rename on disk).
         /// `was` is what was read: { text, bytewise, version }. Rejects with `.changed` when the file is not that any more
-        /// (the clock's own menu writes it too). Resolves the new version.
+        /// (the clock's own menu writes it too). Resolves the new version, and `backup`: false when pccd kept no copy of the old file.
         async writeConfigBridge(text, was) {
             if (!was.version) {                       // an older pccd cannot compare: look first
                 const now = await BridgeClock.driveRead('config.txt');
                 if (now && fromBytes(now.bytes).text !== was.text) throw Object.assign(new Error('config.txt changed on the drive since it was read'), { changed: true });
             }
-            return (await BridgeClock.driveWrite('config.txt', toBytes(text, was.bytewise), was.version)).version || null;
+            const { version = null, backup } = await BridgeClock.driveWrite('config.txt', toBytes(text, was.bytewise), was.version);
+            return { version, backup };
         },
 
         /// Write edited text back to a config.txt file handle (from readConfigFile). Re-checks
@@ -778,7 +779,7 @@ export function createRealDevice(session, opts = {}) {
             const w = await fh.createWritable();
             await w.write(toBytes(text, was.bytewise));
             await w.close();
-            return true;
+            return { version: null };
         },
     };
 }

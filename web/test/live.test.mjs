@@ -1,7 +1,7 @@
 // The picture of a connected clock: the emulator gets the clock's own lines and pulses, and shows what the clock shows.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readout, run, second, setTime, withClock, withSim } from './app.mjs';
+import { inside, readout, run, second, setTime, startApp, until, withClock, withSim } from './app.mjs';
 import { frame, nodeEmu } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 
@@ -173,4 +173,53 @@ test('the debug rows in the app: the calibration and the light that the pages sh
     app.frame(2000);
     const [adc, dac] = row(app).split(' ').map(Number), [shown, says] = readout(app, 'Brightness');
     assert.deepEqual([says, shown], ['AUTO · LIGHT ' + adc, Math.round(dac / 40.95) + '%']);
+});
+
+/// Seconds of a clock after `now`, drawn; the last one up to its middle, where the emulator's second is that of the clock.
+function seconds(app, now, n, fix) {
+    app.frame(500);
+    for (let i = 1; i <= n; i++) {
+        setTime((now + i) * 1000 + 20);
+        for (const l of second(now + i, { fix, seq: 5000 + now + i - T0 })) app.bridge.line(l);
+        app.frame(i < n ? 1000 : 500);
+    }
+    return now + n;
+}
+
+test('without GPS the picture goes on with the time, however long the page was in the background', async (t) => {
+    let now = T0; setTime(now * 1000); t.after(() => setTime(null));
+    const app = inside(await startApp({ files: { 'config.txt': DEFAULT_CONFIG } }));
+    await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects');
+    now = seconds(app, seconds(app, now, 20, true), 20, false);
+    assert.equal(app.emu.state().now - now, 0, 'before');
+    for (const [pause, slept] of [[30], [3600], [86400], [8 * 3600, true]]) {
+        now += pause; setTime(now * 1000);
+        app._emuLast = performance.now() - (slept ? 100 : pause * 1000);      // the page's own clock can stand still while the computer sleeps
+        app.driveEmu();
+        now = seconds(app, now, 4, false);
+        assert.equal(app.emu.state().now - now, 0, `after ${pause} s ${slept ? 'of sleep' : 'in the background'}`);
+    }
+    // The fix comes back in the background, and is lost there again: 15 s with pulses, then 15 s without.
+    now += 600;
+    for (let i = 1; i <= 30; i++) { setTime((now + i) * 1000 + 20); for (const l of second(now + i, { fix: i <= 15, seq: 9000 + i })) app.bridge.line(l); }
+    now += 30; app._emuLast = performance.now() - 630e3; app.driveEmu();
+    now = seconds(app, now, 4, false);
+    assert.equal(app.emu.state().now - now, 0, 'after 15 s without pulses that no frame has seen');
+});
+
+for (const [what, lines] of [
+    ['its pulse line comes first', (l) => l], ['its pulse line comes last', (l) => [...l.slice(1), l[0]]],
+    ['it has no pulse line, as with the firmware that it came with', (l) => l.slice(1)],
+]) test(`the picture is in the second of the clock: ${what}`, async (t) => {
+    const now = T0; setTime(now * 1000); t.after(() => setTime(null));
+    const app = inside(await startApp({ files: { 'config.txt': DEFAULT_CONFIG } }));
+    await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects');
+    app.frame(500);
+    for (let i = 1; i < 9; i++) {
+        setTime((now + i) * 1000 + 20);
+        for (const l of lines(second(now + i, { seq: 5000 + i }))) app.bridge.line(l);
+        app.frame(500);
+        assert.equal(app.emu.state().now - now, i);
+        app.frame(500);
+    }
 });

@@ -62,7 +62,7 @@ test('the message level goes back to what it was', () => {
     assert.deepEqual(s.undo(), ['nmea = off', 'brightness_report = off'], 'pps stays: chrony may live on it');
 });
 
-const pulse = (n) => frame(`PMTXTS,${n},1798027200,1,80000000,79999,0,0,31,7`);
+const pulse = (n, sec = 0) => frame(`PMTXTS,${n},${1798027200 + sec},1,80000000,79999,0,0,31,7`);
 
 test('the count of pulses says that the clock started again', () => {
     const s = new ClockSession();
@@ -77,7 +77,8 @@ test('the count of pulses says that the clock started again', () => {
 });
 
 test('after a lost connection the count says whether it is the same visit', () => {
-    const at = (n, sec) => { const s = new ClockSession(); if (n) s.line(pulse(n), sec * 1000); return s; };
+    // The line comes much later than its pulse: the page slept, and pccd kept it.
+    const at = (n, sec) => { const s = new ClockSession(); if (n) s.line(pulse(n, sec), 9e6); return s; };
     const was = at(1000, 100);
     for (const [n, sec, same, what] of [
         [1002, 102, true, 'two seconds later'], [1600, 700, true, 'ten minutes later'], [1400, 700, true, 'some of them without a fix'],

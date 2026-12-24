@@ -33,7 +33,7 @@ export class ClockSession {
         this._on = new Set();          // 'mode_text', 'mode_countdown' switched on in this visit
         this._changed = new Set();     // 'text', 'countdown_to' changed in this visit
         this._own = null;              // the clock's own settings (clock-settings.js readSettings), when read
-        this.pulse = null;             // the newest pulse that the clock counted: { n, at }
+        this.pulse = null;             // the newest pulse that the clock counted: { n, at }, at its own second (UTC, ms)
         this.restarted = false;        // the clock started again during this visit
     }
 
@@ -70,11 +70,13 @@ export class ClockSession {
             if (m) { this._seen.rmc = now; this._fix = m[1] === 'A'; }
         }
     }
+    // A pulse counts at the second that the clock gives it. Its line can be minutes old: pccd keeps the lines for a page
+    // that slept, and the browser hands them over when it wakes up.
     _count(t, now) {
-        const n = sentenceOK(t) ? +t.split(',')[1] : NaN;
+        const [, count, second] = t.split(','), n = sentenceOK(t) ? +count : NaN;
         if (!Number.isInteger(n)) return;
         if (this.pulse && n < this.pulse.n) this.restarted = true;
-        this.pulse = { n, at: now };
+        this.pulse = { n, at: +second > 1e9 ? second * 1000 : now };
     }
     _came(kind, stream, now) { this._seen[kind] = now; delete this._asked[stream]; }
 
