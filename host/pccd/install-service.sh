@@ -72,15 +72,17 @@ fi
 [ "$SRC" = "$PREFIX" ] && echo "[pccd] repairing/upgrading the install in place ($PREFIX)"
 echo "[pccd] installing the bundle to $PREFIX"
 mkdir -p "$PREFIX"
+# The service runs as root, so whoever can write these files is root. They belong to root, and to root alone.
+# The folder first: from here on no other account can put anything into it. What one may have left under the
+# names used below goes: a link there would be written through, and then installed as the program.
+chown 0:0 "$PREFIX"; chmod go-w "$PREFIX"
+rm -rf "$PREFIX/.pccd.new" "$PREFIX/.pcc-web.new" "$PREFIX/.install-service.sh.new"
 # Stage into .new siblings FIRST, from SRC while it is still intact. SRC may BE $PREFIX (a user re-running
 # the copy this script plants at line ~72), so nothing destructive may happen until every copy has landed;
 # with `set -e` a failed copy here aborts BEFORE stop_existing, leaving the running service untouched.
-rm -rf "$PREFIX/.pcc-web.new"
 cp "$SRC/pccd" "$PREFIX/.pccd.new"
 cp -R "$SRC/pcc-web" "$PREFIX/.pcc-web.new"
 cp "$SRC/install-service.sh" "$PREFIX/.install-service.sh.new"
-# The service runs as root, so whoever can write these files is root. They belong to root, and to root alone.
-chown 0:0 "$PREFIX"; chmod go-w "$PREFIX"
 chown -R 0:0 "$PREFIX/.pccd.new" "$PREFIX/.pcc-web.new" "$PREFIX/.install-service.sh.new"
 chmod -R u=rwX,go=rX "$PREFIX/.pcc-web.new"; chmod 755 "$PREFIX/.pccd.new" "$PREFIX/.install-service.sh.new"
 read_service
@@ -91,6 +93,9 @@ rm -rf "$PREFIX/pcc-web.old"; [ -d "$PREFIX/pcc-web" ] && mv "$PREFIX/pcc-web" "
 mv "$PREFIX/.pcc-web.new" "$PREFIX/pcc-web"; rm -rf "$PREFIX/pcc-web.old"
 mv -f "$PREFIX/.install-service.sh.new" "$PREFIX/install-service.sh"
 rm -rf "$PREFIX/pcc-web-live" "$PREFIX/pcc-web-live.old"   # an app from Pages is served in front of the installed one, and is older now
+# Whatever else is in the folder goes to root too: the program from before an update (pccd.bak), recordings from
+# before 0.9 (history). -h: a link is changed itself, and what it points to is left alone.
+chown -hR 0:0 "$PREFIX"; chmod -R go-w "$PREFIX"
 
 if [ "$OS" = Darwin ]; then
   if [ -n "$OPTIONS" ]; then echo "[pccd] options kept:$(echo "$OPTIONS" | sed 's/<[^>]*>//g; s/^ */ /' | tr -d '\n')"

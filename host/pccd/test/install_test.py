@@ -8,7 +8,7 @@ from rig import check, finish
 
 HERE = os.path.dirname(os.path.abspath(__file__)); TOP = tempfile.mkdtemp(prefix="pccd-install-test-")
 FAKE = os.path.join(TOP, "bin"); CALLS = os.path.join(TOP, "calls"); os.makedirs(FAKE)
-for name, body in {"id": "echo 0", "uname": 'echo "$FAKE_OS"', "chown": "", "systemctl": "", "launchctl": '[ "$1" = print ] && exit 1'}.items():
+for name, body in {"id": "echo 0", "uname": 'echo "$FAKE_OS"', "chown": "", "systemctl": "", "launchctl": '[ "$1" = print ] && exit 1', "cp": 'exec /bin/cp "$@"'}.items():
     p = os.path.join(FAKE, name)
     with open(p, "w") as f: f.write('#!/bin/sh\necho "%s $*" >>"$CALLS"\n%s\nexit 0\n' % (name, body))
     os.chmod(p, 0o755)
@@ -91,9 +91,18 @@ for system in (["Darwin"] if sys.platform == "darwin" else []) + ["Linux"]:     
         with open(p.file, "w") as f: f.write(t.replace(" -R 3650", " \\\n    -R 3650").replace(" -F 90", " \\\n  -F 90"))
         check("Linux: a command over several lines is taken whole", "\\\n" in text(p.file) and p.run() == 0 and p.command() == [p.prefix + "/pccd"] + keep and "\\\n" not in text(p.file), text(p.file))
     check(say("the installed copy can repair itself"), p.run(at=p.prefix) == 0 and inst("pcc-web/index.html") == "two" and p.command() == [p.prefix + "/pccd"] + keep, p.out)
+    # The folder was another account's before: what that account left in it must not decide what is installed.
+    other = os.path.join(p.dir, "another"); os.makedirs(os.path.join(p.prefix, "history")); p.release("three")
+    with open(other, "w") as f: f.write("another program\n")
+    for n in (".pccd.new", ".install-service.sh.new"): os.symlink(other, os.path.join(p.prefix, n))
+    check(say("a link left in the folder is not written through"), p.run() == 0 and text(other) == "another program\n", (p.out, text(other)))
+    check(say("...and the program is a file of its own"), not os.path.islink(os.path.join(p.prefix, "pccd")) and "three" in (inst("pccd") or ""), inst("pccd"))
+    took = [i for i, c in enumerate(p.calls) if c == "chown 0:0 " + p.prefix]; copied = [i for i, c in enumerate(p.calls) if c.startswith("cp ")]
+    check(say("the folder is root's before anything is copied into it"), took and copied and took[0] < copied[0], p.calls)
+    check(say("...and what else is in it goes to root as well"), any(c.startswith("chown -hR 0:0") and c.endswith(" " + p.prefix) for c in p.calls), p.calls)
     shutil.rmtree(os.path.join(p.src, "pcc-web"))
-    check(say("a release with a part missing changes nothing"), p.run() != 0 and inst("pcc-web/index.html") == "two", p.out)
+    check(say("a release with a part missing changes nothing"), p.run() != 0 and inst("pcc-web/index.html") == "three", p.out)
     check(say("...and stops nothing"), not any(c.startswith(STOP[system]) for c in p.calls), p.calls)
-    check(say("--uninstall removes the service only"), p.run("--uninstall") == 0 and not os.path.exists(p.file) and inst("pcc-web/index.html") == "two", p.out)
+    check(say("--uninstall removes the service only"), p.run("--uninstall") == 0 and not os.path.exists(p.file) and inst("pcc-web/index.html") == "three", p.out)
 shutil.rmtree(TOP, ignore_errors=True)
 finish()
