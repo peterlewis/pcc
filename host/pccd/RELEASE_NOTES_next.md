@@ -20,6 +20,10 @@ Daemons on v0.4.1+ update in place: **DEVICE → UPDATES → UPDATE NOW**.
 
 ## Safer
 
+Versions up to 0.11.0 had security weaknesses. A web page could read the recordings, which say where
+the clock is, and send commands to the clock. Another program on the same computer could replace
+`pccd`. This version fixes them, so please update.
+
 - **An update is checked before any of it runs.** On macOS the program must carry the release
   signature, and the app and the installer must be the ones it was packed with.
 - **It uses the clock's own port and drive only**, by their USB IDs. Other boards are left alone.
