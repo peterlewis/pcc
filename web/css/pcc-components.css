@@ -16,16 +16,18 @@
 .desk { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
 .main { flex:1; min-height:0; overflow:auto; scrollbar-gutter:stable; container:room / inline-size; }
 .main:focus { outline:none; }
-.page { display:grid; gap:var(--sp-4); align-content:start; padding:var(--sp-5); max-width:var(--w-page); }
-.room { display:grid; gap:var(--sp-4); align-content:start; min-width:0; animation:pcc-in var(--t-3) var(--ease) both; }
+/* One column, never wider than its place: without the minmax what it holds would keep it open. */
+.page, .room, .stack, .group, .mod__body, .face { display:grid; grid-template-columns:minmax(0,1fr); }
+.page { gap:var(--sp-4); align-content:start; padding:var(--sp-5); max-width:var(--w-page); }
+.room { gap:var(--sp-4); align-content:start; min-width:0; animation:pcc-in var(--t-3) var(--ease) both; }
 
 /* The main part of a room is 1.618 times as wide as the part beside it. */
 .split, .half { display:grid; gap:var(--sp-4); }
 .split { grid-template-columns:minmax(0,1.618fr) minmax(0,1fr); }
 .half { grid-template-columns:repeat(2,minmax(0,1fr)); }
-.stack { display:grid; gap:var(--sp-4); align-content:start; min-width:0; }
+.stack { gap:var(--sp-4); align-content:start; min-width:0; }
 /* A few controls under a small name of their own. */
-.group { display:grid; gap:var(--sp-1); min-width:0; }
+.group { gap:var(--sp-1); min-width:0; }
 @container room (max-width: 776px) { .split, .half { grid-template-columns:minmax(0,1fr); } }
 @container room (max-width: 610px) { .page { padding:var(--sp-4); } }
 
@@ -81,7 +83,7 @@ a:hover { color:var(--led); }
 .mod__stat[data-state="alert"] { color:var(--none); }
 .mod__tools { display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-1) var(--sp-3); margin-left:auto; }
 .mod__stat + .mod__tools { margin-left:0; }
-.mod__body { flex:1; display:grid; gap:var(--sp-4); align-content:start; min-width:0; padding:var(--sp-4); }
+.mod__body { flex:1; gap:var(--sp-4); align-content:start; min-width:0; padding:var(--sp-4); }
 .mod__foot { padding:var(--sp-3) var(--sp-4); border-top:1px solid var(--line-soft); }
 /* On a stack or a body: its first part, a plot--fill, takes the height that the others leave. */
 .fill { grid-template-rows:1fr; align-content:stretch; }
@@ -323,7 +325,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 @container app (max-width: 610px) { .dock__fold { display:none; } .dock { padding-left:var(--sp-4); } }
 
 /* FACE: the clock alone on the page, with its shadow. While it folds, the room behind it is darker. */
-.face { display:grid; gap:var(--sp-4); min-width:0; }
+.face { gap:var(--sp-4); min-width:0; }
 .face__stage { position:relative; display:flex; justify-content:center; padding:var(--sp-5) 0 var(--sp-6); }
 .face__stage::before { content:""; position:absolute; left:50%; top:50%; z-index:1; box-shadow:0 0 0 100vmax var(--shade); opacity:0; pointer-events:none; transition:opacity var(--t-3); }
 .face__stage[data-folding]::before { opacity:1; }

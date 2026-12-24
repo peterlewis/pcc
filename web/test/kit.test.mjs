@@ -43,6 +43,15 @@ for (const name of ['dark', 'light']) test(`${name}: every text can be read on e
     for (const [a, b] of [['txt2', 'txt3'], ['txt', 'txt2']]) assert.ok(Math.abs(worst(a) / worst(b) - PHI) < 0.03, `${a} : ${b} = ${(worst(a) / worst(b)).toFixed(2)}`);
 });
 
+test('what a column holds cannot make it wider than its place', () => {
+    const rules = [...kit.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].split(',').map((s) => s.trim()), m[2]]);
+    for (const part of ['.page', '.room', '.stack', '.group', '.mod__body', '.face', '.split', '.half']) {
+        const own = rules.filter(([names]) => names.includes(part)).map(([, body]) => body).join(';');
+        assert.match(own, /display:grid/, part);
+        assert.match(own, /grid-template-columns:(repeat\(2,)?minmax\(0,/, part);
+    }
+});
+
 test('a link has the colours of the kit, not those of the browser', () => {
     assert.match(kit, /^a \{ color:inherit; text-decoration:underline 1px var\(--led\);/m);
     assert.match(page, /<a href=/, 'and the reference page shows one');
