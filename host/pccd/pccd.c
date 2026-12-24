@@ -1258,6 +1258,15 @@ static void drive_lock(void){
   struct flock l; memset(&l,0,sizeof l); l.l_type=F_WRLCK; l.l_whence=SEEK_SET;
   while (g_lock>=0 && fcntl(g_lock,F_SETLKW,&l)<0 && errno==EINTR){}
 }
+// Before this program ends or an update takes its place: a config.txt that is being written is finished first.
+// Five seconds at most; launchd ends our children with us.
+static void drive_wait(void){
+  for (int i=0; i<250 && g_lock>=0; i++){
+    struct flock l; memset(&l,0,sizeof l); l.l_type=F_WRLCK; l.l_whence=SEEK_SET;
+    if (fcntl(g_lock,F_GETLK,&l)<0 || l.l_type==F_UNLCK) return;
+    struct timespec ts={0,20*1000*1000}; nanosleep(&ts,NULL);
+  }
+}
 static int drive_put(const char *path, int how, const char *text, size_t n){
   int fd=open(path,O_WRONLY|O_NOFOLLOW|how,0644); if (fd<0) return errno;
   int e = (write_all(fd,text,n)!=0 || fsync(fd)!=0) ? (errno?errno:EIO) : 0;
@@ -1280,7 +1289,7 @@ static void cfg_backup(const char *old, size_t n){
 // `text` in place of config.txt (`old`), which is kept in config-backups/. The new file is written beside it
 // and swapped in, so the clock never sees half of one; without room for it, the old one stays. 0, or errno.
 static int cfg_store(const char *full, const char *old, size_t on, const char *text, size_t n){
-  signal(SIGTERM,SIG_IGN); signal(SIGINT,SIG_IGN);             // a stop request waits for this
+  signal(SIGTERM,SIG_IGN); signal(SIGINT,SIG_IGN);             // a stop request waits for this: here, and in drive_wait()
   cfg_backup(old,on);
   char tmp[1400]; snprintf(tmp,sizeof tmp,"%s/config.txt.pccd-new",g_drive);
   unlink(tmp);                                                 // left by a write that was cut short
@@ -1377,6 +1386,11 @@ static void sha1_hex(const char *b, size_t n, char out[41]){
 #define MAXCLI 128          // connections at one time: tabs and requests
 #define MAXWS  64           // tabs among them, so a request always finds a place
 #define MAXKID 32           // answers being written by child processes at one time
+#define MAXDRV 8            // of them from the clock's drive: one that has stopped answering keeps each of them
+#ifndef READER_S            // shorter in a test
+#define READER_S  30        // seconds in which a client takes nothing of its answer: then it is left
+#define REQUEST_S 8         // seconds that a request may take to arrive
+#endif
 // ---- config.txt follows the clock's menu ($PMCFG) --------------------------------------------------
 // A setting changed with the clock's own buttons is kept in SETTINGS.BIN, where config.txt cannot show
 // it: the file says one thing and the clock runs another. Firmware from 2026-11 sends its menu choices
@@ -1510,6 +1524,7 @@ static void cfg_ask(int sfd){
 typedef struct { int fd; int ws; char buf[65536]; int len; double t0; } Client;
 static Client g_cli[MAXCLI];
 static int g_kids = 0;                                           // child processes writing answers now
+static pid_t g_drv[MAXDRV];                                      // those of them at the clock's drive
 static void cors_allow(const Client *c, char *out, size_t cap);   // defined with the HTTP helpers; self-tested
 static int req_header(const char *buf, const char *name, char *out, size_t cap);
 static int host_ok(const char *h);
@@ -2094,14 +2109,15 @@ static void drive_request(Client *c, const char *method, const char *want, const
 // Fork a child to answer one client, so a long read or a slow client never holds up the timing loop.
 // Returns 1 in the child (answer, then _exit) and 0 in the parent, where nothing is left to do: the child
 // has the socket, or the client was told to try again. The child starts with a copy of everything the
-// loop knows, so /health and /raw are as good from there. A client that takes nothing for 30 s is left.
-static int respond_detached(Client *c){
-  pid_t k = g_kids<MAXKID ? fork() : -1;
+// loop knows, so /health and /raw are as good from there. A client that takes nothing for READER_S is left.
+static int respond_detached(Client *c, int drive){
+  int d=0; if (drive) while (d<MAXDRV && g_drv[d]) d++;
+  pid_t k = g_kids<MAXKID && d<MAXDRV ? fork() : -1;
   if (k<0){ http_simple(c,"503 Service Unavailable","text/plain","busy: try again\n"); return 0; }
-  if (k>0){ g_kids++; cli_close(c); return 0; }
+  if (k>0){ g_kids++; if (drive) g_drv[d]=k; cli_close(c); return 0; }
   child_init(c->fd);
   fcntl(c->fd,F_SETFL,0);
-  struct timeval tv={30,0}; setsockopt(c->fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
+  struct timeval tv={READER_S,0}; setsockopt(c->fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
   return 1;
 }
 // GET /history: the stream (series=stream), an export (format=), or the decimated rows. Always answers
@@ -2205,7 +2221,7 @@ static void http_or_upgrade(Client *c){
     } }
   if (!strcmp(method,"POST") && body_missing(c)) return;    // the rest of the body is still on its way
   if (!strncmp(path,"/history",8)){ raw_flush(); if (g_histf) fflush(g_histf); }   // the child reads what we have written
-  if (!respond_detached(c)) return;
+  if (!respond_detached(c,!strncmp(path,"/drive",6))) return;
   http_answer(c,method,path);
   _exit(0);                                                 // not exit(): the stdio buffers belong to the parent
 }
@@ -2373,7 +2389,7 @@ static void reap_children(void){
     else if (p==g_drive_child){ g_drive_child=0; if (p!=g_drive_skip) drive_probed(WIFEXITED(st) ? WEXITSTATUS(st) : EIO); }
     else if (p==g_clean_child) g_clean_child=0;
     else if (p==g_cfg_child){ g_cfg_child=0; if (g_cfg_again){ g_cfg_again=0; g_cfg_ask=1; } }
-    else if (g_kids>0) g_kids--;
+    else { if (g_kids>0) g_kids--; for (int d=0;d<MAXDRV;d++) if (g_drv[d]==p) g_drv[d]=0; }
   }
 }
 
@@ -2581,7 +2597,7 @@ static void upd_turn(void){
       upd_progress("done, restarting on the new version");
       // execv keeps the process id, so launchd or systemd goes on with the same job. The long-lived sockets are
       // FD_CLOEXEC: the new image binds the port and opens the clock again.
-      raw_flush(); upd_clear(0); execv(self,g_argv);
+      raw_flush(); upd_clear(0); drive_wait(); execv(self,g_argv);
       upd_progress("error execv-failed: restart pccd to finish"); } }
   upd_clear(0);
 }
@@ -2687,7 +2703,7 @@ static int web_refresh(int dry, Client *cli){
   int rc=-1, nfiles=0;
   do {
     web_progress(cli,"checking");
-    if (run_sh("curl -fsSL --connect-timeout 10 --max-time 30 --max-filesize 5242880 %s/app-manifest.sha256 -o %s/manifest",qbase,qtmp)!=0){ web_progress(cli,"error manifest-unavailable (need network)"); break; }
+    if (run_sh("curl -fsSL --proto-redir =https --connect-timeout 10 --max-time 30 --max-filesize 5242880 %s/app-manifest.sha256 -o %s/manifest",qbase,qtmp)!=0){ web_progress(cli,"error manifest-unavailable (need network)"); break; }
     // Already serving this exact app? Its manifest is byte-identical → cheap no-op.
     if (run_sh("cmp -s %s/manifest %s/app-manifest.sha256",qtmp,qcur)==0){ web_progress(cli,"already-current"); rc=1; break; }
     { char mpath[4300]; snprintf(mpath,sizeof mpath,"%s/manifest",tmp);
@@ -2705,7 +2721,7 @@ static int web_refresh(int dry, Client *cli){
         "if [ -f \"$C/$p\" ] && [ \"$( (shasum -a 256 \"$C/$p\" 2>/dev/null || sha256sum \"$C/$p\") | cut -c1-64)\" = \"$h\" ]; then "
           "cp \"$C/$p\" \"app/$p\" || { ok=0; break; }; "
         "else "
-          "curl -fsSL --connect-timeout 10 --max-time 300 --max-filesize 26214400 \"$B/$p\" -o \"app/$p\" || { ok=0; break; }; "
+          "curl -fsSL --proto-redir =https --connect-timeout 10 --max-time 300 --max-filesize 26214400 \"$B/$p\" -o \"app/$p\" || { ok=0; break; }; "
         "fi; "
         "tot=$((tot + $(sz \"app/$p\"))); [ \"$tot\" -gt 67108864 ] && { ok=0; break; }; "  /* aggregate cap: 64 MiB */
       "done < manifest; [ \"$ok\" = 1 ]",
@@ -2938,7 +2954,7 @@ int main(int argc, char **argv){
     // otherwise hold its place forever. Completed requests already closed their fd; a WS upgrade set ws=1.
     // 8 s is generous for a loopback request. The 500 ms poll timeout guarantees this sweep runs even with
     // no traffic.
-    { double nn=now_mono_ns(); for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0 && !g_cli[i].ws && nn-g_cli[i].t0>8e9) cli_close(&g_cli[i]); }
+    { double nn=now_mono_ns(); for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0 && !g_cli[i].ws && nn-g_cli[i].t0>REQUEST_S*1e9) cli_close(&g_cli[i]); }
     if (pf[iLis].revents & POLLIN) accept_clients();        // after the traffic above, whose places these may take
     // serial — POLLNVAL matters: a USB-serial node that vanishes oddly on re-enumeration (a flash /
     // replug, routine here) can leave an fd that poll() reports as INVALID rather than HUP. Without
@@ -3043,6 +3059,7 @@ int main(int argc, char **argv){
   if (reg_dn>0){ double m=reg_dsum/reg_dn, v=reg_dsq/reg_dn-m*m; if(v<0)v=0;
     fprintf(stderr,"[pccd] SOF-regression vs IOKit anchor: n=%ld  bias=%+.1fus  jitter(RMS about mean)=%.1fus\n",reg_dn,m*1e-3,sqrt(v)*1e-3); }
   worker_stop(&g_web_child); worker_stop(&g_upd_child); upd_clear(1);     // a download ends here, and leaves nothing
+  drive_wait();
   if (sfd>=0) close(sfd);
   usb_close();
   if (g_chrony>=0) close(g_chrony);

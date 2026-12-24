@@ -1,7 +1,7 @@
 # clients_test.py: whatever a client does, pccd goes on answering, reading the clock and obeying a stop.
 # Run: python3 test/clients_test.py ./pccd
 import os, socket, tempfile, shutil, threading, time
-from rig import Pccd, check, finish, sentence, wait_for
+from rig import Pccd, check, finish, pretend, sentence, wait_for
 
 LINE = "GPTXT,01,01,02,%06d " + "x" * 420          # long lines fill a socket sooner
 
@@ -81,6 +81,43 @@ with Pccd("-w", web, drive={"config.txt": "page_ms = 2000\r\n", "fwt.bin": b"\0"
         idle = many(200); t = time.time(); h = wait_for(lambda: d.health(0.5)[0], 2); sec = time.time() - t   # the system holds 128 for pccd: on a busy computer the first try can find that full
         check("200 silent connections do not keep a real request out", h and sec < 1, "%d open, %.2f s, answered %s" % (len(idle), sec, h))
         for s in idle: s.close()
+
+# ---- more downloads than pccd has child processes for, and nobody reads them ----
+def ask(d, path, room=None):
+    s = socket.socket(); s.settimeout(3)
+    if room: s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, room)
+    s.connect(("127.0.0.1", d.port)); s.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % (path, d.port)).encode()); return s
+def status(s):
+    try: return int((s.recv(12) or b"HTTP/1.1 0").split()[1])
+    except OSError: return None                                                     # no answer in time
+with Pccd("-w", web) as d:
+    socks = [ask(d, "/big.bin", 4096) for _ in range(40)]; got = [status(s) for s in socks]
+    check("of 40 at once, 32 are answered and 8 are told to try again", (got.count(200), got.count(503)) == (32, 8), got)
+    for s in socks: s.close()
+    check("when they have gone there is room again", wait_for(lambda: d.get("/big.bin", timeout=5).status == 200, 5))
+
+# ---- a client that is slow, and a drive that does not answer (the time limits are one second here) ----
+hang = os.path.join(web, "hang")
+with Pccd("-w", web, binary=pretend(), env={"PRETEND_HANG": hang}) as d:
+    slow = ask(d, "/big.bin", 4096); part = socket.create_connection(("127.0.0.1", d.port)); part.settimeout(3); part.sendall(b"GET / HTTP/1.1\r\n")
+    t = time.time(); check("a request that does not arrive is dropped", status(part) == 0 and time.time() - t < 2, "%.1f s" % (time.time() - t))
+    time.sleep(1.5); n = 0
+    try:
+        while True:
+            b = slow.recv(1 << 20)
+            if not b: break
+            n += len(b)
+    except OSError: pass
+    check("a client that takes nothing is left", 0 < n < 12 << 20, n)
+    wait_for(lambda: b'"mounted":"' in d.get("/drive").body, 7)
+    open(hang, "w").close(); tab = d.ws()
+    socks = [ask(d, "/drive") for _ in range(12)]; time.sleep(0.5)
+    check("a drive that does not answer: /health and the page go on", d.health(1.5)[0] and d.get("/").status == 200)
+    tab.send("", op=8); t = time.time(); tab.lines(2.0)
+    check("...and a tab that leaves is let go, while the drive is waited for", tab.closed and time.time() - t < 1, "%.1f s" % (time.time() - t))
+    os.unlink(hang); got = [status(s) for s in socks]
+    check("...8 wait for it, and more are told to try again", (got.count(200), got.count(503)) == (8, 4), got)
+    check("...and it is there again when it answers", wait_for(lambda: d.get("/drive").status == 200, 5))
 shutil.rmtree(web, ignore_errors=True)
 
 # ---- a chronyd that has stopped reading its socket ----

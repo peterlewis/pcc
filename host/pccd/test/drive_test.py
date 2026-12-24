@@ -1,8 +1,8 @@
 # drive_test.py: the clock's drive. pccd serves the drive's own files and follows no link, a save of config.txt
 # is whole or not at all, and a save and the clock's menu do not undo each other.
 # Run: python3 test/drive_test.py ./pccd
-import glob, json, os, shutil, stat, sys, tempfile, threading, time
-from rig import Pccd, check, finish, sentence, wait_for
+import glob, json, os, shutil, signal, stat, sys, tempfile, threading, time
+from rig import Pccd, check, finish, pretend, sentence, wait_for
 
 APP = "https://pcc.ptrl.ws"
 TEXT = "# my clock\r\npage_ms = 2000\r\nMODE_UNIX = enabled\r\n"
@@ -19,6 +19,20 @@ def menu(d, gen, **items):
 def backups(d): return [open(p, newline="").read() for p in glob.glob(os.path.join(d.hist, "config-backups", "config-*.txt"))]
 def disk(path):
     with open(path, newline="") as f: return f.read()
+def together(d, rounds):
+    """Each round, the app saves a line and the clock's menu sends a setting. Returns the rounds that lost one."""
+    lost = []; cfg = os.path.join(d.drive, "config.txt")
+    def app(i, out):
+        for _ in range(20):                     # what the app does: read, change, save; read again when it was refused
+            r = read(d); t = "# round %d\r\n" % i + r.body.decode().split("\r\n", 1)[1]
+            r = save(d, t, was=r.headers.get("x-version"))
+            if r.status != 409: break
+        out.append(r.status)
+    for i in range(rounds):
+        out = []; t = threading.Thread(target=app, args=(i, out)); t.start(); menu(d, 100 + i, page_ms=str(1000 + i)); t.join()
+        both = lambda: "# round %d\r\n" % i in disk(cfg) and "page_ms = %d\r\n" % (1000 + i) in disk(cfg)
+        if not (wait_for(both, 3) and out == [200]): lost.append((i, out, disk(cfg)))
+    return lost
 
 
 with Pccd(drive={"config.txt": TEXT, "SETTINGS.BIN": b"\x01" * 100}) as d:
@@ -35,8 +49,9 @@ with Pccd(drive={"config.txt": TEXT, "SETTINGS.BIN": b"\x01" * 100}) as d:
 
     # ---- saving ----
     two, three = TEXT.replace("2000", "1500"), TEXT.replace("2000", "1250")
-    r = save(d, two); v2 = r.json().get("version", "") if r.status == 200 else ""
+    node = os.stat(cfg).st_ino; r = save(d, two); v2 = r.json().get("version", "") if r.status == 200 else ""
     check("a save is stored", r.status == 200 and disk(cfg) == two, (r.status, r.body))
+    check("the new file takes the place of the old one: the clock never sees half of it", os.stat(cfg).st_ino != node)
     check("the answer gives the new version", v2 and v2 == read(d).headers.get("x-version") and v2 != v1, (v1, v2))
     r = save(d, three)
     check("each save keeps the file it replaces, also within one second", sorted(backups(d)) == sorted([TEXT, two]), len(backups(d)))
@@ -49,17 +64,7 @@ with Pccd(drive={"config.txt": TEXT, "SETTINGS.BIN": b"\x01" * 100}) as d:
     check("saving the same text writes nothing", r.status == 200 and os.stat(cfg).st_mtime_ns == m and len(backups(d)) == n, r.status)
 
     # ---- a save and the clock's menu at the same moment ----
-    def app(i, out):
-        for _ in range(20):                     # what the app does: read, change, save; read again when it was refused
-            r = read(d); t = "# round %d\r\n" % i + r.body.decode().split("\r\n", 1)[1]
-            r = save(d, t, was=r.headers.get("x-version"))
-            if r.status != 409: break
-        out.append(r.status)
-    lost = []
-    for i in range(12):
-        out = []; t = threading.Thread(target=app, args=(i, out)); t.start(); menu(d, 100 + i, page_ms=str(1000 + i)); t.join()
-        both = lambda: "# round %d\r\n" % i in disk(cfg) and "page_ms = %d\r\n" % (1000 + i) in disk(cfg)
-        if not (wait_for(both, 3) and out == [200]): lost.append((i, out, disk(cfg)))
+    lost = together(d, 12)
     check("both arrive, 12 times out of 12", not lost, lost[:1])
     check("and nothing else is left on the drive", sorted(os.listdir(d.drive)) == ["SETTINGS.BIN", "config.txt"], os.listdir(d.drive))
 
@@ -100,6 +105,22 @@ with Pccd(drive={"config.txt": TEXT, "SETTINGS.BIN": b"\x01" * 100}) as d:
     except ValueError: full = None
     check("200 very long names: the list is good JSON", full is not None and len(full) > 0 and all(f["name"] == "SETTINGS.BIN" or len(f["name"]) == 199 for f in full), r.body[-80:])
     check("and pccd is well", d.health()[0] and d.p.poll() is None)
+
+# ---- a slow drive: writing config.txt takes most of a second ----
+SLOW = {"binary": pretend(), "env": {"PRETEND_SLOW": "150"}, "own_group": True}
+with Pccd(drive={"config.txt": TEXT}, **SLOW) as d:
+    mounted(d); lost = together(d, 4)
+    check("a slow drive: a save and the menu both arrive, 4 times out of 4", not lost, lost[:1])
+# A stop in the middle of a save. systemd asks every process to stop, launchd asks pccd and ends the rest after it.
+for name, ask in (("systemd", os.killpg), ("launchd", os.kill)):
+    with Pccd(drive={"config.txt": TEXT}, **SLOW) as d:
+        mounted(d); new = TEXT.replace("2000", "1500"); t = threading.Thread(target=save, args=(d, new)); t.start()
+        began = wait_for(lambda: os.path.exists(os.path.join(d.drive, "config.txt.pccd-new")), 3, 0.005)
+        ask(d.p.pid, signal.SIGTERM); d.p.wait(8)
+        try: os.killpg(d.p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError): pass
+        t.join(); left = os.listdir(d.drive)
+        check("%s stops pccd during a save: the save is finished first" % name, began and left == ["config.txt"] and disk(os.path.join(d.drive, "config.txt")) == new, (began, left))
 
 # ---- a drive with no config.txt yet ----
 with Pccd(drive={"readme.txt": "x"}) as d:
