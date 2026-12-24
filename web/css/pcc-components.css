@@ -316,11 +316,12 @@ button.head__part:focus-visible { outline-offset:-2px; }
 
 /* ---- the clock: two boards on a hinge, dark in both themes ------------------------------------------------------
    The code gives every piece its place and its size, and turns the clock over the hinge. */
-.board, .hinge { position:absolute; background:var(--inset); border:1px solid var(--clock-bezel); }
-.board { z-index:1; }
+.board, .hinge { position:absolute; background:var(--inset); }
+/* The line at a board's edge lies over its drawing. A border would take a pixel from each side of the drawing. */
+.board { z-index:1; outline:1px solid var(--clock-bezel); outline-offset:-1px; }
 .board canvas { position:absolute; }
 .pivot { position:absolute; left:0; top:0; z-index:2; width:0; height:0; }
-.hinge { z-index:3; }   /* the link lies on both boards: it is the top layer */
+.hinge { z-index:3; border:1px solid var(--clock-bezel); }   /* the link lies on both boards: it is the top layer */
 /* A pin of the link is a screw like the four on the blocks beside it: a black M3 button head with its hex socket. */
 .pin { position:absolute; box-sizing:border-box; border-radius:50%; background:var(--clock-cap); border:1px solid var(--clock-bezel); }
 .pin::after { content:""; position:absolute; inset:29.75%; background:var(--inset); clip-path:polygon(100% 50%, 75% 93.3%, 25% 93.3%, 0 50%, 25% 6.7%, 75% 6.7%); }

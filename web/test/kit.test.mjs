@@ -63,6 +63,18 @@ test('the hinge lies over both boards, so no half of its link is hidden', () => 
     for (const [, before] of views) assert.match(before, /<div class="board"/);
 });
 
+// A board is drawn to its own measures. The line at its edge lies over the drawing. A border would take a pixel
+// from each side: far more of the board's height than of its length, so the drawing no longer fits its board, and
+// the screws on the boards leave the line of the two in the link. (The link keeps its border: the code that places
+// its two pins takes that pixel into account.)
+test('the edge of a board takes no room from what is drawn in it', () => {
+    const rules = [...kit.matchAll(/(?:^|\n)([^{}\n]+)\{([^}]*)\}/g)].map(([, names, body]) => ({ names: names.split(',').map((s) => s.trim()), body }));
+    const board = rules.filter((r) => r.names.includes('.board')).map((r) => r.body).join(' ');
+    assert.doesNotMatch(board, /border(?!-radius)/);
+    assert.match(board, /outline:\s*1px solid var\(--clock-bezel\)/);
+    assert.match(board, /outline-offset:\s*-1px/);
+});
+
 // Six screws hold the hinge. Four are drawn on the boards (clockface-svg.js). The two in the link are its pins.
 test('a pin of the link is drawn as the screws beside it: a black head with a hex socket', () => {
     const pin = kit.match(/\.pin\s*\{([^}]*)\}/)[1], socket = kit.match(/\.pin::after\s*\{([^}]*)\}/);
