@@ -6,7 +6,7 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=16';
+import factory from '../emu/clock-fw.mjs?v=17';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
 import { Pulses, cycles, temperature } from './crystals.js?v=2';
 import { createSatTracker } from './sat-tracker.js?v=5';
@@ -75,7 +75,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     modeId: w('emu_mode_id','number',['string']),   // MODE_ name → firmware enum int (face label sync)
     menuEvent: w('emu_menu_event','void',['number']),   // date-board button/chord event byte → FSM
     menuTick: w('emu_menu_tick','void',['number']),     // advance uwTick (drives the 15 s idle exit)
-    menuLayer: w('emu_menu_layer','number'), menuSection: w('emu_menu_section','number'),
+    menuText: w('emu_menu_text','string'), menuLayer: w('emu_menu_layer','number'), menuSection: w('emu_menu_section','number'),
     menuIdx: w('emu_menu_idx','number'), menuDirty: w('emu_menu_dirty','number'),
     starLine: w('emu_star_line','string'),   // firmware $PMSTAR for the sim observer (SIMULATED TRANSITS)
     adevLine: w('emu_adev_line','string'), hdevLine: w('emu_hdev_line','string'),   // firmware $PMADEV/$PMHDEV — its own live sigma_y(tau) ladder
@@ -292,7 +292,8 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   }
 
   // What a connected clock has reported of itself: { temp, cal, light, tc, adev }, as realdev.js reads it from $PMTXTS,
-  // $PMBRIT, tc_dump and adev_dump. The firmware's own steps go on from its numbers. An Allan value belongs to a pulse: told again with each one.
+  // $PMBRIT, tc_dump and adev_dump. The firmware's own steps go on from its numbers. An Allan value belongs to a pulse,
+  // so all of it is told again with each one.
   let told = {};
   function tell() {
     const { temp, tc, adev } = told, { hse: H, lse: L, die, t0, state: letter, offset, wander } = tc || {};
@@ -307,6 +308,8 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // as it is. What the clock has not said is a dash: always the time to its first fix, and the checksums of its firmware.
   const OWN = new Map(['TTFF', 'TEMPCOMP', 'DEBUG_RTC', 'DEBUG_BRIGHTNESS', 'FIRMWARE_CRC_T', 'FIRMWARE_CRC_D'].map((m) => [E.modeId('MODE_' + m), m]));
   function ownRow(row) {
+    const menu = E.menuText().trimEnd();
+    if (menu && row.trimEnd() === menu) return row;
     const which = OWN.get(E.mode()), four = (v) => String(v).padStart(4, '0');
     if (which === 'FIRMWARE_CRC_T' || which === 'FIRMWARE_CRC_D') return which.at(-1).toLowerCase() + ' ----';
     if (which === 'DEBUG_RTC') return `rtc ${(state.live ? told.cal : pulses.error) ?? '----'}`;

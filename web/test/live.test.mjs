@@ -80,6 +80,19 @@ test('the debug rows are the clock\'s reports, and a checksum is never known', a
     const emu = await nodeEmu('MODE_FIRMWARE_CRC = on\n'), seen = [];
     for (let i = 0; i < 2; i++) { emu.tick(1500); seen.push(emu.frame().dateRow); emu.button1(); }
     assert.deepEqual(seen, ['t ----', 'd ----'], 'in a simulation too');
+    // The open menu draws the row itself, whatever the mode below it.
+    for (const mode of ['TTFF', 'TEMPCOMP', 'DEBUG_RTC', 'DEBUG_BRIGHTNESS', 'FIRMWARE_CRC']) {
+        const menu = await nodeEmu(`MODE_${mode} = on\n`), plain = await nodeEmu('MODE_ISO8601_STD = on\n');
+        for (const e of [menu, plain]) { e.setLive(true); e.tick(1500); }
+        const own = menu.frame().dateRow, seen = new Set();
+        for (const [byte, what] of [[0x94, 'both buttons held'], [0x93, 'the menu open']]) {
+            for (const e of [menu, plain]) e.menuEvent(byte);
+            for (let i = 0; i < 12; i++) { for (const e of [menu, plain]) e.tick(100); seen.add(menu.frame().dateRow === plain.frame().dateRow ? 'menu' : menu.frame().dateRow); }
+            assert.equal(menu.frame().dateRow, plain.frame().dateRow, `${mode}, ${what}`);
+        }
+        assert.deepEqual([...seen].filter((r) => r !== 'menu' && r !== own), [], 'before the menu has painted: ' + mode);
+        assert.match(own, /-{4}$/);
+    }
 });
 
 test('without GPS the digits stay lit for as long as the clock\'s own numbers say', async () => {

@@ -317,6 +317,7 @@ extern volatile uint32_t uwTick;
 void emu_menu_event(uint8_t e){ menu_isr_event(e); decisec = 0; menu_poll(); }
 void emu_menu_tick(uint32_t ms){ uwTick += ms; decisec = 0; menu_poll(); }
 int  emu_menu_layer(void){ return (int)menu_layer; }
+char* emu_menu_text(void){ return menu_text; }                // what the menu puts on the date row, from its next paint on
 int  emu_menu_idx(void){ return (int)menu_idx; }
 int  emu_menu_section(void){ return (int)menu_section; }   // v2 section ring cursor (SEC_*)
 int  emu_tc_learn(void){ return (int)tc_learn; }            // TEMPCOMP toggle arms both learn...
