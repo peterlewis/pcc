@@ -186,10 +186,13 @@ retention (default 365), `-F <days>` full-stream retention (default 30, `0` off)
 (macOS), `-h` help. `PCCD_DRIVE=<dir>` in the environment points the drive endpoint
 at any directory holding a `config.txt` (development without a clock).
 
-The daemon listens on 127.0.0.1 only. It reconnects automatically when the
+The daemon listens on this computer's own addresses only, 127.0.0.1 and `[::1]`, so `localhost`
+is pccd whichever of the two a browser asks. It reconnects automatically when the
 clock re-enumerates (unplug, reboot, firmware flash). It takes 128 connections at one
-time, tabs and requests together. A tab that stops reading is dropped when half a
-megabyte waits for it; it can connect again.
+time, tabs and requests together: 64 tabs at most, and 32 answers that are being written. A tab
+that stops reading is dropped when half a megabyte waits for it; it can connect again. `/health`
+has 8 places of its own, so it answers when a program that reads slowly holds every other one.
+The log says when a tab or a request found every place in use.
 
 ## Timing path — what accuracy to expect
 
@@ -356,9 +359,12 @@ drive appears. `pccd` then gives each key that value in `config.txt` on the driv
 
 - a line for the key is rewritten where it stands; a key with no line gets one at the end;
 - comments, blank lines and every other key are left exactly as they were;
+- a note after the old value (`page_ms = 2000   # how long`) goes to a line of its own above the
+  setting: the clock reads all that follows the `=` as the value;
 - a set the file already satisfies writes nothing;
-- the file as it was is kept in `<history>/config-backups/`;
-- a comment records it: `# synced 2026-11-12 08:45: 2 settings from the clock's menu (pccd)`.
+- the file as it was is kept in `<history>/config-backups/` (the newest 200 copies stay);
+- a comment records it: `# synced 2026-11-12 08:45: 2 settings from the clock's menu (pccd)`. It
+  replaces the sync line of before. Another comment that begins `# synced` is left alone.
 
 The clock reads the new file, finds those lines new or changed, and drops its stored choices, so the
 file is the one record again. Nothing is written for a set that arrives damaged or out of order.
@@ -427,7 +433,9 @@ The stamp is the host's receive time in ms; `>` marks a command. The app's REVIE
 this through the same parser as a live connection, so every room shows a past moment as
 it showed it live. Closed hours are gzipped; hours older than `-F` days (default 30) are
 pruned. `-F 0` records no stream and leaves the hours that are there. About 12 lines a second: 56 MB a day plain, 9 MB compressed, so 30 days is roughly
-280 MB. `/health` reports it as `history.stream` (`from`, `hours`, `bytes`, `retain`).
+280 MB. The folder may take 64 MB for each day that it keeps (1.9 GB for 30 days): when a clock
+sends far more than that, the oldest hours go first. `/health` reports it as `history.stream`
+(`from`, `hours`, `bytes`, `retain`).
 
 ### Exports
 
@@ -455,7 +463,7 @@ time and the POSITION scatter/DOP/continuity from `sats` and `pos` — so a 6 H 
 window reaches back through the night, tab or no tab. Where the record is younger than
 the window the chart says so (`RECORDED: 3.2 H OF 6 H`).
 
-## HTTP endpoints (127.0.0.1:<port>)
+## HTTP endpoints (127.0.0.1:<port> and [::1]:<port>)
 
 Browsers may read these cross-origin only from the app's own origins — the same list the
 WebSocket accepts (`https://pcc.ptrl.ws`, `https://peterlewis.github.io`, any loopback
@@ -498,6 +506,10 @@ name is refused.
 - daemon → client: `#PCCD v1 device=<path>` once, then every serial line verbatim.
 - client → daemon: one command per frame, e.g. `nmea = all`; the daemon appends
   CRLF and writes it to the port. Non-printable characters are dropped.
+- daemon → client, when a command of that client was not written to the clock (no clock, or its
+  port takes no more): `pccd:command not-sent <command>` for the first one, and
+  `pccd:command sent-again <n>` when a command of that client is written again, with how many
+  were not. One frame for a run of them.
 
 ## Releasing (maintainer note)
 

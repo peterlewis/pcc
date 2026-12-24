@@ -25,7 +25,7 @@
 // Build:  make            (clang/gcc; IOKit + CoreFoundation on macOS, no dependencies on Linux)
 // Run:    ./pccd [-d /dev/...] [-p 4192] [-s /var/run/chrony.pcc.sock] [-o secs] [-n] [-v]
 //           -d  serial device (default: the clock's own port, found by its USB IDs)
-//           -p  HTTP/WebSocket port on 127.0.0.1 (default 4192)
+//           -p  HTTP/WebSocket port on 127.0.0.1 and [::1] (default 4192)
 //           -s  chrony SOCK path (default /var/run/chrony.pcc.sock; skipped if absent)
 //           -w  serve the PCC web app from this dir at http://localhost:<port> (same-origin bridge;
 //               fixes Safari/strict-browser mixed-content block against the deployed https:// site)
@@ -80,6 +80,7 @@
 #include <math.h>
 #include <time.h>
 #include <ctype.h>
+#include <limits.h>
 #include <stdarg.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>                   /* _NSGetExecutablePath — locate a co-located bundled app */
@@ -145,6 +146,7 @@ static double g_last_ppson = 0;          // when we last wrote `pps = on` (monot
 
 // ---- daemon liveness / health state (file-scope so the /health handler can read it) --------------
 static long   g_nseen=0, g_nsent=0;   // $PMTXTS parsed / usable samples (promoted from main for /health)
+static long   g_ndamaged=0;           // $PMTXTS that did not arrive whole (wrong or missing checksum): not used
 static double g_last_sample_mono=0;   // now_mono_ns() of the last accepted PPS sample (0 = none yet)
 static double g_last_offset=0;        // last accepted offset, seconds (true - system)
 static int    g_serial_open=0;        // is the serial fd currently open?
@@ -369,11 +371,43 @@ static long serial_location(const char *dev){                  // -1 = not on US
 // $PMTXTS we feed chrony with when this is on, the config default is off, and any app that sends
 // `pps = off` on disconnect would otherwise silently end our stratum-1 feed. Idempotent + cheap.
 static void raw_line(const char *line, int tx);   // the full-stream recorder (below): commands are part of the record
+// ---- a command to the clock -----------------------------------------------------------------------
+// The port does not wait. When the clock has stopped reading, the port's queue fills: a write is then refused, or
+// takes a part. The stream record gets a command when the port has all of it, so the record says what was
+// written. The rest of a command that the port took in part is kept here and goes out before anything else:
+// without it the clock would read the part and the next command as one line. A command that the port refused is
+// not sent later. The log says when that begins, and how many it was.
+static char g_cmd_rest[320], g_cmd_held[320];    // the rest that is not written yet, and its command for the record
+static int  g_cmd_rest_n = 0;
+static long g_cmd_refused = 0;                   // refused in a row
+static void clock_port_new(void){ g_cmd_rest_n=0; g_cmd_refused=0; }   // the rest belonged to the port that is gone
+static int clock_rest(int sfd){                  // 1: nothing waits
+  while (sfd>=0 && g_cmd_rest_n>0){
+    ssize_t w=write(sfd,g_cmd_rest,(size_t)g_cmd_rest_n);
+    if (w<0 && errno==EINTR) continue;
+    if (w<=0) return 0;
+    g_cmd_rest_n-=(int)w; memmove(g_cmd_rest,g_cmd_rest+w,(size_t)g_cmd_rest_n);
+    if (!g_cmd_rest_n) raw_line(g_cmd_held,1);
+  }
+  return g_cmd_rest_n==0;
+}
+static int clock_send(int sfd, const char *cmd){ // 1: written. 0: written in part, the rest waits. -1: not sent
+  char b[sizeof g_cmd_rest]; int n=snprintf(b,sizeof b,"%s\r\n",cmd);     // the firmware ends a line with CR LF
+  if (sfd<0 || n<=2 || n>=(int)sizeof b) return -1;
+  ssize_t w=-1;
+  if (clock_rest(sfd)) do w=write(sfd,b,(size_t)n); while (w<0 && errno==EINTR);
+  if (w<=0){
+    if (!g_cmd_refused++) fprintf(stderr,"[pccd] the clock's port takes no more: a command was not sent\n");
+    return -1;
+  }
+  if (g_cmd_refused){ fprintf(stderr,"[pccd] the clock's port takes commands again: %ld %s not sent\n",g_cmd_refused,g_cmd_refused==1?"was":"were"); g_cmd_refused=0; }
+  if (w==n){ raw_line(cmd,1); return 1; }
+  g_cmd_rest_n=n-(int)w; memcpy(g_cmd_rest,b+w,(size_t)g_cmd_rest_n); snprintf(g_cmd_held,sizeof g_cmd_held,"%s",cmd);
+  return 0;
+}
 static void pps_assert(int sfd){
   if (sfd < 0) return;
-  static const char cmd[] = "pps = on\r\n";
-  ssize_t w = write(sfd, cmd, sizeof cmd - 1); (void)w;
-  raw_line("pps = on",1);
+  clock_send(sfd,"pps = on");
   g_last_ppson = now_mono_ns();
 }
 
@@ -441,6 +475,28 @@ static void far_note(double offset){
 static void far_over(void){
   if (g_far_n>=FAR_MIN) fprintf(stderr,"[pccd] this computer's time is within 0.5 s again\n");
   g_far_n=0;
+}
+
+// ---- the rate of the clock's cycle counter -------------------------------------------------------
+// The clock counts cycles of its own oscillator (DWT, 80 MHz) and names the count at each pulse. The difference of
+// two pulses is the rate, and the rate turns the count from a USB frame to the pulse into time.
+// A reading is the difference as it came, so one early pulse, or a gap in which the 32-bit count went round, gives
+// a number that is no rate. An oscillator moves by parts in a million, slowly: a reading within RATE_NEAR of the
+// learned rate refines it, and any other one changes nothing. Only a rate that holds for RATE_LOST readings
+// without a break replaces the learned one (the oscillator was changed, or the first rate was wrong); the first
+// rate itself takes RATE_FIRST readings that agree.
+#define RATE_NEAR  1e-4      // 100 ppm, 8000 cycles: far above the drift of one second, far below a wrong reading
+#define RATE_FIRST 2
+#define RATE_LOST  8
+typedef struct { double f; int have; double cand; int ncand; } Rate;
+static int rate_note(Rate *r, double d){                      // 1: a learned rate was replaced
+  if (!(d>60000000 && d<100000000)){ r->ncand=0; return 0; }
+  if (r->have && fabs(d-r->f) <= r->f*RATE_NEAR){ r->f=0.9*r->f+0.1*d; r->ncand=0; return 0; }
+  if (r->ncand && fabs(d-r->cand) <= r->cand*RATE_NEAR){ r->cand=0.9*r->cand+0.1*d; r->ncand++; }
+  else { r->cand=d; r->ncand=1; }
+  if (r->ncand < (r->have ? RATE_LOST : RATE_FIRST)) return 0;
+  int was=r->have; r->f=r->cand; r->have=1; r->ncand=0;
+  return was;
 }
 
 // ---- SOF-clock regression (Linux [sof]-class path; validated against IOKit on macOS) --------------
@@ -725,7 +781,7 @@ static void hist_T(double wall, double off){
   rec_flush(f);
 }
 // NMEA-lite: only the fields the S row needs. Tolerant of empty fields; no checksum re-verify
-// (same policy as the $PMTXTS path — the clock's USB CDC link doesn't corrupt).
+// (these lines only fill the sky table of the recording; the pulse message, which sets time, is checked).
 static int hist_tok(const char *s, int idx, char *out, size_t cap){   // 0-based field after the address
   const char *p=strchr(s,','); if(!p) return -1; p++;
   for (int i=0;i<idx;i++){ p=strchr(p,','); if(!p) return -1; p++; }
@@ -893,6 +949,53 @@ static int clean_dir(const char *dir, int (*kind)(const char *), size_t len, con
   }
   closedir(d); return n;
 }
+// ---- how much the recordings may take --------------------------------------------------------------
+// The days have their number (-r) and a size that does not change much. Two folders had neither:
+//   stream           one file an hour, 9 MB a day as a rule, 56 MB before gzip. A clock that sends more, or -F with
+//                    many days, had no end. It may take STREAM_DAY_MB for each day that it keeps: 1.9 GB for 30.
+//   config-backups   a copy at every change of config.txt, and none was ever removed. The newest BACKUPS_KEEP
+//                    stay, in BACKUPS_MB at most.
+// What is over goes, the oldest name first, in the clean-up's child. The age of a file is its name here, so this
+// keeps to the rule of the clean-up: on a date that the clock contradicts, nothing is removed at all.
+#define STREAM_DAY_MB 64
+#define BACKUPS_KEEP  200
+#define BACKUPS_MB    8
+// A name that cfg_backup() gives: config-YYYYmmdd-HHMMSS.txt, or with -2 .. -99 for more in one second. Another
+// file in that folder is the owner's, and is not counted and not removed.
+static int cfg_backup_own(const char *n){
+  static const char shape[]="config-dddddddd-dddddd"; size_t l=strlen(n), m=sizeof shape-1;
+  if (l<m+4) return 0;
+  for (size_t i=0;i<m;i++) if (shape[i]=='d' ? !isdigit((unsigned char)n[i]) : n[i]!=shape[i]) return 0;
+  const char *t=n+m;
+  if (*t=='-'){ t++; if (!isdigit((unsigned char)*t)) return 0; t++; if (isdigit((unsigned char)*t)) t++; }
+  return !strcmp(t,".txt");
+}
+typedef struct { char name[32]; long long size; } CleanFile;
+static int clean_by_name(const void *a, const void *b){ return strcmp(((const CleanFile*)a)->name,((const CleanFile*)b)->name); }
+// The files of one `kind` in a folder may take `room` bytes and be `keep` in number. The oldest names go until
+// both hold. The file that is open (the first `olen` characters of its name) stays. Returns how many went.
+static int clean_bound(const char *dir, int (*kind)(const char *), const char *open, size_t olen, long long room, long keep){
+  DIR *d=opendir(dir); if (!d) return 0;
+  CleanFile *f=NULL; size_t n=0, cap=0; long long total=0; struct dirent *e; int gone=0, whole=1;
+  while (whole && (e=readdir(d))){
+    if (!kind(e->d_name) || strlen(e->d_name)>=sizeof f->name) continue;
+    char p[4700]; struct stat st; snprintf(p,sizeof p,"%s/%s",dir,e->d_name);
+    if (lstat(p,&st)!=0 || !S_ISREG(st.st_mode)) continue;                 // a link with such a name is not ours
+    if (n==cap){ size_t c=cap?cap*2:256; CleanFile *g=realloc(f,c*sizeof *f); if (!g){ whole=0; break; } f=g; cap=c; }
+    snprintf(f[n].name,sizeof f[n].name,"%s",e->d_name); f[n].size=(long long)st.st_size; total+=f[n].size; n++;
+  }
+  closedir(d);
+  if (whole && n){                                                         // with a part of the list, the oldest is not known
+    qsort(f,n,sizeof *f,clean_by_name);
+    long left=(long)n;
+    for (size_t i=0; i<n && (total>room || left>keep); i++){
+      if (open && olen && !strncmp(f[i].name,open,olen)) continue;
+      char p[4700]; snprintf(p,sizeof p,"%s/%s",dir,f[i].name);
+      if (unlink(p)==0){ total-=f[i].size; left--; gone++; }
+    }
+  }
+  free(f); return gone;
+}
 static void child_init(int keep);        // below, with the clock's drive
 // now: the date, and `dated` whether it is confirmed. wait: for the self-test.
 static void clean_run(time_t now, int dated, int wait){
@@ -907,8 +1010,16 @@ static void clean_run(time_t now, int dated, int wait){
   char *argv[CLEAN_MAX+5]={ (char*)"sh", (char*)"-c", (char*)STORE, (char*)"sh" }, **list=argv+4; int n=0;
   char dir[4400], old[16]="", week[16]; snprintf(dir,sizeof dir,"%s/stream",opt_hist);
   if (dated && opt_raw_days>0) raw_hour_of(now-(time_t)opt_raw_days*86400,old,sizeof old);
-  struct stat sd;
-  if (lstat(dir,&sd)==0 && S_ISDIR(sd.st_mode)) n=clean_dir(dir,raw_name,13,old,"A",g_raw_hour,list,n);   // a link in its place: that folder is not ours to clean
+  struct stat sd; int went;
+  if (lstat(dir,&sd)==0 && S_ISDIR(sd.st_mode)){                           // a link in its place: that folder is not ours to clean
+    if (opt_raw_days>0 && (went=clean_bound(dir,raw_name,g_raw_hour,13,(long long)opt_raw_days*STREAM_DAY_MB<<20,LONG_MAX)))
+      fprintf(stderr,"[pccd] the stream record was over its size (%d MB for %d day%s): the oldest %d hour%s went\n",
+              opt_raw_days*STREAM_DAY_MB,opt_raw_days,opt_raw_days==1?"":"s",went,went==1?"":"s");
+    n=clean_dir(dir,raw_name,13,old,"A",g_raw_hour,list,n);
+  }
+  snprintf(dir,sizeof dir,"%s/config-backups",opt_hist);
+  if (lstat(dir,&sd)==0 && S_ISDIR(sd.st_mode) && (went=clean_bound(dir,cfg_backup_own,NULL,0,(long long)BACKUPS_MB<<20,BACKUPS_KEEP)))
+    fprintf(stderr,"[pccd] config-backups keeps the newest %d copies of config.txt: the oldest %d went\n",BACKUPS_KEEP,went);
   if (dated){
     hist_day_of(now-(time_t)opt_retain*86400,old,sizeof old); hist_day_of(now-(time_t)HIST_GZ_AFTER*86400,week,sizeof week);
     n=clean_dir(opt_hist,hist_dayname,10,old,week,g_hist_day,list,n); }
@@ -1464,7 +1575,12 @@ static void sha1_hex(const char *b, size_t n, char out[41]){
 // Everything else (files, the record, the clock's drive) is answered by a child process: respond_detached().
 #define MAXCLI 128          // connections at one time: tabs and requests
 #define MAXWS  64           // tabs among them, so a request always finds a place
-#define MAXKID 32           // answers being written by child processes at one time
+#define MAXKID 40           // answers being written by child processes at one time
+#define MAXBIG 32           // of them all but /health. A client that takes its answer slowly keeps the child that writes it
+                            // (a trickle is not silence: READER_S does not end it), so one program can hold every one of
+                            // these. Every client has the same address here, 127.0.0.1 or [::1], so no bound for each of
+                            // them is possible. /health is a few KB, written at once whatever its client does: it cannot
+                            // be held, and with the 8 places of its own the app always learns that pccd is here
 #define MAXDRV 8            // of them from the clock's drive: one that has stopped answering keeps each of them
 #ifndef READER_S            // shorter in a test
 #define READER_S  30        // seconds in which a client takes nothing of its answer: then it is left
@@ -1506,16 +1622,32 @@ static void cfg_line_val(const char *l, size_t n, char *out, size_t cap){
   for (const char *p=eq+1; p<l+n && o+1<cap; p++) if (*p!=' ' && *p!='\r' && *p!='\n') out[o++]=*p;
   out[o]=0;
 }
+// A sync line: the one that pccd writes (cfg_sync_apply), or the clock's own ("# synced 2026-11-12 08:45 by the
+// clock", config_write in the firmware). It has the date and the time, and one of these two endings. Any other
+// comment that begins "# synced" was written by the owner of the file.
+static int cfg_is_mark(const char *l, size_t n){
+  static const char shape[]="dddd-dd-dd dd:dd", clk[]=" by the clock", ours[]=" from the clock's menu (pccd)";
+  size_t m=strlen(CFG_MARK), sh=sizeof shape-1;
+  while (n && (l[n-1]=='\n' || l[n-1]=='\r' || l[n-1]==' ')) n--;
+  if (n<m+1+sh || strncmp(l,CFG_MARK,m) || l[m]!=' ') return 0;
+  for (size_t i=0;i<sh;i++){ char c=l[m+1+i]; if (shape[i]=='d' ? !isdigit((unsigned char)c) : c!=shape[i]) return 0; }
+  const char *t=l+m+1+sh; size_t tn=n-(m+1+sh);
+  if (tn==sizeof clk-1 && !memcmp(t,clk,tn)) return 1;
+  return tn>sizeof ours && t[0]==':' && isdigit((unsigned char)t[2]) && !memcmp(t+tn-(sizeof ours-1),ours,sizeof ours-1);
+}
 // Give each item's key its value in a config.txt. The first line for a key is rewritten in place and
 // keeps its position; later lines for the same key go; a key with no line gets one at the end; an
 // empty value removes the key's lines. Comments, blank lines and every other key are left byte for
-// byte. Returns 1 with the new text in *out (malloc'd) when anything changed, and then the old sync
-// comment is replaced by `marker`; returns 0, *out NULL, when the file already says all of it.
+// byte. A note after the value of a rewritten line ("page_ms = 2000   # how long") is kept, on a line of
+// its own above the setting: the clock takes all that follows the '=' as the value, so behind a word a
+// note would spoil the value that pccd writes. Returns 1 with the new text in *out (malloc'd) when
+// anything changed, and then the old sync lines are replaced by `marker`; returns 0, *out NULL, when
+// the file already says all of it.
 static int cfg_upsert(const char *in, size_t n, const CfgItem *it, int ni, const char *marker, char **out, size_t *outn){
   *out=NULL; *outn=0;
   if (ni<=0 || ni>CFGS_MAX) return 0;
   const char *eol = (n>=2 && memmem(in,n,"\r\n",2)) ? "\r\n" : "\n";
-  size_t cap = n + (size_t)ni*80 + strlen(marker) + 16, o=0;
+  size_t cap = n + (size_t)ni*84 + strlen(marker) + 16, o=0;
   char *b=malloc(cap); if (!b) return 0;
   char used[CFGS_MAX]; memset(used,0,sizeof used);
   int changed=0;
@@ -1523,7 +1655,7 @@ static int cfg_upsert(const char *in, size_t n, const CfgItem *it, int ni, const
     const char *nl=memchr(in+i,'\n',n-i);
     size_t ll = nl ? (size_t)(nl-(in+i))+1 : n-i;          // the line with its line ending
     const char *l=in+i; i+=ll;
-    if (ll>=strlen(CFG_MARK) && !strncmp(l,CFG_MARK,strlen(CFG_MARK))) continue;   // the old sync comment
+    if (cfg_is_mark(l,ll)) continue;                       // the old sync line
     char key[64]; cfg_line_key(l,ll,key,sizeof key);
     int j=-1;
     if (key[0]) for (int k=0;k<ni;k++) if (!strcasecmp(it[k].key,key)){ j=k; break; }
@@ -1532,6 +1664,10 @@ static int cfg_upsert(const char *in, size_t n, const CfgItem *it, int ni, const
     used[j]=1;
     char val[64]; cfg_line_val(l,ll,val,sizeof val);
     if (!strcmp(val,it[j].val)){ memcpy(b+o,l,ll); o+=ll; continue; }   // already says it
+    const char *eq=memchr(l,'=',ll), *note=eq; size_t nn=0;
+    while (note<l+ll && *note!='#' && *note!=';') note++;
+    if (note<l+ll){ nn=(size_t)(l+ll-note); while (nn && (note[nn-1]=='\n' || note[nn-1]=='\r' || note[nn-1]==' ')) nn--; }
+    if (nn>1){ memcpy(b+o,note,nn); o+=nn; o += (size_t)snprintf(b+o,cap-o,"%s",eol); }   // more than the '#' alone
     o += (size_t)snprintf(b+o,cap-o,"%s = %s%s",it[j].key,it[j].val,eol); changed=1;
   }
   for (int k=0;k<ni;k++) if (!used[k] && it[k].val[0]){
@@ -1565,11 +1701,17 @@ static void cfg_sync_apply(void){
   _exit(0);
 }
 // One $PMCFG line from the clock. A set is used only if it arrives whole and in order.
-static void cfg_sync_line(const char *line){
+// A line from the clock is whole when it ends in '*' and the two hex digits of its checksum (NMEA: the XOR of
+// what stands between '$' and '*'), with nothing after them. The lines that pccd acts on get this check.
+static int nmea_sum_ok(const char *line){
   const char *st=strrchr(line,'*');
-  if (!st || strlen(st)<3) return;
+  if (line[0]!='$' || !st || !isxdigit((unsigned char)st[1]) || !isxdigit((unsigned char)st[2]) || st[3]) return 0;
   unsigned cs=0; for (const char *p=line+1;p<st;p++) cs^=(unsigned char)*p;
-  if (cs!=(unsigned)strtoul(st+1,NULL,16)) return;
+  return cs==(unsigned)strtoul(st+1,NULL,16);
+}
+static void cfg_sync_line(const char *line){
+  if (!nmea_sum_ok(line)) return;
+  const char *st=strrchr(line,'*');
   char b[160]; size_t bl=(size_t)(st-line);
   if (bl<8 || bl>=sizeof b) return;
   memcpy(b,line,bl); b[bl]=0;
@@ -1591,17 +1733,20 @@ static void cfg_sync_line(const char *line){
   snprintf(g_cfgset.it[g_cfgset.n].val,sizeof g_cfgset.it[0].val,"%s",f[3]);
   g_cfgset.n++;
 }
-// Ask the clock for its menu choices: when the port opens, and when its drive appears.
+// Ask the clock for its menu choices: when the port opens, and when its drive appears. A port that refuses the
+// question gets it again when it takes commands again. Until then each turn has one look at the port and no
+// write, so the count of commands that were not sent stays true.
+static int g_cfg_held = 0;                   // the port refused the question
 static void cfg_ask(int sfd){
   if (sfd<0 || !opt_cfgsync) return;
-  static const char cmd[] = "menu_export = on\r\n";
-  ssize_t w = write(sfd, cmd, sizeof cmd - 1); (void)w;
-  raw_line("menu_export = on",1);
-  g_cfg_ask = 0;
+  if (g_cfg_held){ struct pollfd p={sfd,POLLOUT,0}; if (poll(&p,1,0)<=0 || !(p.revents&POLLOUT)) return; }
+  if (clock_send(sfd,"menu_export = on")>=0){ g_cfg_ask=0; g_cfg_held=0; return; }
+  if (!g_cfg_held) fprintf(stderr,"[pccd] config sync: the question for the clock's menu choices was not sent. It goes out when the port takes commands again\n");
+  g_cfg_held=1;
 }
 
 // buf holds one HTTP request INCLUDING a POST /drive body (config.txt is a few KB; 64 KB is the cap).
-typedef struct { int fd; int ws; char buf[65536]; int len; double t0; } Client;
+typedef struct { int fd; int ws; char buf[65536]; int len; double t0; long unsent; } Client;   // unsent: commands of this tab that were not written to the clock, in a row
 static Client g_cli[MAXCLI];
 static int g_kids = 0;                                           // child processes writing answers now
 static pid_t g_drv[MAXDRV];                                      // those of them at the clock's drive
@@ -1609,7 +1754,9 @@ static void cors_allow(const Client *c, char *out, size_t cap);   // defined wit
 static int req_header(const char *buf, const char *name, char *out, size_t cap);
 static int host_ok(const char *h);
 static int hist_export(Client *c, const char *series, const char *format, double from, double to);   // ditto
-static int g_listen = -1;
+static int g_listen = -1, g_listen6 = -1;                        // at 127.0.0.1, and at [::1]
+typedef struct { unsigned long seq, epoch, subms, systick, load; long flags; long calerr; double temp; uint32_t dwt_pps,dwt_sof; unsigned sof_frame; int ext; } Pmtxts;
+static int parse_pmtxts(const char *line, Pmtxts *o);          // with the pulse message, below; self-tested
 
 static void b64(const unsigned char *in, int n, char *out){
   static const char T[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1788,6 +1935,24 @@ static int self_test(void){
         if (d){ while ((e=readdir(d))) if (raw_name(e->d_name)){ char p[4700]; snprintf(p,sizeof p,"%s/%s",rd,e->d_name); unlink(p); } closedir(d); }
         rmdir(rd);
         opt_raw_days=keepF; }
+      // The size of a folder: what is over goes, the oldest name first, and never the file that is open.
+      { char bd[4400], p[4700]; snprintf(bd,sizeof bd,"%s/bound",hdir); mkdir(bd,0700);
+        #define PUT6 for (int i=0;i<6;i++){ snprintf(p,sizeof p,"%s/2026-01-01T%02d.nmea%s",bd,i,i&1?".gz":""); FILE *f=fopen(p,"w"); if (f){ fprintf(f,"%0999d\n",i); fclose(f); } }
+        #define LEFT(mask,what) { int m=0; struct stat z; for (int i=0;i<6;i++){ snprintf(p,sizeof p,"%s/2026-01-01T%02d.nmea%s",bd,i,i&1?".gz":""); if (stat(p,&z)==0) m|=1<<i; } \
+          if (m!=(mask)){ fprintf(stderr,"bound FAIL (%s): left 0x%x, want 0x%x\n",what,m,mask); fail=1; } }
+        snprintf(p,sizeof p,"%s/notes.txt",bd); { FILE *f=fopen(p,"w"); if (f){ fprintf(f,"%09999d\n",1); fclose(f); } }   // not the recorder's: neither counted nor removed
+        PUT6; if (clean_bound(bd,raw_name,"2026-01-01T05",13,6000,99)!=0) { fprintf(stderr,"bound FAIL: removed within the size\n"); fail=1; } LEFT(0x3f,"within the size");
+        PUT6; clean_bound(bd,raw_name,"2026-01-01T05",13,3500,99); LEFT(0x38,"over the size");
+        PUT6; clean_bound(bd,raw_name,"2026-01-01T05",13,1LL<<40,2); LEFT(0x30,"over the number");
+        PUT6; clean_bound(bd,raw_name,"2026-01-01T00",13,1500,99); LEFT(0x01,"the open file is the oldest");
+        PUT6; clean_bound(bd,raw_name,NULL,0,0,99); LEFT(0x00,"no room at all");
+        struct stat z; snprintf(p,sizeof p,"%s/notes.txt",bd); if (stat(p,&z)!=0){ fprintf(stderr,"bound FAIL: a file of another kind went\n"); fail=1; }
+        unlink(p); rmdir(bd);
+        #undef PUT6
+        #undef LEFT
+        static const struct { const char *n; int own; } B[] = { {"config-20261224-101500.txt",1}, {"config-20261224-101500-2.txt",1}, {"config-20261224-101500-99.txt",1},
+          {"config-20261224-1015.txt",0}, {"config-as-it-came.txt",0}, {"config-20261224-101500-.txt",0}, {"config-20261224-101500-2.txt.gz",0}, {"config-2026122x-101500.txt",0} };
+        for (unsigned i=0;i<sizeof B/sizeof *B;i++) if (cfg_backup_own(B[i].n)!=B[i].own){ fprintf(stderr,"bound FAIL: %s\n",B[i].n); fail=1; } }
       // gzip: an old day compresses, reads back the same through `gzip -dc`, and counts once.
       if (gzip_path()){
         size_t n0=0; char *b0=hist_query("series=pos&from=90000&to=90600&points=600",&n0);
@@ -1904,15 +2069,24 @@ static int self_test(void){
       { "# top\r\nPage_MS = 2000\r\nbrightness = 2000\r\nMODE_UNIX=enabled\r\npage_ms = 9\r\nnmea = rmc\r\n",
         "# top\r\npage_ms = 2250\r\nMODE_UNIX = disabled\r\nnmea = rmc\r\nfreq_hold = on\r\n# synced T\r\n" },
       // a commented-out line is not the key's line; LF file; no final newline; the old sync comment is replaced
-      { "#page_ms = 1\n# synced old\n; freq_hold = off\nnmea=rmc",
+      { "#page_ms = 1\n# synced 2026-11-12 08:45: 1 setting from the clock's menu (pccd)\n; freq_hold = off\nnmea=rmc",
         "#page_ms = 1\n; freq_hold = off\nnmea=rmc\npage_ms = 2250\nfreq_hold = on\nMODE_UNIX = disabled\n# synced T\n" },
       // already says all of it: no change, and so no write
       { "page_ms=2250\nfreq_hold = on\nMODE_UNIX = disabled\n# synced old\nnmea = rmc\n", NULL },
+      // a note after a value goes to a line of its own above the setting (the clock reads all after '=' as the
+      // value); the lines of the learned model, which the set does not name, stay byte for byte
+      { "page_ms = 2000   # how long a page shows\nfreq_hold = off ; my note\nnmea = rmc # as it was\ntc_a1 = 1.5e-3   # learned\n tc_seed=on\nMODE_UNIX=disabled#\n",
+        "# how long a page shows\npage_ms = 2250\n; my note\nfreq_hold = on\n# as it was\nnmea = rmc\ntc_a1 = 1.5e-3   # learned\n tc_seed=on\nMODE_UNIX = disabled\n# synced T\n" },
+      // only a sync line of pccd or of the clock is replaced: any other comment that begins "# synced" is the owner's
+      { "# synced the day I moved house\n# synced 2026-11-12 08:45: 2 settings from the clock's menu (pccd)\n# synced 2026-11-12 08:45 by the clock   \n#synced\n# synced 2026-11-12 08:45 by the clock, I think\n# synced 2026-11-12 08:45: mine\npage_ms = 1\n",
+        "# synced the day I moved house\n#synced\n# synced 2026-11-12 08:45 by the clock, I think\n# synced 2026-11-12 08:45: mine\npage_ms = 2250\nfreq_hold = on\nMODE_UNIX = disabled\nnmea = rmc\n# synced T\n" },
     };
     for (unsigned i=0;i<sizeof U/sizeof *U;i++){
       char *o; size_t on; int ch=cfg_upsert(U[i].in,strlen(U[i].in),it,5,mk,&o,&on);
       if (U[i].want ? (!ch || on!=strlen(U[i].want) || memcmp(o,U[i].want,on)) : ch){
         fprintf(stderr,"cfg_upsert FAIL %u: %.*s\n",i,ch?(int)on:0,ch?o:""); fail=1; }
+      else if (ch){ char *o2; size_t on2;                      // and its own result is left as it is
+        if (cfg_upsert(o,on,it,5,mk,&o2,&on2)){ fprintf(stderr,"cfg_upsert FAIL %u: changed again: %.*s\n",i,(int)on2,o2); fail=1; free(o2); } }
       free(o); }
     // the set reader: whole and in order is taken; a bad checksum, a gap or a strange value is not
     int save=opt_cfgsync; opt_cfgsync=0;                       // parse only: never touch a drive from the self-test
@@ -1931,6 +2105,44 @@ static int self_test(void){
         cfg_sync_line(b); }
       if (g_cfgset.n!=S[i].n){ fprintf(stderr,"cfg set FAIL %u: %d lines taken\n",i,g_cfgset.n); fail=1; } }
     g_cfgset.open=0; g_cfgset.n=0; opt_cfgsync=save; }
+  // The rate of the clock's counter: one reading far from the learned rate changes nothing, a rate that stays does.
+  { Rate r={80e6,0,0,0}; int bad=0, said=0;
+    #define STEADY(n) for (int i=0;i<(n);i++) said+=rate_note(&r,80000010.0+(double)(i%7-3))
+    rate_note(&r,64000000.0); if (r.have) bad|=1;                       // the first reading alone is no rate
+    rate_note(&r,80000010.0); if (r.have) bad|=1;                       // nor are two that do not agree
+    rate_note(&r,80000012.0); if (!r.have || fabs(r.f-80000011.0)>2) bad|=1;
+    STEADY(30); if (fabs(r.f-80000010.0)>4 || said) bad|=2;
+    double f=r.f;
+    rate_note(&r,64000000.0); rate_note(&r,96000000.0); if (r.f!=f) bad|=4;      // a pulse that came early, and the long second after it
+    rate_note(&r,75100000.0); if (r.f!=f) bad|=4;                       // 162 s without a message: the 32-bit count went round three times
+    rate_note(&r,120000000.0); rate_note(&r,-80000010.0); if (r.f!=f || !r.have) bad|=4;
+    rate_note(&r,80009000.0); if (r.f!=f) bad|=4;                       // 112 ppm away in one second: no oscillator does that
+    STEADY(5); if (fabs(r.f-80000010.0)>4) bad|=8;
+    for (int i=0;i<7;i++) said+=rate_note(&r,72000000.0+(double)(i%3));
+    if (fabs(r.f-80000010.0)>4 || said) bad|=16;                        // seven seconds at another rate: not yet
+    said+=rate_note(&r,72000001.0); if (fabs(r.f-72000001.0)>2 || said!=1) bad|=16;   // the eighth: the oscillator has changed
+    for (int i=0;i<4;i++) rate_note(&r,80000010.0);
+    rate_note(&r,72000001.0); for (int i=0;i<4;i++) rate_note(&r,80000010.0);
+    if (fabs(r.f-72000001.0)>2) bad|=32;                                // the other rate has to hold without a break
+    r=(Rate){80e6,0,0,0}; said=0;
+    for (int i=0;i<600;i++) said+=rate_note(&r,80000000.0+40.0*i);      // a drift of 0.5 ppm each second is followed
+    if (!r.have || fabs(r.f-(80000000.0+40.0*599))>500 || said) bad|=64;
+    #undef STEADY
+    if (bad){ fprintf(stderr,"counter rate FAIL (0x%x)\n",bad); fail=1; } }
+  // The pulse message counts when its checksum is right, and has two digits and nothing after them.
+  { static const struct { const char *l; int ok; } M[] = {
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*2F", 1 },
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7,1000000000,512,999990000*0D", 1 },
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*2f", 1 },      // small letters are the same number
+      { "$PMTXTS,7,1798000001,0,79990,79999,-40,12,32,7*2F", 0 },      // a digit changed on the way
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*2", 0 },
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*2F0", 0 },
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7", 0 },
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*", 0 },
+    };
+    for (unsigned i=0;i<sizeof M/sizeof *M;i++){ Pmtxts x;
+      if ((parse_pmtxts(M[i].l,&x)==0)!=M[i].ok){ fprintf(stderr,"pulse message FAIL %u: %s\n",i,M[i].l); fail=1; }
+      else if (M[i].ok && (x.epoch!=1798000000UL || x.flags!=7 || x.ext!=(i==1))){ fprintf(stderr,"pulse message FAIL %u: read wrong\n",i); fail=1; } } }
   fprintf(stderr,"[pccd] self-test %s\n",fail?"FAILED":"OK");
   return fail;
 }
@@ -1959,31 +2171,51 @@ static void broadcast_line(const char *line){
   char msg[600]; int n=snprintf(msg,sizeof msg,"%s",line); if (n<=0) return;
   for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0 && g_cli[i].ws) ws_send_text(&g_cli[i],msg,n);
 }
-static int listen_open(int port){
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
+// This computer has two addresses for itself, and "localhost" is both: 127.0.0.1 and [::1]. A browser may ask at
+// [::1] first. If pccd did not listen there, any program of any account could, and answer http://localhost:<port>
+// in pccd's place: with a page that the browser then takes for the app's, and that pccd would trust by its origin.
+// So pccd listens at both (six: at [::1]), and every rule on Host and Origin is the same for both.
+static int listen_open(int port, int six){
+  int fd = socket(six?AF_INET6:AF_INET, SOCK_STREAM, 0);
+  if (fd<0) return -1;                                  // a computer without IPv6 has no [::1]
   fcntl(fd, F_SETFD, FD_CLOEXEC);                       // don't leak the listener to subprocesses or across execv
   int one=1; setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&one,sizeof one);
   struct sockaddr_in a; memset(&a,0,sizeof a);
   a.sin_family=AF_INET; a.sin_port=htons((uint16_t)port);
   a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);             // localhost ONLY — never exposed to the LAN
-  if (bind(fd,(struct sockaddr*)&a,sizeof a)<0 || listen(fd,128)<0){ int e=errno; close(fd); errno=e; return -1; }
+  struct sockaddr_in6 b; memset(&b,0,sizeof b);
+  b.sin6_family=AF_INET6; b.sin6_port=htons((uint16_t)port); b.sin6_addr=in6addr_loopback;
+  if (six) setsockopt(fd,IPPROTO_IPV6,IPV6_V6ONLY,&one,sizeof one);
+  if (bind(fd, six?(struct sockaddr*)&b:(struct sockaddr*)&a, six?sizeof b:sizeof a)<0 || listen(fd,128)<0){ int e=errno; close(fd); errno=e; return -1; }
   fcntl(fd,F_SETFL,O_NONBLOCK);                         // a caller that gives up before accept() must not hold the loop
   return fd;
 }
+// [::1] is tried at the start and then every 5 s until pccd has it: just after an update a child of the old
+// program can hold it for a moment, and another program that has taken it may end. The log says once why not.
+static void listen6_try(void){
+  static double next=0; static int said=0;
+  if (g_listen6>=0 || now_mono_ns()<next) return;
+  next=now_mono_ns()+5e9;
+  if ((g_listen6=listen_open(opt_port,1))>=0){ if (said) fprintf(stderr,"[pccd] listening on [::1]:%d now\n",opt_port); return; }
+  if (said) return;
+  said=1;
+  if (errno==EADDRINUSE) fprintf(stderr,"[pccd] cannot listen on [::1]:%d: %s. A browser that asks for http://localhost:%d there gets the answer of that other program\n",opt_port,strerror(errno),opt_port);
+  else fprintf(stderr,"[pccd] no [::1] on this computer (%s): listening on 127.0.0.1 only\n",strerror(errno));
+}
 // Take the connections that are waiting. When every place is in use, the ones that have sent no whole
 // request in 250 ms make room; if there is none, the new ones wait in the queue.
-static void accept_clients(void){
+static void accept_clients(int lfd){
   double now=now_mono_ns();
   for (int round=0; round<MAXCLI; round++){
     Client *c=NULL;
     for (int i=0;i<MAXCLI && !c;i++) if (g_cli[i].fd<0) c=&g_cli[i];
     if (!c && round==0) for (int i=0;i<MAXCLI;i++) if (!g_cli[i].ws && now-g_cli[i].t0>250e6){ cli_close(&g_cli[i]); c=&g_cli[i]; }
     if (!c) return;
-    int fd=accept(g_listen,NULL,NULL);
+    int fd=accept(lfd,NULL,NULL);
     if (fd<0) return;
     int one=1; setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&one,sizeof one);   // a line reaches the tab when it is sent
     fcntl(fd,F_SETFD,FD_CLOEXEC); fcntl(fd,F_SETFL,O_NONBLOCK);
-    c->fd=fd; c->ws=0; c->len=0; c->t0=now;
+    c->fd=fd; c->ws=0; c->len=0; c->t0=now; c->unsent=0;
   }
 }
 // ---- optional static file server (-w) -------------------------------------------------------------
@@ -2233,14 +2465,23 @@ static void drive_request(Client *c, const char *method, const char *want, const
   char body[160]; int bn=snprintf(body,sizeof body,"{\"ok\":true,\"bytes\":%ld,\"version\":\"%s\",\"backup\":%s}",cl,ver,kept?"true":"false");
   http_cors(c,"200 OK","application/json",NULL,body,(size_t)bn);
 }
+// Say who was turned away, at most once a minute: a page can ask thousands of times.
+static void refused(const char *what, const char *who){
+  static double last=0; double now=now_mono_ns();
+  if (last && now-last<60e9) return;
+  last=now; fprintf(stderr,"[pccd] refused %s %s\n",what,who);
+}
 // Fork a child to answer one client, so a long read or a slow client never holds up the timing loop.
 // Returns 1 in the child (answer, then _exit) and 0 in the parent, where nothing is left to do: the child
 // has the socket, or the client was told to try again. The child starts with a copy of everything the
 // loop knows, so /health and /raw are as good from there. A client that takes nothing for READER_S is left, and
-// an answer that is still being worked out after ANSWER_S is given up: there is room for MAXKID of them.
-static int respond_detached(Client *c, int drive){
+// an answer that is still being worked out after ANSWER_S is given up. There is room for MAXKID of them, of
+// which /health alone (quick) may take the last ones: see MAXBIG.
+static int respond_detached(Client *c, int drive, int quick){
   int d=0; if (drive) while (d<MAXDRV && g_drv[d]) d++;
-  pid_t k = g_kids<MAXKID && d<MAXDRV ? fork() : -1;
+  int room = g_kids<(quick?MAXKID:MAXBIG) && d<MAXDRV;
+  if (!room) refused("a request:","every place for an answer is in use");
+  pid_t k = room ? fork() : -1;
   if (k<0){ http_simple(c,"503 Service Unavailable","text/plain","busy: try again\n"); return 0; }
   if (k>0){ g_kids++; if (drive) g_drv[d]=k; cli_close(c); return 0; }
   child_init(c->fd);
@@ -2301,12 +2542,6 @@ static void history_respond(Client *c, const char *q){
   }
 }
 static void http_answer(Client *c, const char *method, char *path);
-// Say who was turned away, at most once a minute: a page can ask thousands of times.
-static void refused(const char *what, const char *who){
-  static double last=0; double now=now_mono_ns();
-  if (last && now-last<60e9) return;
-  last=now; fprintf(stderr,"[pccd] refused %s %s\n",what,who);
-}
 // One HTTP request per plain connection. The loop does the WebSocket upgrade itself; a child answers the rest.
 static void http_or_upgrade(Client *c){
   c->buf[c->len]=0;
@@ -2331,7 +2566,7 @@ static void http_or_upgrade(Client *c){
       "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
       "Sec-WebSocket-Accept: %s\r\n\r\n",acc);
     int tabs=0; for (int j=0;j<MAXCLI;j++) if (g_cli[j].fd>=0 && g_cli[j].ws) tabs++;
-    if (tabs>=MAXWS){ http_simple(c,"503 Service Unavailable","text/plain","too many tabs\n"); return; }
+    if (tabs>=MAXWS){ refused("a tab:","every place for a tab is in use"); http_simple(c,"503 Service Unavailable","text/plain","too many tabs\n"); return; }
     if (send(c->fd,resp,(size_t)n,MSG_DONTWAIT)!=n){ cli_close(c); return; }
     c->ws=1; c->len=0;
     int room=512*1024; setsockopt(c->fd,SOL_SOCKET,SO_SNDBUF,&room,sizeof room);   // ten minutes of lines for a tab that has stopped reading; then it is dropped
@@ -2357,7 +2592,7 @@ static void http_or_upgrade(Client *c){
   }
   if (!strcmp(method,"POST") && body_missing(c)) return;    // the rest of the body is still on its way
   if (!strncmp(path,"/history",8)) raw_flush();             // the child reads what we have written
-  if (!respond_detached(c,!strncmp(path,"/drive",6))) return;
+  if (!respond_detached(c,!strncmp(path,"/drive",6),!strncmp(path,"/health",7))) return;
   http_answer(c,method,path);
   _exit(0);                                                 // not exit(): the stdio buffers belong to the parent
 }
@@ -2445,6 +2680,15 @@ static void http_answer(Client *c, const char *method, char *path){
     "pccd: Precision Clock bridge. WebSocket here; GET /health for status.\n");
 }
 static void upd_start(int dry, Client *c);                // both with the updates, below; a "pccd:" control frame calls them
+// A tab is told when its command was not written to the clock (no clock, or its port takes no more): the first
+// one by name, and how many it was when a command of that tab is written again. One frame for a run, and no
+// more: the app takes every frame as a sign that the clock is there, and leaves a clock that says nothing for 8 s.
+static void cmd_told(Client *c, const char *cmd, int written){
+  char f[360]; int n=0;
+  if (!written){ if (!c->unsent++) n=snprintf(f,sizeof f,"pccd:command not-sent %s",cmd); }
+  else if (c->unsent){ n=snprintf(f,sizeof f,"pccd:command sent-again %ld",c->unsent); c->unsent=0; }
+  if (n>0) ws_send_text(c,f,n);
+}
 static void upd_tell(Client *c, const char *msg);
 static void web_progress(Client *cli, const char *msg);
 static int  web_refresh(int dry, Client *cli);
@@ -2481,11 +2725,7 @@ static void ws_read(Client *c, int serial_fd){
             else { g_web_manual=1; web_progress(c,"started"); }
           }
           else upd_tell(c,"error unknown-control");
-        } else if (serial_fd>=0){
-          raw_line(cmd,1);
-          memcpy(cmd+n,"\r\n",2);                               // the firmware ends a line with CR LF
-          if (write(serial_fd,cmd,(size_t)n+2)<0){ /* the read side sees a lost port */ }
-        }
+        } else cmd_told(c,cmd, serial_fd>=0 && clock_send(serial_fd,cmd)>=0);   // a lost port is seen where it is read
       }
     }
     memmove(c->buf, c->buf+off+plen, c->len-(off+plen));
@@ -2495,9 +2735,11 @@ static void ws_read(Client *c, int serial_fd){
 
 // ---- $PMTXTS ------------------------------------------------------------------------------------
 // $PMTXTS,seq,epoch,subms,systick,load,calerr,sincecal,temp,flags[,dwt_pps,sof_frame,dwt_sof]*CC
-typedef struct { unsigned long seq, epoch, subms, systick, load; long flags; long calerr; double temp; uint32_t dwt_pps,dwt_sof; unsigned sof_frame; int ext; } Pmtxts;
+// -1: not a pulse message, or one that did not arrive whole. Its second, its counts and its temperature are then
+// not used for anything: a changed digit would put a wrong time into chrony or a wrong row into the recording.
 static int parse_pmtxts(const char *line, Pmtxts *o){
   memset(o,0,sizeof *o);                                  // short (non-DWT) sentences leave the ext fields zero
+  if (strlen(line)>=512 || !nmea_sum_ok(line)) return -1;
   char body[512]; snprintf(body,sizeof body,"%s",line+1);
   char *star=strchr(body,'*'); if (star) *star=0;
   char *tok[16]; int nt=0; char *s=body+7;              // after "PMTXTS,"
@@ -2991,8 +3233,9 @@ int main(int argc, char **argv){
 
   { char t[]="/tmp/pccd-lock-XXXXXX"; g_lock=mkstemp(t); if (g_lock>=0){ unlink(t); fcntl(g_lock,F_SETFD,FD_CLOEXEC); } }   // drive_lock()
   // Just after an update, a child of the old program can hold the port for some milliseconds more: try for 3 s.
-  for (double end=now_mono_ns()+3e9; (g_listen=listen_open(opt_port))<0 && errno==EADDRINUSE && now_mono_ns()<end && !g_stop;) usleep(20000);
+  for (double end=now_mono_ns()+3e9; (g_listen=listen_open(opt_port,0))<0 && errno==EADDRINUSE && now_mono_ns()<end && !g_stop;) usleep(20000);
   if (g_listen<0){ fprintf(stderr,"[pccd] cannot listen on 127.0.0.1:%d: %s\n",opt_port,strerror(errno)); return 1; }
+  listen6_try();
   if (bakpath[0]) bak_reap_at = now_mono_ns() + 15e9;   // port bound → arm the rollback-copy reap
   fprintf(stderr,"[pccd] v" PCCD_VERSTR " — http/ws on http://127.0.0.1:%d  (health: /health)%s\n",opt_port,opt_dry?"  [DRY RUN]":"");
   if (opt_webroot) fprintf(stderr,"[pccd] serving the PCC app from %s\n[pccd]   -> open http://localhost:%d in ANY browser, then CONNECT DEVICE\n",opt_webroot,opt_port);
@@ -3004,7 +3247,7 @@ int main(int argc, char **argv){
 
   int sfd=-1, others=0; double next_retry=0;            // others: USB serial ports that are not the clock's
   char line[512]; int li=0, overrun=0;
-  double f_dwt=80e6; int haveRate=0; uint32_t prevDwt=0; int havePrev=0;
+  Rate rate={80e6,0,0,0}; uint32_t prevDwt=0; int havePrev=0;
 
   while (!g_stop){
     double t_iter = now_mono_ns();   // spin-guard: iteration start; did_serial gates the floor sleep
@@ -3032,6 +3275,7 @@ int main(int argc, char **argv){
       if (t_iter > next_drive){ drive_scan(); next_drive = t_iter + 5e9; } }
     clean_when_due(); rec_look();
     upd_turn();
+    if (g_cmd_rest_n) clock_rest(sfd);                    // the rest of a command that the port took in part
     // Self-heal the $PMTXTS stream: port open but nothing landing for 60 s → re-assert `pps = on`.
     // Covers a clock reboot (back to the pps=off config default), a reflash, and any app that switched
     // it off behind our back. Costs one 10-byte write a minute in the worst case (no GPS lock).
@@ -3045,16 +3289,16 @@ int main(int argc, char **argv){
       if (!dev && serial_autopick(devbuf,sizeof devbuf,&others)==0) dev=devbuf;
       if (dev && (sfd=serial_open(dev))>=0){
         if (g_nodev_warned){ fprintf(stderr,"[pccd] clock reappeared: %s\n",dev); g_nodev_warned=0; }
-        g_serial_open=1;
+        g_serial_open=1; clock_port_new();
         pps_assert(sfd);                               // our feed, our switch — the clock boots with pps=off
-        g_cfg_ask = 1;                                 // a (re)connected clock may hold menu choices config.txt lacks
+        g_cfg_ask = 1; g_cfg_held = 0;                 // a (re)connected clock may hold menu choices config.txt lacks
         usb_close(); usb_open(serial_location(dev)); g_strays=0; g_far_n=0;   // the frame counter of this same device
 #ifdef __APPLE__
         fprintf(stderr,"[pccd] serial open: %s%s\n",dev,g_usb?"":"  (no USB frame clock — arrival timestamps, ~ms accuracy)");
 #else
         fprintf(stderr,"[pccd] serial open: %s  (arrival timestamps — Linux has no USB frame clock; ~ms accuracy)\n",dev);
 #endif
-        havePrev=0; haveRate=0; li=0; overrun=0; pf_reset(); reg_reset(); raw_head=raw_cnt=0;   // fresh session, empty raw window
+        havePrev=0; rate.have=0; rate.ncand=0; li=0; overrun=0; pf_reset(); reg_reset(); raw_head=raw_cnt=0;   // fresh session, empty raw window
       } else {
         // Nothing to open. Say so ONCE per outage (mirrors the chrony-EACCES warn-once above): a
         // launchd pccd otherwise logs the listen banner then goes silent — same signature as a hang.
@@ -3071,17 +3315,20 @@ int main(int argc, char **argv){
     }
     chrony_try_connect();
 
-    struct pollfd pf[2+MAXCLI]; int np=0, iSer=-1, iLis;
+    listen6_try();
+    struct pollfd pf[3+MAXCLI]; int np=0, iSer=-1, iLis, iLis6=-1, iCli;
     if (sfd>=0){ pf[np].fd=sfd; pf[np].events=POLLIN; iSer=np++; }
     pf[np].fd=g_listen; pf[np].events=POLLIN; iLis=np++;
+    if (g_listen6>=0){ pf[np].fd=g_listen6; pf[np].events=POLLIN; iLis6=np++; }
+    iCli=np;                                              // the clients follow the listeners
     int cmap[MAXCLI];
-    for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0){ cmap[np-(iLis+1)]=i; pf[np].fd=g_cli[i].fd; pf[np].events=POLLIN; np++; }
+    for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0){ cmap[np-iCli]=i; pf[np].fd=g_cli[i].fd; pf[np].events=POLLIN; np++; }
     if (poll(pf,np,500)<0){ if (errno==EINTR) continue; break; }   // interrupted: pf still holds what the last wait found
 
     // client traffic
-    for (int p=iLis+1;p<np;p++){
+    for (int p=iCli;p<np;p++){
       if (!(pf[p].revents & (POLLIN|POLLHUP|POLLERR))) continue;
-      Client *c=&g_cli[cmap[p-(iLis+1)]];
+      Client *c=&g_cli[cmap[p-iCli]];
       int r=(int)read(c->fd,c->buf+c->len,sizeof c->buf-1-c->len);
       if (r<0 && (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)) continue;
       if (r<=0){ cli_close(c); continue; }
@@ -3093,7 +3340,8 @@ int main(int argc, char **argv){
     // 8 s is generous for a loopback request. The 500 ms poll timeout guarantees this sweep runs even with
     // no traffic.
     { double nn=now_mono_ns(); for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0 && !g_cli[i].ws && nn-g_cli[i].t0>REQUEST_S*1e9) cli_close(&g_cli[i]); }
-    if (pf[iLis].revents & POLLIN) accept_clients();        // after the traffic above, whose places these may take
+    if (pf[iLis].revents & POLLIN) accept_clients(g_listen);   // after the traffic above, whose places these may take
+    if (iLis6>=0 && (pf[iLis6].revents & POLLIN)) accept_clients(g_listen6);
     // serial — POLLNVAL matters: a USB-serial node that vanishes oddly on re-enumeration (a flash /
     // replug, routine here) can leave an fd that poll() reports as INVALID rather than HUP. Without
     // POLLNVAL in the mask that fd is never drained or closed, so poll returns it ready every
@@ -3124,23 +3372,24 @@ int main(int argc, char **argv){
               if ((x.flags & 3) == 3) date_note((double)x.epoch);
               if ((x.flags & 3) == 3 && x.epoch>=946684800UL && x.epoch<4102444800UL)      // 2000..2099: any other is no date of a clock, and gets no day file
                 hist_C(x.epoch, x.subms, x.systick, x.load, x.ext, x.dwt_pps);                 // the clock's own 1 Hz phase
-              if (x.ext && havePrev){ int32_t d=(int32_t)(x.dwt_pps-prevDwt);
-                if (d>60000000 && d<100000000){ f_dwt = haveRate ? 0.9*f_dwt+0.1*d : (double)d; haveRate=1; } }
+              if (x.ext && havePrev){ double was=rate.f;
+                if (rate_note(&rate,(double)(int32_t)(x.dwt_pps-prevDwt)))
+                  fprintf(stderr,"[pccd] the clock's cycle counter now runs at %.0f per second (it was %.0f)\n",rate.f,was); }
               if (x.ext){ prevDwt=x.dwt_pps; havePrev=1; }
               if ((x.flags & 3) == 3){                   // require valid(b0)+pps(b1); rtc(b2) NOT required
                 double pps_wall; const char *how; double late=0; int stray=0;   // late: ms from the pulse to its message
                 // Portable SOF-regression anchor (runs on every platform when the SOF fields + a
                 // DWT-rate estimate are present). NAN until it has REG_MIN history.
-                double reg_mono = (x.ext && haveRate)
-                  ? reg_pps_mono(x.sof_frame, x.dwt_pps, x.dwt_sof, (double)x.epoch, rx_mono, f_dwt)
+                double reg_mono = (x.ext && rate.have)
+                  ? reg_pps_mono(x.sof_frame, x.dwt_pps, x.dwt_sof, (double)x.epoch, rx_mono, rate.f)
                   : NAN;
-                if (x.ext && gotF && haveRate){
+                if (x.ext && gotF && rate.have){
                   // IOKit hardware anchor — macOS production, and the ground truth we grade the
                   // regression against: place the named frame on the host clock, step DWT to the edge.
                   long dframe=(long)((x.sof_frame-(unsigned)(hf&0x7FF))&0x7FF);
                   if (dframe>1024) dframe-=2048;
                   double sof_mono = hmono + (double)dframe*1.0e6;             // 1 frame = 1 ms
-                  double pps_mono = sof_mono + (double)(int32_t)(x.dwt_pps-x.dwt_sof)/f_dwt*1e9;
+                  double pps_mono = sof_mono + (double)(int32_t)(x.dwt_pps-x.dwt_sof)/rate.f*1e9;
                   pps_wall = wall_of_mono_ns(pps_mono); how="sof"; late=(rx_mono-pps_mono)*1e-6; stray=!pulse_on_time(pps_mono,rx_mono);
                   if (!isnan(reg_mono) && !stray){ double d=pps_mono-reg_mono; reg_dsum+=d; reg_dsq+=d*d; reg_dn++; }
                 } else if (!isnan(reg_mono)){
@@ -3175,6 +3424,8 @@ int main(int argc, char **argv){
                 fprintf(stderr,"[pccd] pps seq=%lu flags=0x%lx REJECTED (need valid+pps; b0=%ld b1=%ld b2=%ld)\n",
                         x.seq, (unsigned long)x.flags, x.flags&1L, (x.flags>>1)&1L, (x.flags>>2)&1L);
               }
+            } else if (!g_ndamaged++){
+              fprintf(stderr,"[pccd] a pulse message with a wrong checksum arrived: it is not used (the count of these is given at exit)\n");
             }
           }
         } else if (overrun){
@@ -3195,6 +3446,7 @@ int main(int argc, char **argv){
     if (!did_serial && now_mono_ns()-t_iter < 1.0e6){ struct timespec ts={0,5*1000*1000}; nanosleep(&ts,NULL); }
   }
   fprintf(stderr,"[pccd] exiting — %ld PPS samples processed, %ld usable, %ld sent as avg%d groups, %ld outliers rejected\n",g_nseen,g_nsent,pf_groups,PF_AGG,pf_rejects);
+  if (g_ndamaged) fprintf(stderr,"[pccd] %ld pulse message%s arrived with a wrong checksum, and %s not used\n",g_ndamaged,g_ndamaged==1?"":"s",g_ndamaged==1?"was":"were");
   if (reg_dn>0){ double m=reg_dsum/reg_dn, v=reg_dsq/reg_dn-m*m; if(v<0)v=0;
     fprintf(stderr,"[pccd] SOF-regression vs IOKit anchor: n=%ld  bias=%+.1fus  jitter(RMS about mean)=%.1fus\n",reg_dn,m*1e-3,sqrt(v)*1e-3); }
   worker_stop(&g_web_child); worker_stop(&g_upd_child); upd_clear(1);     // a download ends here, and leaves nothing
@@ -3203,5 +3455,6 @@ int main(int argc, char **argv){
   usb_close();
   if (g_chrony>=0) close(g_chrony);
   if (g_listen>=0) close(g_listen);
+  if (g_listen6>=0) close(g_listen6);
   return 0;
 }

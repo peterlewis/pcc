@@ -94,6 +94,11 @@ def status(s):
 with Pccd("-w", web) as d:
     socks = [ask(d, "/huge.bin", 4096) for _ in range(40)]; got = [status(s) for s in socks]
     check("of 40 at once, 32 are answered and 8 are told to try again", (got.count(200), got.count(503)) == (32, 8), got)
+    # One program now holds every place for a large answer. The app asks /health to learn that pccd is here.
+    asked = [d.get("/health", timeout=1.5).status for _ in range(12)]
+    check("/health is answered while every such place is held", asked == [200] * 12, asked)
+    check("...and nothing else gets a place meanwhile", d.get("/index.html", timeout=1.5).status == 503)
+    check("the log says that the places are all in use", "every place for an answer is in use" in d.log(), d.log()[-300:])
     for s in socks: s.close()
     check("when they have gone there is room again", wait_for(lambda: d.get("/big.bin", timeout=5).status == 200, 5))
 

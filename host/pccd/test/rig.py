@@ -67,10 +67,12 @@ class Reply:
 
 class WS:
     """One WebSocket client. .status is the handshake's answer; .lines() reads whole text frames."""
-    def __init__(self, port, path="/", host=None, origin=None, rcvbuf=None, headers=None):
-        self.s = socket.socket()
+    def __init__(self, port, path="/", host=None, origin=None, rcvbuf=None, headers=None, six=False):
+        self.s = socket.socket(socket.AF_INET6 if six else socket.AF_INET)
         if rcvbuf: self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
-        self.s.settimeout(3); self.s.connect(("127.0.0.1", port)); self.buf = b""; self.closed = False; self.bad = 0
+        self.s.settimeout(3); self.buf = b""; self.closed = False; self.bad = 0
+        try: self.s.connect(("::1" if six else "127.0.0.1", port))
+        except OSError: self.closed = True; self.reply = Reply(b""); self.status = 0; return      # nobody listens there
         h = headers if headers is not None else {"Upgrade": "websocket", "Connection": "Upgrade",
             "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13"}
         req = "GET %s HTTP/1.1\r\n" % path + ("Host: %s\r\n" % (host or "127.0.0.1:%d" % port) if host != "" else "")
@@ -182,10 +184,11 @@ class Pccd:
         ext = ",%d,%d,%d" % sofs if sofs else ""
         return self.feed(sentence("PMTXTS,%d,%d,0,79990,79999,%d,60,%.1f,%X%s" % (seq, epoch, calerr, temp, flags, ext)))
 
-    def request(self, text, timeout=3.0, body=b""):
-        s = socket.socket(); s.settimeout(timeout); raw = b""
+    def request(self, text, timeout=3.0, body=b"", six=False):
+        """six: by [::1], the other address of this computer."""
+        s = socket.socket(socket.AF_INET6 if six else socket.AF_INET); s.settimeout(timeout); raw = b""
         try:
-            s.connect(("127.0.0.1", self.port)); s.sendall(text.encode("latin1") + body)
+            s.connect(("::1" if six else "127.0.0.1", self.port)); s.sendall(text.encode("latin1") + body)
             while True:
                 d = s.recv(65536)
                 if not d: break
@@ -194,11 +197,11 @@ class Pccd:
         finally: s.close()
         return Reply(raw)
 
-    def get(self, path, host=None, origin=None, method="GET", body=b"", timeout=3.0, names=str):
+    def get(self, path, host=None, origin=None, method="GET", body=b"", timeout=3.0, names=str, six=False):
         h = {} if host == "" else {"Host": host or "127.0.0.1:%d" % self.port}
         if origin: h["Origin"] = origin
         if body or method == "POST": h["Content-Length"] = str(len(body))
-        return self.request("%s %s HTTP/1.1\r\n%s\r\n" % (method, path, "".join("%s: %s\r\n" % (names(k), v) for k, v in h.items())), timeout, body)
+        return self.request("%s %s HTTP/1.1\r\n%s\r\n" % (method, path, "".join("%s: %s\r\n" % (names(k), v) for k, v in h.items())), timeout, body, six)
 
     def health(self, timeout=2.0):
         """(answered, seconds)"""

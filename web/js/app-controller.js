@@ -7,7 +7,7 @@ import * as ASTRO from './astro-fw.js?v=91';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=9';
 import { prepReview, drawReview, tAtX } from './review.js?v=5';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=16';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=17';
 import { groundPoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=14';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes, withModelOf } from './clock-settings.js?v=5';
@@ -147,7 +147,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=94'), import('./clockface-svg.js?v=118'), import('./sim.js?v=112'), import('./charts.js?v=117'), import('./realdev.js?v=136'), import('./emu-driver.js?v=57'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=94'), import('./clockface-svg.js?v=118'), import('./sim.js?v=113'), import('./charts.js?v=117'), import('./realdev.js?v=137'), import('./emu-driver.js?v=57'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -162,6 +162,11 @@ class Component extends DcLite {
         if (this._pccdUpdating) return;   // don't null bridgeInfo mid-update — it would unmount the panel + its live progress
         return this.realdev.detectBridge().then((j) => {
         const next = j || null, prev = this.state.bridgeInfo;
+        // One answer that gets lost says nothing about pccd: the question has 350 ms, and pccd may be busy. What the
+        // app knows stays, and it asks once more a second later. Two in a row: pccd is gone.
+        clearTimeout(this._askAgain);
+        if (!next && prev && !this._pccdMissed) { this._pccdMissed = true; this._askAgain = setTimeout(probeBridge, 1000); return; }
+        this._pccdMissed = false;
         // A different pccd (updated, restarted, or gone) may answer the per-satellite / position series differently.
         if ((next && next.version) !== (prev && prev.version)) { this._archTrail = null; this._archTrailNone = false; this._archHist = null; this._archPosNone = false; this._horizon = null; }
         if (JSON.stringify(next) !== JSON.stringify(prev || null)) this.setState({ bridgeInfo: next });
@@ -444,6 +449,9 @@ class Component extends DcLite {
   // The SKY accumulations (az/el trails, ground tracks, C/N0 + pos/DOP/fix histories) build up over
   // hours and used to die on every reload. The clock's are kept, so a reload or a lost connection gets the
   // sky back. A simulation computes its own at each start.
+  // What is kept is of one clock, and says which: the port as its connection names it (S.portLabel). Through pccd
+  // that is the port's path, which holds the clock's serial number on a Mac. Web Serial gives the USB IDs alone, the
+  // same for every Mk IV. Another clock does not get this history, and neither does one kept without the mark.
   SKY_HIST = 'pccweb.skyHist.real';
   saveSkyHistory() {
     const S = this.session && this.session.S;
@@ -451,7 +459,7 @@ class Component extends DcLite {
     const m2a = (m) => [...m.entries()];
     const paint = !!this.pccdRecorder();
     const payload = {
-      v: 1, savedAt: Date.now(), obs: S.obs ? { lat: S.obs.lat, lon: S.obs.lon } : null,
+      v: 2, clock: S.portLabel || '', savedAt: Date.now(), obs: S.obs ? { lat: S.obs.lat, lon: S.obs.lon } : null,
       trails: m2a(S.trails), gtrails: m2a(S.gtrails),
       // With a pccd archive on the bridge host, that is the system of record — this store becomes a
       // paint cache for instant reload, so the bulky series keep only a short tail. Web Serial (no
@@ -473,7 +481,7 @@ class Component extends DcLite {
     if (!S) return;
     let p = null;
     try { p = JSON.parse(localStorage.getItem(this.SKY_HIST) || 'null'); } catch (e) {}
-    if (!p || p.v !== 1) return;
+    if (!p || p.v !== 2 || p.clock !== (S.portLabel || '')) return;
     if (Date.now() - p.savedAt > 12 * 3600e3) return;   // half a sidereal lap — older sky is stale
     // Adopt the saved observer BEFORE restoring, so the connect-time obs-seed (realdev.js: first
     // GGA clears the trails when the fix moved >1e-4 deg from S.obs) sees the location the history
@@ -3006,6 +3014,7 @@ class Component extends DcLite {
   // The clock, the wait for one, or an attempt to connect: it ends here, and the app has its own settings again.
   async stopWaiting() {
     clearTimeout(this._retry);
+    this._connecting = false;                 // an attempt on its way is given up (realdev.disconnect), and CONNECT may start another at once
     this._dsAuto.clear();
     this.setState({ linkLost: null });
     const gone = this.realdev && this.realdev.disconnect();
@@ -3035,7 +3044,9 @@ class Component extends DcLite {
     }
     if (this._reviewing) this.exitReview();   // a connect starts the live buffers afresh: give S back first
     this.setSim(false);                       // no line of the clock may meet the simulated ones
-    this._connecting = true;
+    // This attempt. One that stopWaiting() gave up still waits for an answer (pccd's, up to 350 ms) and ends there by
+    // itself: it must not keep a click on CONNECT out meanwhile, nor take the flag from the attempt that follows it.
+    const turn = this._connecting = {};
     try {
       await this.realdev.connect({ quiet });
       clearTimeout(this._brTimer);            // a slider that moved just before was for the page
@@ -3043,7 +3054,9 @@ class Component extends DcLite {
       clearTimeout(this._retry);
       const back = this.state.linkLost === 'lost';
       if (this.state.linkLost) this.setState({ linkLost: null });
-      if (back && await this.realdev.goesOn()) this.goOnWithClock();
+      const on = back && await this.realdev.goesOn();
+      if (this._connecting !== turn) return;  // given up while it waited for a pulse
+      if (on) this.goOnWithClock();
       else if (this.session.S.real) this.editClock(back);
       if (!this.session.S.real) return;       // gone again, or left, while this waited
       try { localStorage.setItem('pcc.realDeviceSeen', '1'); } catch (e) { /* private mode */ }
@@ -3056,7 +3069,7 @@ class Component extends DcLite {
       // pccd runs: wait for the clock. A visit that was lost is still that: the clock may have run on.
       if (e && e.noClock) { this._tries = 0; this.setState({ linkLost: this.state.linkLost === 'lost' ? 'lost' : 'none' }); this.retryLater(); }
       this.setState({});
-    } finally { this._connecting = false; }
+    } finally { if (this._connecting === turn) this._connecting = false; }
   }
 
   // The port identifier shown in the header and Connect room. Never invent an OS
