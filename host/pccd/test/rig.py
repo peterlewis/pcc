@@ -10,6 +10,18 @@ PCCD = shutil.copy2(os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./pcc
 _results = []
 
 
+def pretend():
+    """A copy of pccd that a test can give a wrong date and a bad drive (pretend.h). A client that is slow or says
+    nothing is left after one second there."""
+    out, here = os.path.join(_bin, "pccd-pretend"), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if not os.path.exists(out):
+        libs = ["-framework", "IOKit", "-framework", "CoreFoundation"] if sys.platform == "darwin" else ["-lm"]
+        r = subprocess.run([os.environ.get("CC", "cc"), "-O1", "-DREADER_S=1", "-DREQUEST_S=1", "-include", os.path.join(here, "test/pretend.h"),
+                            "-o", out, os.path.join(here, "pccd.c"), *libs], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if r.returncode: print(r.stdout.decode()[-2000:]); sys.exit("FAIL  pretend.h does not compile into pccd.c")
+    return out
+
+
 def check(name, ok, detail=""):
     _results.append(bool(ok))
     print(("PASS  " if ok else "FAIL  ") + name + (("   [" + str(detail) + "]") if detail != "" and not ok else ""), flush=True)
@@ -106,8 +118,9 @@ class WS:
 
 
 class Pccd:
-    """A running pccd with its stand-in clock. Use as a context manager."""
-    def __init__(self, *args, env=None, drive=None, hist=None, port_dev=True, binary=None, wait=True, chrony=False, own_folder=False):
+    """A running pccd with its stand-in clock. Use as a context manager. port_dev=False: a clock that is not there.
+    None: pccd looks for one on USB, so it takes a real one."""
+    def __init__(self, *args, env=None, drive=None, hist=None, port_dev=True, binary=None, wait=True, chrony=False, own_folder=False, own_group=False):
         self.work = tempfile.mkdtemp(prefix="pccd-test-")
         self.drive = os.path.join(self.work, "CLOCK"); self.hist = os.path.join(self.work, "hist")
         env = dict(env or {})
@@ -128,8 +141,8 @@ class Pccd:
         self.sock = os.path.join(self.work, "chrony.sock"); self.chrony = None
         if chrony: self.chrony = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); self.chrony.bind(self.sock)
         cmd = [binary or PCCD, "-p", str(self.port), "-s", self.sock] + ([] if own_folder else ["-H", self.hist]) + ([] if chrony else ["-n"])
-        cmd += (["-d", os.ttyname(self.slave)] if port_dev else []) + list(args)
-        self.p = subprocess.Popen(cmd, env={**os.environ, "PCCD_DRIVE": self.drive, **env}, stdout=open(self.logpath, "wb"), stderr=subprocess.STDOUT)
+        cmd += ([] if port_dev is None else ["-d", os.ttyname(self.slave) if port_dev else os.path.join(self.work, "no-clock")]) + list(args)
+        self.p = subprocess.Popen(cmd, env={**os.environ, "PCCD_DRIVE": self.drive, **env}, stdout=open(self.logpath, "wb"), stderr=subprocess.STDOUT, start_new_session=own_group)
         if wait:
             wait_for(lambda: self.get("/health", timeout=0.5).status == 200, 5)
             if port_dev: wait_for(lambda: b"pps = on" in self.commands(), 4)     # the port is open

@@ -390,9 +390,10 @@ Where it lives (unless `-H` says otherwise), following each OS's place for daemo
 A pccd older than 0.9 kept it in `history/` next to the binary; 0.9 moves those files on
 first start. Uninstalling the service leaves the history where it is.
 
-The recordings say where the clock is, so other accounts cannot read them. The service's
+The recordings say where the clock is, so other accounts cannot open the files. The service's
 are for root and the folder's group (`admin` on macOS). Run by hand, they are for your
-account alone.
+account alone. Programs on this computer can still ask pccd for the record (`/history`), as
+the app does.
 
 Real-only by construction (pccd never sees a simulation); a missing span *is* the
 record of the clock being unplugged. Files rotate at UTC midnight. Days older than 7 are
@@ -415,7 +416,7 @@ received, one file per UTC hour (`stream/YYYY-MM-DDTHH.nmea`):
 The stamp is the host's receive time in ms; `>` marks a command. The app's REVIEW replays
 this through the same parser as a live connection, so every room shows a past moment as
 it showed it live. Closed hours are gzipped; hours older than `-F` days (default 30) are
-pruned. About 12 lines a second: 56 MB a day plain, 9 MB compressed, so 30 days is roughly
+pruned. `-F 0` records no stream and leaves the hours that are there. About 12 lines a second: 56 MB a day plain, 9 MB compressed, so 30 days is roughly
 280 MB. `/health` reports it as `history.stream` (`from`, `hours`, `bytes`, `retain`).
 
 ### Exports
