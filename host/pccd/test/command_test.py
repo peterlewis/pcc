@@ -44,11 +44,18 @@ with Pccd() as d:
     check("the log says that commands were not sent", "not sent" in d.log(), d.log()[-300:])
     check("pccd answered while the port was full", quiet[0] and quiet[1] < 1.0, quiet)
     # The tab is told: the first command that was not written by name, and how many it was when one goes out again.
-    lost = [c for c in sent if c not in got]
+    # That can be more than one run. A busy Linux moves what the port took out of the way a moment late: the port
+    # then refuses, takes some forty commands more, and refuses again, all while the clock reads nothing.
+    took = set(got); runs = []                                               # of each run: its first command, how many
+    for i, c in enumerate(sent):
+        if c in took: continue
+        if i and sent[i - 1] not in took: runs[-1][1] += 1
+        else: runs.append([c, 1])
+    want = [f for c, n in runs for f in ("pccd:command not-sent " + c, "pccd:command sent-again %d" % n)]
     told = [l for l in heard if l.startswith("pccd:command")]
-    check("the tab is told of the first command that was not sent, once", told == ["pccd:command not-sent " + lost[0]], (told[:3], lost[:1]))
+    check("the tab is told of the first command that was not sent, once for each run", runs and told == want[:-1], (told[:5], want[:5]))
     after = [l for l in tab.lines(3, until=lambda o: any("sent-again" in l for l in o)) if l.startswith("pccd:command")]
-    check("...and how many it was, when its commands reach the clock again", after == ["pccd:command sent-again %d" % len(lost)], (after[:3], len(lost)))
+    check("...and how many it was, when its commands reach the clock again", after == want[-1:], (after[:3], want[-1:], runs[-3:]))
 
 # ---- no clock at all ----
 with Pccd(port_dev=False) as d:
