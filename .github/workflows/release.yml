@@ -32,6 +32,12 @@ jobs:
         with: { ref: '${{ github.event.inputs.tag || github.ref }}' }
       - id: tag
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      # A tag on a commit that still has the version of the release before it would publish programs that no
+      # installed copy takes: each one would call the update its own version. So the three must agree here.
+      - name: The tag, the version in the program and the notes agree
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: bash host/pccd/dist.sh agrees "$TAG"
 
   # Everything is tested first. The app that was built and tested there (pcc-web) goes into the archives.
   test:

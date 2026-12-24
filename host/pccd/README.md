@@ -501,8 +501,11 @@ three tarballs (`dist.sh` per runner) + `SHA256SUMS`, and publishes the GitHub r
 
     git tag -a pccd-vX.Y.Z -m 'pccd vX.Y.Z' && git push origin pccd-vX.Y.Z
 
-Release notes come from `host/pccd/RELEASE_NOTES_<version>.md` when present
-(e.g. `RELEASE_NOTES_v0.4.md`), else the changelog is auto-generated.
+Release notes come from `host/pccd/RELEASE_NOTES_<version>.md` (e.g. `RELEASE_NOTES_v0.4.md`).
+The workflow stops at its start when the tag, `PCCD_VERSION` in `pccd.c` and that file do not
+belong together. Ask the same before the tag:
+
+    bash host/pccd/dist.sh agrees pccd-vX.Y.Z
 
 The macOS job stops when it cannot sign (secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`,
 `MACOS_SIGN_ID`), because an installed pccd takes only a signed release. The signature has

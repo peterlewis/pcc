@@ -14,10 +14,19 @@
 #     dist.sh sums            SHA256SUMS over whatever tarballs already exist in dist/
 #     dist.sh local           a build for this machine, packed the same way: what test/update_test.py uses,
 #                             with PCC_WEB (the app), PCC_OUT (where to) and PCC_CFLAGS of its own
+#     dist.sh agrees <tag>    builds nothing: do the tag, the version in pccd.c and the notes file belong together?
 #
 # Run from host/pccd/ after `node web/build.mjs` (docs/ must exist). See .github/workflows/release.yml.
 set -euo pipefail
 cd "$(dirname "$0")"
+# The release workflow asks this first, and so can you before the tag. A tag on a commit that still has the version
+# before it would publish programs that no installed copy takes: each one would call the update its own version.
+if [ "${1:-}" = agrees ]; then
+  tag=${2:-}; have="pccd-v$(sed -n 's/^#define PCCD_VERSION "\([^"]*\)".*/\1/p' pccd.c)"
+  [ "$have" = "$tag" ] || { echo "::error::the tag is ${tag:-not given}, and host/pccd/pccd.c says $have"; exit 1; }
+  [ -f "RELEASE_NOTES_${tag#pccd-}.md" ] || { echo "::error::host/pccd/RELEASE_NOTES_${tag#pccd-}.md is not there"; exit 1; }
+  echo "[dist] $tag: the program and the notes agree"; exit 0
+fi
 ROOT=$(cd ../.. && pwd)
 WEB="${PCC_WEB:-$ROOT/docs}"
 OUT="${PCC_OUT:-$ROOT/host/pccd/dist}"
@@ -121,6 +130,6 @@ case "${1:-all}" in
                  build_linux linux/amd64 pccd-linux-x86_64
                  build_linux linux/arm64 pccd-linux-aarch64
                  sums ;;
-  *) echo "usage: dist.sh [all|macos|linux-x86_64|linux-aarch64|local|sums]"; exit 2 ;;
+  *) echo "usage: dist.sh [all|macos|linux-x86_64|linux-aarch64|local|sums|agrees <tag>]"; exit 2 ;;
 esac
 echo "[dist] done → $OUT"
