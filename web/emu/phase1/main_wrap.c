@@ -188,20 +188,23 @@ void emu_boot(unsigned int t){
   setPrecision();
 }
 /* --- Colon DMA model --------------------------------------------------------------------
- * On hardware the colon PWM tables (buffer_colons_L/R[200], 10 ms/step, 2 s cycle) are cycled
- * into TIM2->CCR1/CCR2 by a FREE-RUNNING DMA; colonAnimationSync() (= HAL_DMA_Abort +
- * HAL_DMA_Start on TIM5 CH1/CH2) restarts it from index 0 at a PPS whose currentTime is even.
+ * On hardware a DMA feeds the colon PWM tables (buffer_colons_L/R[200], 10 ms/step, 2 s) to
+ * TIM2->CCR1/CCR2. colonAnimationSync() (= HAL_DMA_Abort + HAL_DMA_Start on TIM5 CH1/CH2)
+ * starts it from index 0 at a PPS whose currentTime is even. It runs once (DMA_NORMAL): after 2 s
+ * without a new start it has stopped, and the colons keep the last level of the table. Before the
+ * first start they are dark.
  * currentTime's parity is NOT stable inside a second — the .900 prep pre-increments it and the
  * RMC decode rewrites it at ~.300 — so reconstructing the index from live parity (the old
  * emu_colon_step) played the table in chopped, reordered segments. Model the DMA itself: a ms
- * counter that free-runs with SysTick and zeroes exactly where the firmware restarts the real
+ * counter that runs with SysTick and zeroes exactly where the firmware restarts the real
  * DMA. Defining HAL_DMA_Start/Abort natively here overrides the no-op --js-library stubs (a
  * native definition always wins over a JS-library fallback), so every firmware call site —
  * even-second PPS sync, future ones — hooks the model with no emulator-side guessing. */
 static uint32_t colon_dma_ms;   /* ms since the colon DMA last (re)started */
+static int colon_dma_ran;       /* it was started since power-on */
 HAL_StatusTypeDef HAL_DMA_Start(DMA_HandleTypeDef *hdma, uint32_t src, uint32_t dst, uint32_t len){
   (void)src; (void)dst; (void)len;
-  if (hdma == &hdma_tim5_ch1) colon_dma_ms = 0;   /* colonAnimationStart(): table index 0 */
+  if (hdma == &hdma_tim5_ch1) { colon_dma_ms = 0; colon_dma_ran = 1; }   /* colonAnimationStart(): table index 0 */
   return HAL_OK;
 }
 HAL_StatusTypeDef HAL_DMA_Abort(DMA_HandleTypeDef *hdma){ (void)hdma; return HAL_OK; }
@@ -213,7 +216,7 @@ HAL_StatusTypeDef HAL_TIM_PWM_Stop(TIM_HandleTypeDef *htim, uint32_t ch){ (void)
 int emu_display_on(void){ return emu_disp_on; }
 
 void emu_tick(void){
-  colon_dma_ms++;               /* the colon DMA free-runs in the SysTick (1 ms) domain */
+  if (colon_dma_ms < 2000u) colon_dma_ms++;   /* the colon DMA, in the SysTick (1 ms) domain */
 #ifdef EMU_NATIVE64
   if (emu_vec_systick) emu_vec_systick();
 #else
@@ -617,7 +620,7 @@ void emu_boot_cold(unsigned int t){
 #endif
   emu_pwr_restore();            /* power-on: the feature switches return to their initialisers */
   ADC1->DR = emu_adc;           /* power-on: the sensor register holds what HAL_ADC_GetValue reports */
-  colon_dma_ms = 0;             /* power-on: colon DMA starts from table index 0 */
+  colon_dma_ran = 0;            /* power-on: the colon DMA waits for the first pulse */
   setNextTimestamp(currentTime);
   SetPPS( &PPS );          /* PPS_Init's job: COUNT_NORMAL setPrecision never installs one */
   setPrecision();
@@ -728,8 +731,9 @@ void emu_cuckoo_set(int anim, int op){
 #endif
 }
 
+/* The step of the colon table that the colons show, 0 to 199, or -1 before the first pulse (dark). */
 int emu_colon_step(void){
-  return (int)((colon_dma_ms / 10u) % 200u);
+  return !colon_dma_ran ? -1 : colon_dma_ms >= 2000u ? 199 : (int)(colon_dma_ms / 10u);
 }
 #if EMU_HAS_ALT
 int emu_colon_civil(void){ return colonModeCivil; }

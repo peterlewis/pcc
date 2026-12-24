@@ -49,6 +49,11 @@ export class SettingsEditor {
 
     /// The settings that run: lower-case key -> { key, value }, or null when they are not known.
     get runs() { return this._runs; }
+    /// What the clock is known to run for a key: the value, null when no line sets it, undefined when nobody knows.
+    known(key) {
+        const own = (this._runs || this._sent).get(lower(key));
+        return own ? own.value : this._runs ? null : undefined;
+    }
     /// The settings that run (as far as they are known), as plain lines.
     get runningText() { return [...(this._runs || readSettings(running(this._start, this._menu))).values()].map((s) => `${s.key} = ${s.value}`).join('\n'); }
 

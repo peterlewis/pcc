@@ -317,31 +317,31 @@ export function retemplate(text, template = DEFAULT_CONFIG, aliases = { mode_sun
 
 const truthy = (v) => /^(enabled|on|1|true|yes)$/i.test(String(v || '').trim());
 
-// Each firmware MODE_* key with the app's mode `key` and its group.
+// Each firmware MODE_* key with the app's mode `key`.
 export const MODE_FIELDS = [
-  { cfg: 'mode_iso8601_std', key: 'iso8601', group: 'date' },
-  { cfg: 'mode_iso_ordinal', key: 'ordinal', group: 'date' },
-  { cfg: 'mode_iso_week', key: 'isoweek', group: 'date' },
-  { cfg: 'mode_unix', key: 'unix', group: 'date' },
-  { cfg: 'mode_julian_date', key: 'julian', group: 'date' },
-  { cfg: 'mode_modified_jd', key: 'mjd', group: 'date' },
-  { cfg: 'mode_weekday', key: 'weekday', group: 'weekday' },
-  { cfg: 'mode_wdy_mm_dd', key: 'wdy_mm_dd', group: 'weekday' },
-  { cfg: 'mode_weekda_dd', key: 'weekda_dd', group: 'weekday' },
-  { cfg: 'mode_show_offset', key: 'offset', group: 'timerow' },
-  { cfg: 'mode_show_tz_name', key: 'tz', group: 'timerow' },
-  { cfg: 'mode_lst', key: 'sidereal', group: 'timerow' },
-  { cfg: 'mode_solar', key: 'solar', group: 'timerow', alias: ['mode_sundial'] },
-  { cfg: 'mode_sun', key: 'sun', group: 'astro' },
-  { cfg: 'mode_sun_azel', key: 'sun_azel', group: 'astro' },
-  { cfg: 'mode_moon', key: 'moon', group: 'astro' },
-  { cfg: 'mode_grid', key: 'grid', group: 'astro' },
-  { cfg: 'mode_latlon', key: 'latlon', group: 'astro' },
-  { cfg: 'mode_dark', key: 'dark', group: 'astro' },
-  { cfg: 'mode_star', key: 'star', group: 'astro' },
-  { cfg: 'mode_tempcomp', key: 'tempcomp', group: 'diag' },
-  { cfg: 'mode_adev', key: 'adev', group: 'diag' },
-  { cfg: 'mode_zone2', key: 'zone2', group: 'timerow' },
+  { cfg: 'mode_iso8601_std', key: 'iso8601' },
+  { cfg: 'mode_iso_ordinal', key: 'ordinal' },
+  { cfg: 'mode_iso_week', key: 'isoweek' },
+  { cfg: 'mode_unix', key: 'unix' },
+  { cfg: 'mode_julian_date', key: 'julian' },
+  { cfg: 'mode_modified_jd', key: 'mjd' },
+  { cfg: 'mode_weekday', key: 'weekday' },
+  { cfg: 'mode_wdy_mm_dd', key: 'wdy_mm_dd' },
+  { cfg: 'mode_weekda_dd', key: 'weekda_dd' },
+  { cfg: 'mode_show_offset', key: 'offset' },
+  { cfg: 'mode_show_tz_name', key: 'tz' },
+  { cfg: 'mode_lst', key: 'sidereal' },
+  { cfg: 'mode_solar', key: 'solar', alias: ['mode_sundial'] },
+  { cfg: 'mode_sun', key: 'sun' },
+  { cfg: 'mode_sun_azel', key: 'sun_azel' },
+  { cfg: 'mode_moon', key: 'moon' },
+  { cfg: 'mode_grid', key: 'grid' },
+  { cfg: 'mode_latlon', key: 'latlon' },
+  { cfg: 'mode_dark', key: 'dark' },
+  { cfg: 'mode_star', key: 'star' },
+  { cfg: 'mode_tempcomp', key: 'tempcomp' },
+  { cfg: 'mode_adev', key: 'adev' },
+  { cfg: 'mode_zone2', key: 'zone2' },
 ];
 
 /// The part of the app's state that a config.txt decides, read as the clock reads the file
@@ -352,16 +352,10 @@ export function configToState(text = DEFAULT_CONFIG) {
   const c = readSettings(text), own = Object.fromEntries(Object.entries(POWER_ON).map(([k, v]) => [k.toLowerCase(), v]));
   const val = (k) => (c.has(k) ? c.get(k).value : own[k]), is = (k) => meaning(k, val(k));
   const on = (f) => [f.cfg, ...(f.alias || [])].some((k) => /^(enabled|on|1)$/i.test(val(k) || ''));
-  // The first mode of a group that is on.
-  const first = (group) => { const f = MODE_FIELDS.find((x) => x.group === group && on(x)); return f && f.key; };
   const seconds = (k) => parseInt(val(k), 10) || 0;                       // 0 is never
   const zone = is('zone_override'), bright = brightnessOf(val('brightness'));
   return {
     modesEnabled: Object.fromEntries(MODE_FIELDS.filter(on).map((f) => [f.key, true])),
-    dateFormat: first('date') || 'iso8601',
-    weekdayFmt: first('weekday') || 'off',
-    timeRow: is('mode_show_offset') ? 'offset' : is('mode_show_tz_name') ? 'tz' : 'std',
-    astroFmt: first('astro') || 'off',
     colon: is('colon_mode'),
     astroDwell: meaning('page_ms', c.has('page_ms') ? val('page_ms') : val('astro_page_ms')),   // the old name of the key
     tol1: seconds('tolerance_time_1ms'), tol10: seconds('tolerance_time_10ms'), tol100: seconds('tolerance_time_100ms'),

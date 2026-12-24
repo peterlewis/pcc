@@ -13,7 +13,7 @@ test('the controls show what the file says, and the rest stays', () => {
     const own = configToState(DEFAULT_CONFIG), st = configToState(CLOCK);
     assert.deepEqual(Object.fromEntries(Object.entries(st).filter(([k, v]) => !isDeepStrictEqual(v, own[k]))), {
         colon: 'toggle', astroDwell: 3000, brightness: 2000 / 4095, brightLock: true, matrixFreq: '40000', tol10: 20000,
-        modesEnabled: { moon: true, grid: true }, astroFmt: 'moon', tzOverride: 'Asia/Tokyo',
+        modesEnabled: { moon: true, grid: true }, tzOverride: 'Asia/Tokyo',
     });
     assert.equal(Math.round(st.brightness * 100), 49);
 });

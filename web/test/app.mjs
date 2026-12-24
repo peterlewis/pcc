@@ -70,6 +70,7 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
 const computer = Date.now.bind(Date);
 let shown = null;
 Date.now = () => shown ?? computer();
+globalThis.Date = class extends Date { constructor(...at) { super(...(at.length ? at : [Date.now()])); } };     // `new Date()` too
 /// The time the app reads: `ms` until the next call, or the computer's own again (null).
 export const setTime = (ms) => { shown = ms; };
 

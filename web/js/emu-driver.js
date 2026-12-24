@@ -6,7 +6,7 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=12';
+import factory from '../emu/clock-fw.mjs?v=13';
 import { VirtualGPS } from '../emu/sim-gps.mjs?v=3';
 import { createSatTracker } from './sat-tracker.js?v=4';
 import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=2';
@@ -283,9 +283,10 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // A row ends with a line feed or with a command byte (0x92: show it now). What follows is an older row. The
     // date board has ten digits, and a point takes none.
     for (let i=1, cells=0;i<31;i++){ const c=M.HEAPU8[p+i]; if(c===0x0a||c===0||c>=0x80||(c!==0x2e&&++cells>10)) break; dateRow += (c>=32&&c<127)?String.fromCharCode(c):' '; }
-    // colonStep = the firmware's REAL colon-DMA phase, so the face animates the colon in lock
-    // with the PPS-disciplined second instead of free-running on wall-clock ms.
-    return { dateRow: dateRow.replace(/\s+$/,''), time: { mode:'cells', big, small, dp, smallFade, dpFade, colonsOn:true, colonStep: E.colonStep() } };
+    // The colons run through their table once for each pulse and stop at its end, which is dark in every mode but
+    // solid. Before the first pulse they are dark too (-1).
+    const colonStep = E.colonStep();
+    return { dateRow: dateRow.replace(/\s+$/,''), time: { mode:'cells', big, small, dp, smallFade, dpFade, colonsOn: colonStep >= 0, colonStep: Math.max(0, colonStep) } };
   }
 
   return {

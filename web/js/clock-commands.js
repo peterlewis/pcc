@@ -19,9 +19,10 @@ export function tolerances(fields, state) {
 /// What the display shows in place of its display modes when a control asks for it: the clock's mode, and the
 /// setting that holds what it shows.
 export const SPECIAL = Object.freeze({
-    text: { mode: 'MODE_TEXT', value: 'text' }, countdown: { mode: 'MODE_COUNTDOWN', value: 'countdown_to' },
-    test: { mode: 'MODE_DISPLAYTEST' }, vbat: { mode: 'MODE_VBAT' }, satview: { mode: 'MODE_SATVIEW' }, ttff: { mode: 'MODE_TTFF' },
-    blank: { mode: 'MODE_STANDBY' },
+    text: { mode: 'MODE_TEXT', label: 'TEXT', value: 'text' }, countdown: { mode: 'MODE_COUNTDOWN', label: 'COUNTDOWN', value: 'countdown_to' },
+    test: { mode: 'MODE_DISPLAYTEST', label: 'DISPLAY TEST' }, vbat: { mode: 'MODE_VBAT', label: 'BATTERY' },
+    satview: { mode: 'MODE_SATVIEW', label: 'SAT VIEW' }, ttff: { mode: 'MODE_TTFF', label: 'FIRST FIX TIME' },
+    blank: { mode: 'MODE_STANDBY', label: 'BLANK' },
 });
 const shown = (s) => (s.standby ? 'blank' : s.diag !== 'off' ? s.diag : s.mode);
 
