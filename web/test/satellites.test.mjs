@@ -153,6 +153,15 @@ test('QZSS is in the list under its own letter', async () => {
     assert.deepEqual([r.by('J03').used, r.by('J03').cn0, Math.round(r.by('J03').geo.lat)], [true, 38, 26]);     // 36 000 km up, 60° high in the south: over 26° N (a GPS satellite there: 29° N)
 });
 
+test('the precision values are those of a fix: none without one, and none from before when it comes back', async () => {
+    const r = await receiver();
+    const next = (fix) => r.feed([...second(Math.floor(r.at / 1000), { fix }), fix ? gsa(1, [1, 2, 4, 5]) : gsa(1, [], { mode: 1, pdop: 99.99, hdop: 99.99, vdop: 99.99 })]).wait(1);
+    next(true); next(true); next(false);
+    assert.deepEqual([r.S.fix.hdop, r.S.fix.pdop, r.S.fix.vdop], [null, null, null]);
+    next(false); next(true); next(true);
+    assert.deepEqual(r.S.dopHist.map((p) => [p.h, p.p, p.v]), [[0.9, null, null], [0.9, 1.5, 1.2], [null, null, null], [null, null, null], [0.9, null, null], [0.9, 1.5, 1.2]]);
+});
+
 test('REVIEW gives back the sky of now, complete', async () => {
     const session = await newSession(), rd = createRealDevice(session), feed = (lines) => lines.forEach((l) => rd.ingestLine(l));
     rd.beginIngest(); session.S.real = session.S.connected = true;

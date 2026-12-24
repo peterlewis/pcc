@@ -23,6 +23,17 @@ export function gsa(system, prns, { mode = 3, talker = 'GN', pdop = 1.5, hdop = 
     return frame([talker + 'GSA', 'A', mode, ...slots, pdop, hdop, vdop, ...(system == null ? [] : [system])].join(','));
 }
 
+/// GPS orbits as CelesTrak lists them (two-line elements): 24 made-up satellites in six planes, PRN 1 to 24.
+export function gpsOrbits(ms) {
+    const d = new Date(ms), day = 1 + (ms - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5, deg = (v) => v.toFixed(4).padStart(8);
+    return Array.from({ length: 24 }, (_, i) => {
+        const plane = i % 6, slot = Math.floor(i / 6), n = String(i + 1).padStart(2, '0');
+        return `GPS TEST-${n} (PRN ${n})\n`
+            + `1 900${n}U 90001A   ${d.getUTCFullYear() % 100}${day.toFixed(8).padStart(12, '0')}  .00000000  00000-0  00000-0 0  9990\n`
+            + `2 900${n} ${deg(55)} ${deg(plane * 60)} 0100000 ${deg(0)} ${deg(slot * 90 + plane * 15)} 2.00560000    10\n`;
+    }).join('');
+}
+
 /// A canvas that keeps what was drawn on it: `calls` holds [name, ...arguments] of each drawing call.
 export function fakeCanvas(w = 400, h = 400) {
     const calls = [], state = {};
@@ -30,7 +41,7 @@ export function fakeCanvas(w = 400, h = 400) {
         set: (t, k, v) => { t[k] = v; return true; },
         get: (t, k) => (k in t ? t[k] : (...a) => {
             const call = [k, ...a];
-            Object.defineProperty(call, 'ink', { value: { fill: t.fillStyle, stroke: t.strokeStyle } });      // the colours at the time
+            Object.defineProperty(call, 'ink', { value: { fill: t.fillStyle, stroke: t.strokeStyle, align: t.textAlign } });      // as they were at the time
             calls.push(call);
             return /Gradient$/.test(k) ? { addColorStop() {} } : k === 'measureText' ? { width: 6 * String(a[0]).length } : undefined;
         }),

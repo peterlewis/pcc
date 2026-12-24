@@ -230,33 +230,27 @@ export function createSatTracker() {
         } finally { if (timer) clearTimeout(timer); }
       }
       // 3. Network unavailable or failed → a STALE cache (a day-old constellation) still beats none.
-      //    Only if there's truly nothing do we give up and let the virtual GPS use its synthetic ramp.
+      //    Only if there's truly nothing do we give up: the virtual GPS then has no satellites.
       if (cached) { sats = parseTleText(cached.txt); loaded = sats.length > 0; return loaded; }
       return false;
     },
     loadText(txt) { sats = parseTleText(txt); loaded = sats.length > 0; return loaded; },
-    // Satellites currently above `maskDeg` for the observer, brightest (highest) first. Records
-    // mirror the app's session sat shape (constId 'G'/GPS) so Sky/Globe/Map plot them directly.
-    visible(latDeg, lonDeg, date = new Date(), maskDeg = 5) {
+    // Satellites above `maskDeg` for the observer at `date`, highest first: { prn, az, el, geo }, `geo` the point on the
+    // ground below. How strongly the receiver hears one is not known here (sim-gps.mjs).
+    visible(latDeg, lonDeg, date = new Date(), maskDeg = 0) {
       const out = [];
       const t = +date, g = gmst(t);
-      for (let i = 0; i < sats.length; i++) {
-        const eci = propagate(sats[i], t);
+      sats.forEach((sat, i) => {
+        const eci = propagate(sat, t);
         const { az, el } = azel(eci, latDeg, lonDeg, t);
-        if (el < maskDeg) continue;
+        if (el < maskDeg) return;
         // sub-satellite point (ECI -> ECEF -> geodetic-ish lat/lon) for the globe/map
         const xe = eci.x * Math.cos(g) + eci.y * Math.sin(g);
         const ye = -eci.x * Math.sin(g) + eci.y * Math.cos(g);
-        const sublat = Math.atan2(eci.z, Math.hypot(xe, ye)) / DEG;
-        const sublon = ((Math.atan2(ye, xe) / DEG + 540) % 360) - 180;
-        const cn0 = Math.round(32 + (el / 90) * 16);   // plausible C/N0 from elevation
-        const prn = sats[i].prn || String(i + 1);
-        out.push({
-          key: 'G' + String(prn).padStart(2, '0'), prn, constId: 'G', tok: 'gps', talker: 'GP', sysId: 1,
-          az: Math.round(az), el: Math.round(el), cn0,
-          geo: { lat: sublat, lon: sublon }, used: el > 6 && cn0 > 29, visible: el > 0,
-        });
-      }
+        const lat = Math.atan2(eci.z, Math.hypot(xe, ye)) / DEG;
+        const lon = ((Math.atan2(ye, xe) / DEG + 540) % 360) - 180;
+        out.push({ prn: sat.prn || String(i + 1), az, el, geo: { lat, lon } });
+      });
       out.sort((a, b) => b.el - a.el);
       return out;
     },

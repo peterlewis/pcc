@@ -6,9 +6,10 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=13';
-import { VirtualGPS } from '../emu/sim-gps.mjs?v=3';
-import { createSatTracker } from './sat-tracker.js?v=4';
+import factory from '../emu/clock-fw.mjs?v=14';
+import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
+import { Pulses, cycles } from './crystals.js?v=1';
+import { createSatTracker } from './sat-tracker.js?v=5';
 import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=2';
 import { ownZone } from './zones.js?v=1';
 
@@ -50,6 +51,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   const E = {
     bootCold: w('emu_boot_cold','void',['number']),
     tick: w('emu_tick'), poll: w('emu_poll'), pps: w('emu_pps'),
+    setDwt: w('emu_set_dwt','void',['number']), flags: w('emu_flags','number'),   // the free-running cycle counter, and what the firmware knows at a pulse
     pendsv: w('emu_pendsv'), pendsvPending: w('emu_pendsv_pending','number'),
     button1: w('emu_button1'), button2: w('emu_button2'),
     enable: w('emu_enable_mode','void',['number']),
@@ -77,12 +79,11 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     menuIdx: w('emu_menu_idx','number'), menuDirty: w('emu_menu_dirty','number'),
     starLine: w('emu_star_line','string'),   // firmware $PMSTAR for the sim observer (SIMULATED TRANSITS)
     adevLine: w('emu_adev_line','string'), hdevLine: w('emu_hdev_line','string'),   // firmware $PMADEV/$PMHDEV — its own live sigma_y(tau) ladder
-    adevPush: w('emu_adev_push','void',['number']),   // feed one phase sample (DWT ticks) straight into the accumulator
     segBalance: w('emu_seg_balance','number'), colonBalance: w('emu_colon_balance','number'),
     colonPreview: w('emu_colon_preview','number'),   // §3.5 preview (0xFF = none)
     brightnessOvr: w('emu_brightness','number'), setBrightnessOvr: w('emu_set_brightness','void',['number']),  // config.brightness_override (<0 = AUTO)
     colonScale: w('emu_colon_scale','number',['number']),   // the 2-anchor colon curve at any rail
-    hadPps: w('emu_had_pps','number'), sincePps: w('emu_since_pps','number'),
+    hadPps: w('emu_had_pps','number'), sincePps: w('emu_since_pps','number'), subms: w('emu_subms','number'),
     satcount: w('emu_satcount','number'),
     colonMode: w('emu_colon_mode','number'),
     colonStep: w('emu_colon_step','number'),
@@ -95,7 +96,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     forceHoldover: w('emu_force_holdover','void',['number']),   // pin the holdover age (s) → recompute fade
   };
 
-  let state = { lat, lon, signal: true, vbus: true, adc: 2600, geo: 'default',
+  const state = { lat, lon, signal: true, vbus: true, adc: 2600, geo: 'default',
     tol: { t1: 1000, t10: 10000, t100: 100000 },   // precision-ladder thresholds (s since PPS; Infinity = never)
     lapse: false,                      // time-lapse: the thresholds are seconds, not hours
     holdoverFade: false, fadeAge: 0,   // significance_fade: on? + swept holdover age (s) under time-lapse
@@ -175,18 +176,20 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     const t = !tzBytes && state.zone === 'Etc/UTC' ? { zone: state.zone, offsetSec: 0 } : browserTz();
     tzZoneLoaded = null; state.tzZone = t.zone; E.setTzOffset(t.offsetSec);
   }
-  let gps;
+  // The simulated clock: its receiver, and its crystals as the firmware reports them. What it sends over USB waits in
+  // `sent` for the session, as [second, line].
+  let gps, pulses, sent = [];
+  let due = 0, seen = 0;       // how far its time should be by now, and the computer's time at the last frame (ms)
+  // The picture of a connected clock: did its last second begin with a pulse, and for how long has it waited for the next one?
+  let pulsed = false, held = 0;
   let bootMs = 1e9;   // ms since (re)boot; huge => already revealed (first paint isn't a "reboot")
 
-  // Real GPS constellation (CelesTrak TLEs), recomputed for the observer every few seconds.
+  // The satellites that are up are the real ones, from CelesTrak's orbits.
   const tracker = createSatTracker();
-  let visSats = [];             // current real sats in view [{prn,az,el,cn0}]
-  let satsAge = 0;             // ms since last recompute
-  if (sats) tracker.load().then((ok) => { if (ok) refreshSats(); });   // best-effort; sim fallback offline
-  function refreshSats() {
-    if (!tracker.loaded) return;
-    try { visSats = tracker.visible(state.lat, state.lon, new Date(), 5); satsAge = 0; } catch (e) {}
-  }
+  let orbits = sats ? 'loading' : 'none';
+  if (sats) tracker.load().then((ok) => { orbits = ok ? 'loaded' : 'none'; }, () => { orbits = 'none'; });
+  const waits = () => orbits === 'loading';
+  const sky = (t) => (orbits === 'loaded' ? tracker.visible(state.lat, state.lon, t * 1000, 1) : null);
 
   const drain = () => { if (E.pendsvPending()) E.pendsv(); };
   const configLines = (txt) => txt.split('\n').map(s=>s.trim())
@@ -233,17 +236,34 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     E.clearMenu();
     readFile(Object.entries(POWER_ON).filter(([, v]) => v != null).map(([k, v]) => `${k} = ${v}`).join('\n'));
     loadConfig(text);
-    if (state.live) E.setPos(-9999, -9999); else E.setPos(state.lat, state.lon);   // live: the clock's sentences bring it
+    E.setPos(-9999, -9999);                        // the receiver's sentences bring the place
     E.setAdc(state.adc);
     E.setVbus(state.vbus ? 1 : 0);
     E.poll();
-    // satProvider feeds the REAL constellation (if loaded) into $GxGSV; else the GPS falls back
-    // to its plausible synthetic count.
-    gps = new VirtualGPS(E, { lat: state.lat, lon: state.lon, acquireSec: 6,
-      satProvider: () => (tracker.loaded && visSats.length ? visSats : null) });
+    pulses = new Pulses(); sent = [];
+    seen = Date.now();
+    gps = new VirtualGPS({ line: hear, pps: pulse }, { lat: state.lat, lon: state.lon, sky, waits, at: due = atSec != null ? atSec * 1000 : Date.now() });
     gps.setSignal(state.signal);
+    for (let i = 0; i < gps.ms; i++) E.tick();     // the seconds begin with those of the computer
     bootMs = 0;   // blank -> fade-in reveal, like the real board coming up on power/reboot
   }
+  // A sentence of the receiver: the firmware reads it and passes it on.
+  function hear(line) {
+    E.feedNmea(line + '\r\n'); drain();
+    send(line);
+    // A real clock answers these when it is asked (adev_dump, hdev_dump, star_dump).
+    if (/^\$GNGLL/.test(line)) {
+      if (pulses.count % 15 === 5) { send(E.adevLine()); send(E.hdevLine()); }
+      if (gps.t % 10 === 3) send(E.starLine());
+    }
+  }
+  // A pulse of the receiver, with the firmware's report of it.
+  function pulse() {
+    const flags = E.flags();
+    E.setDwt(cycles(gps.t)); E.pps(); drain();
+    send(pulses.report(gps.t, flags));
+  }
+  function send(line) { if (line) sent.push([gps.t, line.trim()]); }
   await initTzEngine();   // register /TZRULES.BIN before the first applyTz (best-effort)
   applyConfig(config);
 
@@ -259,7 +279,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   function setLoc(la, lo, src) {
     state.lat = la; state.lon = lo; state.geo = src || state.geo;
     if (gps) { gps.lat = la; gps.lon = lo; }
-    E.setPos(la, lo); refreshSats();
+    if (state.live) E.setPos(la, lo);              // the simulated clock gets it from its receiver
     // A place set by hand may be in another zone than the browser: the firmware's ZoneDetect finds it, in a 12 MB
     // map that is loaded then. Every other place is taken to be in the browser's zone.
     if (src === 'manual') return resolveZoneFromPos(la, lo);
@@ -290,14 +310,27 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   }
 
   return {
-    // pump one frame's worth of real time into the firmware (dt clamped so a backgrounded tab
-    // can't desync the 1 kHz tick clock from the virtual-GPS clock).
+    // One frame, `dtMs` after the last. A clock on the wire (live) brings its own seconds; the simulated one goes on
+    // with its receiver, and catches up when the page slept (a tab in the background, a computer that was off): an hour
+    // at most, a minute of it in each frame.
     tick(dtMs) {
       if (!(dtMs > 0)) return;
-      if (dtMs > 250) dtMs = 250;
-      let steps = Math.round(dtMs);
-      while (steps-- > 0) { E.tick(); drain(); }
-      if (!state.live) gps.advance(dtMs/1000, new Date());   // in LIVE mode the app feeds real NMEA/PPS
+      if (state.live) {
+        // The pulse ends the clock's second, and the line that tells of it comes some milliseconds later. The picture
+        // waits for it at .999. Without one it goes on after 150 ms, and makes up for them.
+        let n = held + Math.round(Math.min(dtMs, 250));
+        for (held = 0; n > 0; n--) {
+          if (pulsed && E.subms() === 999) { if (n <= 150) { held = n; break; } pulsed = false; }
+          E.tick(); drain();
+        }
+      }
+      else {
+        const now = Date.now(), passed = now - seen; seen = now;
+        due += passed > dtMs + 1500 ? passed : dtMs;
+        if (due - gps.time > 3600e3) gps.jump(due - 3600e3);
+        for (let n = Math.min(Math.floor(due - gps.time), 60e3); n > 0; n--) if (!gps.tick()) { E.tick(); drain(); }
+      }
+      dtMs = Math.min(dtMs, 250);
       // Holdover-fade demo: with GPS dropped and the significance-fade on, the sub-second digits fade
       // (ms→cs→ds) as their significance is lost. The firmware recomputes the fade once per second, but
       // the emu runs a reduced loop where that housekeeping doesn't fire — so drive it here each frame
@@ -319,8 +352,6 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
         state.fadeAge = 0;
       }
       E.poll();
-      satsAge += dtMs;
-      if (satsAge > 5000) refreshSats();     // sats move slowly; recompute every ~5 s
       state.tzAge += dtMs;
       if (state.tzAge > 60000) applyTz();     // re-check the offset each minute (catches a DST flip)
       bootMs += dtMs;
@@ -330,7 +361,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // is the elegant half of "one renderer": swap the virtual GPS for the real serial stream. ---
     setLive(on) { if (state.live === !!on) return; state.live = !!on; applyTz(); },   // the virtual GPS stops; the zone is no longer that of a place set by hand
     feedLine(nmea) { if (nmea) { E.feedNmea(nmea); drain(); } },   // one raw $Gx sentence from the device
-    pulsePps() { E.pps(); drain(); },                              // one PPS edge (from $PMTXTS or the RMC second)
+    pulsePps() { E.pps(); drain(); pulsed = true; held = 0; },                              // one PPS edge (from $PMTXTS or the RMC second)
     frame,
     // Boot reveal 0..1: the display comes up BLANK (all LEDs at the off/ghost floor) for a beat,
     // then fades in quickly — the real board's power-on/reboot feel. Multiplies face brightness.
@@ -350,19 +381,31 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     menuEvent(code) { E.menuEvent(code); drain(); },
     menuTick(ms) { E.menuTick(ms); drain(); },
     menuState() { return { layer: E.menuLayer(), section: E.menuSection(), idx: E.menuIdx(), dirty: E.menuDirty() }; },
-    // The firmware's own $PMSTAR meridian-transit sentence for the current (simulated) observer —
-    // the same MODE_STAR predictor a real clock emits. '' if no catalogue / no fix.
-    starLine() { return E.starLine ? E.starLine() : ''; },
-    // The firmware's own Allan/Hadamard-deviation sentences ($PMADEV/$PMHDEV) — the REAL sigma_y(tau)
-    // ladder the ADEV feature computes from its free-running-oscillator phase samples. '' until the
-    // accumulator has enough octaves published (same gate a real clock applies before emitting).
-    adevLine() { return E.adevLine ? E.adevLine() : ''; },
-    hdevLine() { return E.hdevLine ? E.hdevLine() : ''; },
-    // Push one phase sample (cumulative error, DWT ticks @80 MHz) into the firmware's ADEV ring.
-    // The WASM shim has no live DWT cycle counter, so the PPS path can't self-feed; in SIMULATION
-    // the app pushes the sim's openly-synthetic $PMTXTS phase here — the REAL reduction (overlap,
-    // maturity gates, octave cache, $PMADEV format) then runs on it, same as SAT RAIN uses sim sats.
-    adevPush(xTicks) { if (E.adevPush) E.adevPush(xTicks); },
+    // --- the simulated clock's USB port ---
+    /// It knows its sky: the orbits are there, or cannot be had.
+    ready() { return !waits(); },
+    /// What it has sent since the last call: [[second, line], …].
+    usb() { return sent.splice(0); },
+    /// What it would have sent from the second `from` to `to`, had it been on and had its fix: the time before the start.
+    past(from, to) {
+      const p = new Pulses(), out = [];
+      for (let t = from - 70; t < from; t++) p.report(t, 7);      // it had its first calibration
+      for (let t = from; t < to; t++) for (const line of [p.report(t, 7), ...gps.sentences(t, 'LOCKED')]) out.push([t, line]);
+      return out;
+    },
+    /// The ways of all satellites over the last `seconds`: { trails, gtrails }, on the sky and on the ground. The app's own names.
+    tracks(seconds) {
+      const trails = new Map(), gtrails = new Map(), step = Math.max(30, Math.min(120, Math.round(seconds / 500))), now = Math.floor(Date.now() / 1000);
+      const add = (map, key, p) => { if (!map.has(key)) map.set(key, []); map.get(key).push(p); };
+      if (orbits === 'loaded') for (let t = now - seconds; t <= now; t += step) {
+        for (const s of tracker.visible(state.lat, state.lon, t * 1000, -90)) {
+          const key = 'G' + s.prn.padStart(2, '0');
+          add(gtrails, key, { ...s.geo, t });
+          if (s.el > 0) add(trails, key, { t, az: s.az, el: s.el, cn0: strength(s, t) });
+        }
+      }
+      return { trails, gtrails };
+    },
     // LED per-segment / colon brightness balance calibration read-back (applied blind until now).
     // 0 = off (stock), 1 = AUTO (the calibrated rail curve), 2..300 = fixed manual strength.
     balanceState() {
@@ -384,9 +427,6 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // their own curve to dim with the digits.
     colonScale(dac) { return E.colonScale(dac | 0); },
     setLocation(la, lo, src = 'manual') { return setLoc(la, lo, src); },   // returns a promise → resolved zone (manual)
-    // real sats currently reported (with az/el/cn0) — for the app to plot the true constellation
-    sats() { return gps ? gps.shownSats : []; },
-    satsLoaded() { return tracker.loaded; },
     setSignal(on) {
       state.signal = !!on; gps.setSignal(state.signal);
       // Restoring GPS re-locks: clear any accrued significance-fade so the sub-second digits come back
@@ -464,7 +504,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
         now: E.now()>>>0, lat: state.lat, lon: state.lon,
         signal: state.signal, vbus: state.vbus, geo: state.geo,
         sincePps: E.hadPps() ? (E.sincePps()>>>0) : null,
-        gpsState: gps.state, satsReal: tracker.loaded, live: !!state.live,
+        gpsState: gps.state, satsReal: orbits !== 'none', live: !!state.live,
         // Surface a CelesTrak-source problem to the UI (there is no synthetic sat fallback any more):
         // blocked = 403/429 policy stop; satProblem carries the human-readable reason.
         satBlocked: tracker.blocked, satProblem: tracker.lastProblem,

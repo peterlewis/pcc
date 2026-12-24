@@ -586,6 +586,7 @@ void emu_boot_cold(unsigned int t){
   huart2.Instance = USART2;   /* see emu_boot: keep sendLatch()'s huart2.Instance->TDR off NULL */
   currentTime = (time_t)t; last_pps_time = 0; rtc_last_calibration = 0;
   had_pps = 0; data_valid = 0; rtc_good = 0; new_position = 1;
+  decisec = centisec = millisec = 0;    /* its first second begins now */
   displayMode = MODE_ISO8601_STD; countMode = COUNT_NORMAL;
   config.tolerance_1ms = 1000; config.tolerance_10ms = 10000; config.tolerance_100ms = 100000;
   config.brightness_override = -1.0f;   /* AUTO: readConfigFile's reset, before any config line */
@@ -1253,6 +1254,8 @@ const char* emu_zone_from_pos(float lat, float lon){
  * the emulator's own $PMTXTS carries a realistic sub-second phase (systick) instead of 0 — the
  * "injectable jitter" that grounds the emitted timing. Set it right before emu_pps(). */
 void emu_set_systick(unsigned v){ SysTick->VAL = v; }
+/* The free-running cycle counter at the coming pulse: capturePPS() reads it, and the Allan ring takes it from there. */
+void emu_set_dwt(double v){ DWT->CYCCNT = (uint32_t)v; }
 /* The PPS edge against a SysTick wrap. Both run at one priority on the clock, so a wrap that lands
  * inside the PPS handler stays pending until it returns. The emulator's handlers are atomic: a test
  * sets the counter and the pending flag as the handler would find them, runs the edge, then runs the

@@ -6,7 +6,7 @@ import esbuild from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, cpSync, rmSync, existsSync, statSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
 const web = dirname(fileURLToPath(import.meta.url));
@@ -28,6 +28,16 @@ if (hasEmcc) {
   console.error('[fw] FATAL: no emcc and no prebuilt emu/clock-fw.mjs. Install emscripten and run: git submodule update --init web/emu/firmware');
   process.exit(1);
 }
+
+// 0b. What the firmware module shows is compared with reference values that are computed in another way
+//     (emu/phase1/conform). One difference stops the build. The page names the number of checks.
+const conform = spawnSync(process.execPath, [resolve(web, 'emu/phase1/conform/run.mjs')], { encoding: 'utf8' });
+const [, passed, checks] = ((conform.stdout || '').match(/TOTAL\s+(\d+)\/(\d+)/) || []).map(Number);
+if (conform.status !== 0 || !(checks > 0) || passed !== checks) {
+  console.error('[fw] FATAL: the firmware module fails its checks (node emu/phase1/conform/run.mjs)\n' + conform.stdout + conform.stderr);
+  process.exit(1);
+}
+console.log(`[fw] ${checks} checks against reference values passed`);
 
 // Dev builds carry `?v=N` cache-busters on the dynamic imports; strip the query so
 // esbuild resolves the real files.
@@ -94,7 +104,7 @@ let html = readFileSync(resolve(web, 'index.html'), 'utf8');
 
   // Ceilings: hand-authored styling that a component already covers.
   const CEIL = [
-    { key: 'inline style="',            max: 728, n: count(/style="/g),
+    { key: 'inline style="',            max: 702, n: count(/style="/g),
       fix: 'use a component class from pcc-components.css' },
     { key: 'background:var(--panel)',   max: 18,   n: count(/background:var\(--panel\)/g),
       fix: 'this is the .mod chassis — use class="mod"' },
@@ -102,12 +112,12 @@ let html = readFileSync(resolve(web, 'index.html'), 'utf8');
       fix: 'this is the .mod / .rack edge — use the component' },
     { key: 'background:var(--strip)',   max: 10,   n: count(/background:var\(--strip\)/g),
       fix: 'this is the engraved header — use class="mod__strip"' },
-    { key: 'var(--fs-body)  [prose budget]', max: 9, n: count(/var\(--fs-body\)/g),
+    { key: 'var(--fs-body)  [prose budget]', max: 8, n: count(/var\(--fs-body\)/g),
       fix: 'sans prose is legal only in .lead — a readout is a value, a caption is .cap, a silkscreen is .mod__legend' },
   ];
 
   // Floor: you may not satisfy the ceilings by deleting components.
-  const FLOOR = [{ key: 'class="  [components in use]', min: 850, n: count(/class="/g) }];
+  const FLOOR = [{ key: 'class="  [components in use]', min: 817, n: count(/class="/g) }];
 
   const fail = [], slack = [];
   for (const r of CEIL) {
@@ -215,6 +225,7 @@ const buildInfo = {
   dateVersion: ((verD.match(/VERSION_STRING\s+"([^"]+)"/) || [])[1] || '').trim(),  // date board versions on its own train (0.0.1→0.0.2)
   fwSha: sh('git rev-parse HEAD', fwDir),
   fwBranch: sh('git config -f .gitmodules submodule.web/emu/firmware.branch', resolve(web, '..')) || 'rollup',
+  checks,
   builtAt: BUILT_AT,   // must equal the page's baked window.__PCC_BUILT — the stale-tab check compares them
   emcc: hasEmcc ? ((sh('emcc --version').match(/\d+\.\d+\.\d+(?:-\w+)?/) || [])[0] || '') : '',
   tzrules: existsSync(resolve(web, 'emu', 'tzrules.bin')) ? statSync(resolve(web, 'emu', 'tzrules.bin')).size : 0,

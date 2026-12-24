@@ -39,18 +39,6 @@ test('the session of a clock starts when it is connected, and ends with it', asy
     assert.deepEqual(times(app.rv()), ['—', '—', '—', '—', '—']);
 });
 
-test('the session of a simulation starts with it, and so do its counts', async (t) => {
-    const app = await start(t, { clock: false });
-    app.setSim(true);
-    for (let i = 1; i <= 5; i++) { setTime((T0 + i) * 1000); app.frame(1000); app.onTick(); }
-    const v = app.rv(), S = app.session.S;
-    assert.deepEqual([v.cSession, v.sStarted, v.ttffLabel], ['0m 05s', '12:00:00 UTC', '—']);
-    assert.ok(S.posHist.length > 1000, 'the charts have the simulated half hour before it');
-    assert.ok(S.passes > 5 && S.passes < 60 && S.obsCount <= 6 * 60, S.passes + ' passes, ' + S.obsCount + ' observations in five seconds');
-    app.setSim(false);
-    assert.equal(app.rv().cSession, '—');
-});
-
 test('the time to the first fix is measured when the app saw the clock without one', async (t) => {
     const app = await connected(t);
     let next = play(app, T0, 31, { fix: false });

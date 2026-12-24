@@ -9,12 +9,12 @@ const files = { 'config.txt': DEFAULT_CONFIG.replace('colon_mode = heartbeat', '
 const until = async (ok, what) => { for (let i = 0; i < 200; i++) { if (ok()) return; await tick(10); } assert.fail('never happened: ' + what); };
 const connected = (app) => until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects and its file is read');
 const place = (app) => { const e = app.emu.state(), S = app.session.S; return { face: [+e.lat.toFixed(4), +e.lon.toFixed(4)], sky: [+S.obs.lat.toFixed(4), +S.obs.lon.toFixed(4)], zone: app.emu.tz().zone }; };
-const drills = (app) => ({ signal: app.emu.state().signal, lapse: app.emu.timelapseOn(), limits: app.emu.precision().t1, fade: app.emu.holdoverFadeOn(), fix: app.session.S.scenario });
+const drills = (app) => ({ signal: app.emu.state().signal, lapse: app.emu.timelapseOn(), limits: app.emu.precision().t1, fade: app.emu.holdoverFadeOn() });
 const typed = (app, lat, lon) => { app.els.emuLat = { value: String(lat) }; app.els.emuLon = { value: String(lon) }; app.rv().onSetLoc(); };
 const GREENWICH = [51.4779, -0.0015], TOKYO = [35.6762, 139.6503], PARIS = [48.8566, 2.3522];
 const HOME = { face: GREENWICH, sky: GREENWICH, zone: 'Europe/London' };
 
-const NONE = { signal: true, lapse: false, limits: 1000, fade: false, fix: 'locked' };          // as a clock starts
+const NONE = { signal: true, lapse: false, limits: 1000, fade: false };          // as a clock starts
 
 // A simulation in Tokyo without a signal, in time lapse, with the fade.
 async function simulate(app) {
@@ -22,8 +22,8 @@ async function simulate(app) {
     app.frame(8000);
     typed(app, ...TOKYO);
     await until(() => app.emu.tz().zone === 'Asia/Tokyo', 'the zone of Tokyo');
-    app.rv().onGpsSignal(); app.rv().onTimelapse(); app.rv().onHoldoverFade(); app.rv().onScenNone();
-    assert.deepEqual([app.appMode(), place(app), drills(app)], ['simulation', { face: TOKYO, sky: TOKYO, zone: 'Asia/Tokyo' }, { signal: false, lapse: true, limits: 6, fade: true, fix: 'nofix' }]);
+    app.rv().onGpsSignal(); app.rv().onTimelapse(); app.rv().onHoldoverFade();
+    assert.deepEqual([app.appMode(), place(app), drills(app)], ['simulation', { face: TOKYO, sky: TOKYO, zone: 'Asia/Tokyo' }, { signal: false, lapse: true, limits: 6, fade: true }]);
 }
 
 test('CONNECT ends a simulation, with its place and its switches', async () => {

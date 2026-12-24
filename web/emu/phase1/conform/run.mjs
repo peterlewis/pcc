@@ -236,4 +236,4 @@ if (results.fails.length){
   console.log('\nfirst divergences:');
   for (const f of results.fails.slice(0,15)) console.log('  ', JSON.stringify(f));
 }
-process.exit(results.fail?1:0);
+process.exitCode = results.fail?1:0;

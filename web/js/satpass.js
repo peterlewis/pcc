@@ -15,7 +15,7 @@
 // layer (skytrailstore.js) and the renderers (polar.js / globe.js) consume
 // them.
 
-import { CONSTELLATIONS } from './nmea.js?v=4';
+import { CONSTELLATIONS } from './nmea.js?v=5';
 
 // MARK: - Observation record -----------------------------------------------
 

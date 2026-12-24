@@ -174,7 +174,7 @@ test('without a clock a control changes the app, and nothing fails', async () =>
     rv.oColSolid(); rv.onDacApply(); rv.oBrightLock(); rv.oStandby(); rv.oStandby();
     await tick(250);
     assert.deepEqual([app.state.colon, app.emu.colonName(), errors(app)], ['solid', 'solid', []]);
-    assert.deepEqual([rv.simOn, rv.modeSelDisabled], [false, true], 'SIM FIX and the date row source have nothing to act on');
+    assert.deepEqual([rv.simOn, rv.modeSelDisabled], [false, true], 'the date row source has nothing to act on');
     type(app, 'cmd', 'colon_mode = solid');
     app.sendCmd();
     assert.deepEqual(errors(app), ['NOT SENT. NO CLOCK.']);

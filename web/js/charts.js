@@ -464,8 +464,9 @@ export function drawContinuity(canvas, tok, hist, spanSec, now, firstFix, note) 
     ctx.strokeStyle = tok.acq; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(x, fr.m.t + 2); ctx.lineTo(x, fr.m.t + fr.ih - 2); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = tok.acq; ctx.textAlign = 'left';
-    ctx.fillText('FIRST FIX', x + 4, fr.m.t + fr.ih - 8);
+    const fits = x + 4 + ctx.measureText('FIRST FIX').width < fr.m.l + fr.iw;       // else to the left of the mark, and above the note there
+    ctx.fillStyle = tok.acq; ctx.textAlign = fits ? 'left' : 'right';
+    ctx.fillText('FIRST FIX', x + (fits ? 4 : -4), fr.m.t + fr.ih - (fits ? 8 : 24));
   }
   xTimeTicks(ctx, tok, fr, h, spanSec);
   depthNote(ctx, tok, fr, h, note);

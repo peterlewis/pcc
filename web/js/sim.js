@@ -1,20 +1,10 @@
-// sim.js — simulated GNSS/PPS session engine for the PCC Web design prototype.
-// Business logic only: orbits, astronomy, NMEA, $PMTXTS, session state. No DOM.
-// Numbers are plausible-realistic; sources of truth for formats: EMULATOR_SPEC.md, PPS_TIMESTAMP.md.
+// sim.js: the session, which every room reads (`S`), how a simulation fills it, and what can be downloaded of it.
+// The sun, the moon and the grid square are here too. No DOM.
 import { noPulses } from './ppsts.js?v=18';
 import { driftFit } from './readings.js?v=2';
+import { createRealDevice } from './realdev.js?v=131';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
-
-export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0; a = (a + 0x6D2B79F5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 // ---------------------------------------------------------------- astronomy (approx, design-grade)
 function daysJ2000(ms) { return ms / 86400000 - 10957.5; }
@@ -85,411 +75,90 @@ export function maidenhead(lat, lon) {
     A.toLowerCase()[Math.floor(((lo % 2) / 2) * 24)] + A.toLowerCase()[Math.floor((la % 1) * 24)];
 }
 
-// ---------------------------------------------------------------- orbits
-const CONSTS = [
-  { id: 'G', name: 'GPS', tok: 'gps', talker: 'GP', incl: 55.0, period: 43082, alt: 20200, n: 10, sysId: 1 },
-  { id: 'R', name: 'GLO', tok: 'glo', talker: 'GL', incl: 64.8, period: 40544, alt: 19100, n: 8, sysId: 2 },
-  { id: 'E', name: 'GAL', tok: 'gal', talker: 'GA', incl: 56.0, period: 50688, alt: 23222, n: 8, sysId: 3 },
-  { id: 'C', name: 'BDS', tok: 'bds', talker: 'GB', incl: 55.0, period: 46390, alt: 21500, n: 7, sysId: 4 },
-];
-export const CONST_META = CONSTS;
-
-function makeSats(rng) {
-  const sats = [];
-  for (const c of CONSTS) {
-    for (let i = 0; i < c.n; i++) {
-      const prn = (c.id === 'R' ? 65 : c.id === 'E' ? 1 : c.id === 'C' ? 6 : 2) + i * (c.id === 'G' ? 3 : 2) + Math.floor(rng() * 2);
-      sats.push({
-        key: c.id + String(prn).padStart(2, '0'), constId: c.id, tok: c.tok, talker: c.talker, sysId: c.sysId,
-        prn, incl: c.incl, period: c.period, alt: c.alt,
-        raan: (360 / c.n) * i + rng() * 24 - 12,
-        phase0: rng() * 360,
-        cn0Bias: rng() * 6 - 3, wf: 40 + rng() * 80, wp: rng() * Math.PI * 2,
-      });
-    }
-  }
-  return sats;
-}
-
-const RE = 6371;
-function satGeo(sat, tSec) {
-  const th = (sat.phase0 + 360 * tSec / sat.period) * D2R;
-  const i = sat.incl * D2R;
-  const lat = Math.asin(Math.sin(i) * Math.sin(th)) * R2D;
-  let lon = sat.raan + Math.atan2(Math.cos(i) * Math.sin(th), Math.cos(th)) * R2D - (360 * tSec / 86164);
-  lon = ((lon % 360) + 540) % 360 - 180;
-  return { lat, lon };
-}
-
-function azel(obsLat, obsLon, s) {
-  const la = obsLat * D2R, lo = obsLon * D2R;
-  const sla = s.lat * D2R, slo = s.lon * D2R, r = RE + s.alt;
-  const ox = RE * Math.cos(la) * Math.cos(lo), oy = RE * Math.cos(la) * Math.sin(lo), oz = RE * Math.sin(la);
-  const sx = r * Math.cos(sla) * Math.cos(slo), sy = r * Math.cos(sla) * Math.sin(slo), sz = r * Math.sin(sla);
-  const dx = sx - ox, dy = sy - oy, dz = sz - oz;
-  const e = -Math.sin(lo) * dx + Math.cos(lo) * dy;
-  const n = -Math.sin(la) * Math.cos(lo) * dx - Math.sin(la) * Math.sin(lo) * dy + Math.cos(la) * dz;
-  const u = Math.cos(la) * Math.cos(lo) * dx + Math.cos(la) * Math.sin(lo) * dy + Math.sin(la) * dz;
-  const rng = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  return { az: ((Math.atan2(e, n) * R2D) + 360) % 360, el: Math.asin(u / rng) * R2D, range: rng };
-}
-
-// ---------------------------------------------------------------- NMEA
-export function cksum(body) {
-  let c = 0;
-  for (let i = 0; i < body.length; i++) c ^= body.charCodeAt(i);
-  return c.toString(16).toUpperCase().padStart(2, '0');
-}
-export function wrap(body) { return '$' + body + '*' + cksum(body); }
-
-function ddmm(v, latMode) {
-  const a = Math.abs(v), d = Math.floor(a), m = (a - d) * 60;
-  return String(d).padStart(latMode ? 2 : 3, '0') + m.toFixed(5).padStart(8, '0');
-}
-function hms(dt) {
-  return String(dt.getUTCHours()).padStart(2, '0') + String(dt.getUTCMinutes()).padStart(2, '0') +
-    String(dt.getUTCSeconds()).padStart(2, '0') + '.' + String(Math.floor(dt.getUTCMilliseconds() / 10)).padStart(2, '0');
-}
-
-export const nmea = {
-  gga(dt, fix) {
-    const ok = fix.valid;
-    const b = ['GNGGA', hms(dt),
-      ok ? ddmm(fix.lat, true) : '', ok ? (fix.lat >= 0 ? 'N' : 'S') : '',
-      ok ? ddmm(fix.lon, false) : '', ok ? (fix.lon >= 0 ? 'E' : 'W') : '',
-      ok ? '1' : '0', String(ok ? fix.sats : 0).padStart(2, '0'),
-      ok ? fix.hdop.toFixed(2) : '99.99', ok ? fix.alt.toFixed(1) : '', 'M', ok ? '45.3' : '', 'M', '', ''].join(',');
-    return wrap(b);
-  },
-  rmc(dt, fix) {
-    const ok = fix.valid;
-    const d = String(dt.getUTCDate()).padStart(2, '0') + String(dt.getUTCMonth() + 1).padStart(2, '0') + String(dt.getUTCFullYear() % 100).padStart(2, '0');
-    const b = ['GNRMC', hms(dt), ok ? 'A' : 'V',
-      ok ? ddmm(fix.lat, true) : '', ok ? 'N' : '', ok ? ddmm(fix.lon, false) : '', ok ? 'E' : '',
-      ok ? (0.02 + Math.random() * 0.05).toFixed(2) : '', '', d, '', '', ok ? 'A' : 'N'].join(',');
-    return wrap(b);
-  },
-  gsa(fix, used) {
-    const ids = used.slice(0, 12).map((s) => String(s.prn).padStart(2, '0'));
-    while (ids.length < 12) ids.push('');
-    const b = ['GNGSA', 'A', fix.valid ? '3' : '1', ...ids,
-      fix.pdop.toFixed(2), fix.hdop.toFixed(2), fix.vdop.toFixed(2)].join(',');
-    return wrap(b);
-  },
-  gsv(talker, sats) {
-    const total = Math.ceil(sats.length / 4) || 1;
-    const out = [];
-    for (let p = 0; p < total; p++) {
-      const chunk = sats.slice(p * 4, p * 4 + 4);
-      const f = [talker + 'GSV', total, p + 1, String(sats.length).padStart(2, '0')];
-      for (const s of chunk) {
-        f.push(String(s.prn).padStart(2, '0'), String(Math.round(s.el)).padStart(2, '0'),
-          String(Math.round(s.az)).padStart(3, '0'), String(Math.round(s.cn0)).padStart(2, '0'));
-      }
-      out.push(wrap(f.join(',')));
-    }
-    return out;
-  },
-  zda(dt) {
-    const b = ['GPZDA', hms(dt), String(dt.getUTCDate()).padStart(2, '0'),
-      String(dt.getUTCMonth() + 1).padStart(2, '0'), dt.getUTCFullYear(), '00', '00'].join(',');
-    return wrap(b);
-  },
-  pmtxts(p) {
-    const b = ['PMTXTS', p.seq, p.epoch, p.subms, p.systick, p.load, p.calerr, p.sincecal, p.temp, p.flags.toString(16)].join(',');
-    return wrap(b);
-  },
-};
-
 // ---------------------------------------------------------------- session
-const LSE_HZ = 32768, CAL_PERIOD = 63, LOAD = 79999;
-const TRUE_K = { k0: 0.124, k1: -0.31, k2: -0.034 };
-const truePpm = (T) => TRUE_K.k0 + TRUE_K.k1 * (T - 25) + TRUE_K.k2 * (T - 25) * (T - 25);
-
-export function createSession(opts = {}) {
-  const rng = mulberry32(opts.seed || 1977);
-  const gauss = () => (rng() + rng() + rng() + rng() - 2) / 2 * 1.42;
-  const sats = makeSats(rng);
+/// A session is one clock from its connection on. A real one fills `S` through realdev.js. A simulated one does it here,
+/// with the same code: the lines that it sends over USB (emu-driver.js) go through a real clock's parser.
+/// `history`: so many seconds before the start come with it, so that the charts have something to show.
+export function createSession({ history = 1560 } = {}) {
   const obs = { lat: 51.4779, lon: -0.0015, alt: 46.0 };   // Royal Observatory Greenwich (WGS84 prime meridian) — one default across the app
-  const preroll = opts.preroll ?? 1560;
-  const t0 = Math.floor(Date.now() / 1000) - preroll;
 
   const S = {
-    obs, sats: [], scenario: 'locked', connected: false,
+    obs, obsUserSet: false, connected: false, rebooting: false,
+    source: null,              // whose lines these are: 'simulation' or 'clock'. It stays after the end, with the lines.
     t0: null, ttff: null,      // when this session began, and how long the first fix took (seconds; null: none, not known)
-    fix: { valid: false, lat: obs.lat, lon: obs.lon, alt: obs.alt, hdop: 1.0, pdop: 1.7, vdop: 1.4, sats: 0, type: 0 },
+    fix: { valid: false, lat: obs.lat, lon: obs.lon, alt: null, hdop: null, pdop: null, vdop: null, sats: 0, type: 0 },
+    sats: [], viewed: null,    // the satellites, and how many are in view (null: the receiver has not listed them)
     posHist: [], dopHist: [], fixHist: [], cn0Hist: new Map(), trails: new Map(), gtrails: new Map(),
-    pps: noPulses(),
-    nmeaLog: [], passes: 0, obsCount: 0, peakEl: 0,
-    bins: new Set(), stats: {},
-    weather: { temp: 18.6, app: 17.4, rh: 64, mslp: 1013.4, wind: 4.2, gust: 7.1, dir: 238, precip: 0.0, cloud: 83, code: 'OVERCAST', offline: false, asOf: 0 },
-    rebooting: false,
+    pps: noPulses(), star: null, stab: null,
+    nmeaLog: [], passes: 0, obsCount: 0, peakEl: 0, bins: new Set(),
   };
-
-  let wanderSeed = rng() * 1000;
-  const risenPrev = new Set();
-
-  function satSnapshot(tAbs) {
-    const t = tAbs; // seconds epoch
-    const out = [];
-    for (const s of sats) {
-      const geo = satGeo(s, t);
-      const ae = azel(obs.lat, obs.lon, { ...geo, alt: s.alt });
-      if (ae.el < -8) continue;
-      let cn0 = 31.5 + 15 * Math.pow(Math.max(0, ae.el) / 90, 0.62) + s.cn0Bias
-        + 1.7 * Math.sin(t / s.wf + s.wp) + gauss() * 0.7;
-      if (ae.el < 18 && ae.el > 0) cn0 -= (18 - ae.el) * 0.38 * (1 + 0.5 * Math.sin(t / 41 + s.wp));
-      cn0 = Math.max(9, Math.min(52, cn0));
-      const scen = S.scenario;
-      if (scen === 'acquiring') cn0 = Math.max(9, cn0 - 9 - 4 * Math.sin(t / 7 + s.wp));
-      const used = S.connected && scen === 'locked' && ae.el > 6 && cn0 > 29;
-      out.push({ ...s, az: ae.az, el: ae.el, geo, cn0, used, visible: ae.el > 0 });
-    }
-    return out;
-  }
-
-  let calerr = 0;                        // the last calibration's result, as the clock sends it
-  function ppsSample(tAbs, light) {
-    const P = S.pps;
-    // temperature: warm-up ramp + room drift
-    const dt = tAbs - t0;
-    P.temp = 27.2 + 6.4 * (1 - Math.exp(-dt / 620)) + 1.5 * Math.sin(dt / 2100) + 0.7 * Math.sin(dt / 460) + gauss() * 0.04;
-    const locked = S.connected && S.scenario === 'locked';
-    const acquiring = S.connected && S.scenario === 'acquiring';
-    if (!S.connected) return;
-    if (locked || (acquiring && rng() < 0.35)) {
-      P.seq += 1;
-      if (rng() < 0.002) { P.seq += 1; P.dropped += 1; }
-      if (Math.floor((tAbs - t0) / CAL_PERIOD) !== Math.floor((tAbs - 1 - t0) / CAL_PERIOD)) {
-        calerr = Math.round(truePpm(P.temp) * LSE_HZ * CAL_PERIOD / 1e6 + gauss() * 0.35);
-        P.ppm = calerr * 1e6 / (LSE_HZ * CAL_PERIOD);
-        P.samples.push({ t: tAbs, temp: P.temp, ppm: P.ppm });
-        if (P.samples.length > 200) P.samples.shift();
-      }
-      let phaseUs = gauss() * 26 + 8 * Math.sin(dt / 210);
-      if (rng() < 0.02) phaseUs += (rng() < 0.5 ? -1 : 1) * (70 + rng() * 40);
-      P.lastEdge = tAbs;
-      const phaseMs = phaseUs / 1000;
-      const raw = phaseMs < 0 ? 1000 + phaseMs : phaseMs;
-      const subms = Math.floor(raw) % 1000;
-      const frac = raw - Math.floor(raw);
-      const systick = LOAD - Math.round(frac * (LOAD + 1));
-      P.list.push({ t: tAbs, us: phaseUs });
-      if (P.list.length > 1800) P.list.shift();
-      // Continuous die-temp record (10 s decimation): drift samples land only per calibration,
-      // but temp is a continuous quantity — its trace must not freeze when calibration goes quiet.
-      if (!P.tempT || tAbs - P.tempT >= 10) {
-        P.tempHist.push({ t: tAbs, temp: P.temp });
-        if (P.tempHist.length > 360) P.tempHist.shift();
-        P.tempT = tAbs;
-      }
-      if (!light) {
-        return { seq: P.seq, epoch: tAbs, subms, systick, load: LOAD, calerr, sincecal: (tAbs - t0) % CAL_PERIOD, temp: Math.round(P.temp), flags: 7 };
-      }
-    }
-    return null;
-  }
+  const usb = createRealDevice({ S }, { replay: true });      // the parser, at the other end of the simulated cable
+  let begun = false;
 
   function log(dir, text, err) {
     S.nmeaLog.push({ t: Date.now(), dir, text, err: !!err });
     if (S.nmeaLog.length > 420) S.nmeaLog.splice(0, S.nmeaLog.length - 420);
   }
 
-  let gsvCycle = 0;
-
-  function tick(nowMs, light) {
-    const tAbs = Math.floor(nowMs / 1000);
-    if (!S.connected) {
-      // Data synth OFF (no device attached): no telemetry at all. The clock
-      // runs on host time independently; keep sat/fix state cleared so every
-      // GNSS room shows its honest absent state.
-      if (S.sats.length) S.sats = [];
-      S.fix.valid = false; S.fix.type = 0; S.fix.sats = 0;
-      return;
-    }
-    const dt = new Date(nowMs);
-    const snap = satSnapshot(tAbs);
-    S.sats = snap;
-    const vis = snap.filter((s) => s.visible);
-    const used = snap.filter((s) => s.used);
-
-    // rise events → passes
-    for (const s of vis) {
-      if (!risenPrev.has(s.key)) { risenPrev.add(s.key); S.passes += 1; }
-      S.peakEl = Math.max(S.peakEl, s.el);
-      S.bins.add(Math.floor(s.az / 10) + ':' + Math.floor(Math.max(0, s.el) / 10));
-    }
-    for (const k of [...risenPrev]) if (!vis.find((s) => s.key === k)) risenPrev.delete(k);
-    S.obsCount += vis.length;
-
-    // fix + dop
-    const locked = S.connected && S.scenario === 'locked' && !S.rebooting;
-    const acq = S.connected && S.scenario === 'acquiring' && !S.rebooting;
-    const w = tAbs - t0 + wanderSeed;
-    const hdop = Math.max(0.65, 0.92 + 0.22 * Math.sin(w / 700) + 0.1 * Math.sin(w / 171) + gauss() * 0.025);
-    const pdop = hdop * 1.68 + 0.12 * Math.sin(w / 300);
-    const vdop = Math.sqrt(Math.max(0.1, pdop * pdop - hdop * hdop));
-    S.fix.valid = locked;
-    S.fix.type = locked ? 3 : acq ? 1 : 0;
-    S.fix.sats = used.length;
-    S.fix.hdop = hdop; S.fix.pdop = pdop; S.fix.vdop = vdop;
-
-    if (locked) {
-      const e = 0.62 * Math.sin(w / 540) + 0.45 * Math.sin(w / 97) + gauss() * 0.85 * hdop;
-      const n = 0.58 * Math.sin(w / 470 + 2) + 0.4 * Math.sin(w / 130) + gauss() * 0.85 * hdop;
-      S.fix.lat = obs.lat + n / 111320;
-      S.fix.lon = obs.lon + e / (111320 * Math.cos(obs.lat * D2R));
-      S.fix.alt = obs.alt + gauss() * 1.9 + 1.2 * Math.sin(w / 380);
-      S.posHist.push({ t: tAbs, e, n, lat: S.fix.lat, lon: S.fix.lon, alt: S.fix.alt });
-      if (S.posHist.length > 3600) S.posHist.shift();
-      S.fixAgeT = nowMs;
-    }
-    S.dopHist.push(locked ? { t: tAbs, h: hdop, p: pdop, v: vdop } : { t: tAbs, h: null, p: null, v: null });
-    if (S.dopHist.length > 3600) S.dopHist.shift();
-    S.fixHist.push({ t: tAbs, type: S.fix.type, sats: used.length });
-    if (S.fixHist.length > 3600) S.fixHist.shift();
-
-    // cn0 + trails
-    for (const s of vis) {
-      let h = S.cn0Hist.get(s.key);
-      if (!h) { h = []; S.cn0Hist.set(s.key, h); }
-      h.push({ t: tAbs, v: s.cn0 });
-      if (h.length > 3600) h.shift();   // 1 h of 1 Hz — must cover the largest live WINDOW preset
-      if (tAbs % 30 === 0) {
-        let tr = S.trails.get(s.key);
-        if (!tr) { tr = []; S.trails.set(s.key, tr); }
-        tr.push({ t: tAbs, az: s.az, el: s.el, cn0: s.cn0 });   // cn0 feeds the heatmap's history field
-        if (tr.length > 180) tr.shift();
-      }
-      if (tAbs % 45 === 0) {
-        let gt = S.gtrails.get(s.key);
-        if (!gt) { gt = []; S.gtrails.set(s.key, gt); }
-        gt.push({ lat: s.geo.lat, lon: s.geo.lon, t: tAbs });   // t → renderers split at gaps
-        if (gt.length > 40) gt.shift();
-      }
-    }
-
-    // pps
-    const pkt = ppsSample(tAbs, light);
-
-    // nmea
-    if (S.connected && !S.rebooting && !light) {
-      const lines = [nmea.gga(dt, S.fix), nmea.gsa(S.fix, used), nmea.rmc(dt, S.fix)];
-      const cs = CONSTS[gsvCycle % CONSTS.length]; gsvCycle += 1;
-      const csSats = vis.filter((s) => s.constId === cs.id).slice(0, 8);
-      if (csSats.length) lines.push(...nmea.gsv(cs.talker, csSats).slice(0, 2));
-      if (tAbs % 10 === 0) lines.push(nmea.zda(dt));
-      if (pkt) lines.push(nmea.pmtxts(pkt));
-      for (const l of lines) log('rx', l);
-    }
-
-    // weather drift
-    if (tAbs % 60 === 0) {
-      const W = S.weather;
-      W.temp += gauss() * 0.06; W.rh = Math.max(30, Math.min(97, W.rh + gauss() * 0.4));
-      W.mslp += gauss() * 0.05; W.wind = Math.max(0.3, W.wind + gauss() * 0.2);
-      W.gust = W.wind + 2.4 + rng() * 1.5; W.dir = (W.dir + gauss() * 2 + 360) % 360;
-      W.app = W.temp - 1.1 - W.wind * 0.05; W.asOf = nowMs;
-    }
-  }
-
-  // ---- preroll: generate the last `preroll` seconds of history so a freshly
-  // connected (simulated) device shows populated charts at once. Data synth is
-  // OFF by default, so this runs on connect() — NOT at startup. A fresh load
-  // shows the honest absent state (host-time clock only, no fake telemetry).
-  let prerolled = false;
-  function doPreroll() {
-    if (prerolled) return;
-    prerolled = true;
-    const nowSec = Math.floor(Date.now() / 1000);
-    for (let t = nowSec - preroll; t < nowSec; t += 1) tick(t * 1000, t < nowSec - 40);
-    S.weather.asOf = Date.now();
-  }
-
   return {
     S, obs,
-    tick(nowMs) { tick(nowMs, false); },
-    // Compute each sat's track over the past `windowSec` from the closed-form orbit model, at the SAME
-    // Date.now()/1000 time base as tick() — so the trail's newest point coincides with the live sat.
-    // Returns full-constellation tracks (ground = every sat; polar = only the above-horizon spans, so
-    // multi-pass sats break into separate arcs). Used for the long TRAIL windows (1h..24h): no waiting
-    // to accumulate, the whole 24 h of movement appears at once. Sim only (a real clock's sats are not
-    // modelled — those long trails come from the flight recorder).
-    computeTrails(windowSec) {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const step = Math.max(30, Math.min(120, Math.round(windowSec / 500)));   // ≤120s so trailBreak won't split a pass
-      const trails = new Map(), gtrails = new Map();
-      for (const s of sats) {
-        const tr = [], gt = [];
-        for (let t = nowSec - windowSec; t <= nowSec; t += step) {
-          const geo = satGeo(s, t);
-          gt.push({ lat: geo.lat, lon: geo.lon, t });
-          const ae = azel(obs.lat, obs.lon, { ...geo, alt: s.alt });
-          if (ae.el > -1) tr.push({ t, az: ae.az, el: ae.el, cn0: 40 });        // horizon-gated → per-pass arcs
-        }
-        if (tr.length > 1) trails.set(s.key, tr);
-        if (gt.length > 1) gtrails.set(s.key, gt);
+    /// Read what the simulated clock has sent. Its start waits until the clock knows its sky.
+    tick(nowMs, clock) {
+      if (!S.connected || S.real || !clock || !clock.ready()) return;
+      if (!begun) {
+        // The time before comes first, for the charts. The monitor and the session's counts have none of it.
+        const { t0, obsUserSet } = S, lines = S.nmeaLog.splice(0);
+        usb.replayBegin((t0 - history) * 1000);
+        for (const [t, line] of clock.past(t0 - history, t0)) usb.replayLine(t * 1000 + 300, line);
+        usb.replayStart(t0 * 1000);
+        S.nmeaLog.splice(0, Infinity, ...lines);
+        S.obsUserSet = obsUserSet;
+        begun = true;
       }
-      return { trails, gtrails, step };
+      // A clock that restarts has left the USB port. The first second may be of the place before.
+      for (const [t, line] of clock.usb()) if (t > S.t0 && !S.rebooting) usb.replayLine(Math.min(nowMs, t * 1000 + 300), line);
     },
-    setScenario(s) { S.scenario = s; },
     connect() {
-      S.connected = true;
-      doPreroll();
-      // Each simulation is its own session, and its counts start with it: the half hour before is only for the charts.
+      if (S.source !== 'simulation') S.nmeaLog.length = 0;
+      S.source = 'simulation'; S.connected = true; begun = false;
       S.t0 = Math.floor(Date.now() / 1000); S.ttff = null;
-      S.passes = 0; S.obsCount = 0; S.peakEl = 0;
-      S.bins.clear(); risenPrev.clear();
     },
-    disconnect() {
-      S.connected = false; S.t0 = null; S.fix.valid = false; S.fix.type = 0; S.fix.sats = 0; S.sats = [];
-      // Clear every history buffer the sim populated, so LEAVING a simulation doesn't leave ghost
-      // sat trails in the SKY/globe rooms or stale scalars in the TIMING room (mirrors realdev.disconnect).
-      if (S.gtrails && S.gtrails.clear) S.gtrails.clear();
-      if (S.trails && S.trails.clear) S.trails.clear();
-      if (S.cn0Hist && S.cn0Hist.clear) S.cn0Hist.clear();
-      if (Array.isArray(S.posHist)) S.posHist.length = 0;
-      if (Array.isArray(S.dopHist)) S.dopHist.length = 0;
-      if (Array.isArray(S.fixHist)) S.fixHist.length = 0;
-      S.pps = noPulses(); calerr = 0;
-      S.fixAgeT = 0;      // don't leave this sim's fix timestamp for a later Connected session to inherit
-      prerolled = false;  // let the NEXT connect() re-preroll — else a restarted sim shows empty charts
-    },
+    disconnect() { S.connected = false; S.rebooting = false; usb.replayEnd(); },
     reboot() {
       S.rebooting = true;
       setTimeout(() => { S.rebooting = false; }, 2600);
     },
     log,
     // ---- exports ----
+    // One source in each file, and nothing in the place of a value that the receiver did not give.
     toCSV() {
-      const rows = ['t_iso,lat,lon,alt_m,east_m,north_m,hdop,pdop,vdop,sats,fix'];
+      const rows = ['t_iso,lat,lon,alt_m,east_m,north_m,hdop,pdop,vdop,sats,fix'], at = (v, n) => (v == null ? '' : v.toFixed(n));
       // Join DOP / fix to positions by TIMESTAMP, not array offset: posHist is pushed only on a
       // valid fix while dopHist/fixHist are pushed every second, so any fix outage desynchronises
       // the arrays and an offset join pairs a position with DOP/sats from a different second.
-      const dByT = new Map(); for (const dd of S.dopHist) dByT.set(dd.t, dd);
-      const fByT = new Map(); for (const ff of S.fixHist) fByT.set(ff.t, ff);
-      S.posHist.forEach((p) => {
-        const dd = dByT.get(p.t) || {}, ff = fByT.get(p.t) || {};
-        rows.push([new Date(p.t * 1000).toISOString(), p.lat.toFixed(7), p.lon.toFixed(7), p.alt.toFixed(1),
-        p.e.toFixed(3), p.n.toFixed(3), (dd.h || 0).toFixed(2), (dd.p || 0).toFixed(2), (dd.v || 0).toFixed(2), ff.sats || 0, ff.type || 0].join(','));
-      });
+      const dop = new Map(S.dopHist.map((d) => [d.t, d])), fix = new Map(S.fixHist.map((f) => [f.t, f]));
+      for (const p of S.posHist) {
+        const d = dop.get(p.t) || {}, f = fix.get(p.t) || {};
+        rows.push([new Date(p.t * 1000).toISOString(), at(p.lat, 7), at(p.lon, 7), at(p.alt, 1), at(p.e, 3), at(p.n, 3), at(d.h, 2), at(d.p, 2), at(d.v, 2), f.sats ?? '', f.type ?? ''].join(','));
+      }
       return rows.join('\n');
     },
     toGPX() {
       const pts = S.posHist.filter((_, i) => i % 5 === 0).map((p) =>
-        `      <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}"><ele>${p.alt.toFixed(1)}</ele><time>${new Date(p.t * 1000).toISOString()}</time></trkpt>`).join('\n');
-      return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="PCC Web"><trk><name>PCC session</name><trkseg>\n${pts}\n</trkseg></trk></gpx>`;
+        `      <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}">${p.alt == null ? '' : `<ele>${p.alt.toFixed(1)}</ele>`}<time>${new Date(p.t * 1000).toISOString()}</time></trkpt>`).join('\n');
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="PCC Web"><trk><name>PCC ${S.source || 'session'}</name><trkseg>\n${pts}\n</trkseg></trk></gpx>`;
     },
     toJSON() {
       const round1 = (v) => (v == null ? null : +v.toFixed(1));
       return JSON.stringify({
+        source: S.source,
         session: { started: S.t0 ? new Date(S.t0 * 1000).toISOString() : null, observer: obs, grid: maidenhead(obs.lat, obs.lon) },
         stats: { passes: S.passes, observations: S.obsCount, peakEl: +S.peakEl.toFixed(1), fixes: S.posHist.length },
         pps: { samples: S.pps.samples.length, jitterSeries: S.pps.list.length, fit: driftFit(S.pps.samples) },
         satellites: S.sats.filter((s) => s.visible).map((s) => ({ id: s.key, az: round1(s.az), el: round1(s.el), cn0: round1(s.cn0), used: s.used })),
       }, null, 2);
     },
-    toNMEA() { return S.nmeaLog.filter((l) => l.dir === 'rx').map((l) => l.text).join('\n'); },
+    toNMEA() { return S.nmeaLog.filter((l) => l.dir === 'rx' && l.text[0] === '$').map((l) => l.text).join('\n'); },
     // Satellite history CSV — the sky views' own buffers exported: trails (az/el @ 30 s/pt) joined
     // with the C/N0 sample nearest each point (cn0Hist @ 1 s/pt; blank if none within 15 s — the
     // two histories have different retention, so either can outlive the other). Rows grouped by

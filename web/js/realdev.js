@@ -14,14 +14,14 @@
 
 import { Clock, BridgeClock } from './serial.js?v=28';
 import { ClockSession } from './clock-session.js?v=1';
-import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=4';
+import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=5';
 import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=18';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
 // subSatellitePoint reconstructs a sat's ground point from observer-relative
 // az/el (all GSV gives us) — the exact inverse of the sim's forward azel(). The
 // import also runs satpass.js's augmentConstellations() IIFE, which sets
 // .altitudeKm on the shared nmea CONSTELLATIONS entries we read below.
-import { subSatellitePoint } from './satpass.js?v=3';
+import { subSatellitePoint } from './satpass.js?v=4';
 
 // What a satellite of each system carries in S.sats: the rooms colour, count and filter by it. QZSS has no colour of its
 // own: it is over Asia and the Pacific, and a neutral one says enough.
@@ -67,13 +67,14 @@ export function createRealDevice(session, opts = {}) {
     // runs on the recording's clock: every wall-clock read below is now(), which a replay sets to the
     // stamp of the line it is feeding. A past moment then goes through the exact live path.
     const replay = !!opts.replay;
+    let counts = !replay;         // the session's own time and counters run (in a recording: no)
     let vNow = 0;
     const now = replay ? () => vNow : () => Date.now();
     let onTraffic = null;   // (ms, text, tx): every line in and command out, as it happens (the browser recorder)
 
     const sky = new Satellites();     // the receiver's list and the ones it uses
     const inView = new Map();         // satellite → { at, heard }: its way over the sky, for the SESSION panel
-    let ggaUsed = 0;                  // GGA's own number of used satellites (12 at most)
+    let ggaUsed = null;               // GGA's own number of used satellites (12 at most)
 
     const gtrailLast = new Map(); // sat.key → last wall-clock ms a ground-trail point was appended
     const trailLast = new Map();  // sat.key → last wall-clock ms a polar az/el trail point was appended
@@ -113,7 +114,7 @@ export function createRealDevice(session, opts = {}) {
         S.t0 = null; S.ttff = null;
         S.fix.valid = false;
         S.fix.type = 0;
-        S.sats = []; sky.clear(); inView.clear();
+        S.sats = []; S.viewed = null; sky.clear(); inView.clear();
         S.gtrails.clear(); S.trails.clear(); gtrailLast.clear(); trailLast.clear();
         if (S.cn0Hist && S.cn0Hist.clear) S.cn0Hist.clear();
         if (Array.isArray(S.posHist)) S.posHist.length = 0;
@@ -137,6 +138,7 @@ export function createRealDevice(session, opts = {}) {
 
     /// S.sats from the receiver's list. What it left empty is null: a signal, a direction, whether it is used.
     /// `report`: a new list has come at this moment, so its readings go into the histories too.
+    /// `S.viewed`: how many are in view, or null while the receiver has sent no list.
     function showSky(t, report) {
         S.sats = sky.list(t).map((s) => {
             // GSV has no sub-point: it is worked out from the direction, the system's usual height and the observer
@@ -150,6 +152,7 @@ export function createRealDevice(session, opts = {}) {
             if (report && s.at === t && sat.visible) remember(sat, t);
             return sat;
         });
+        S.viewed = sky.listed(t) ? S.sats.filter((x) => x.visible).length : null;
     }
     /// A new reading of a satellite in view goes into the histories: the ground track and the way over the sky one
     /// point every 30 s, the C/N0 each time, and the SESSION numbers. Those count what was received: a satellite that the
@@ -159,7 +162,7 @@ export function createRealDevice(session, opts = {}) {
         const add = (map, point, keep) => { let h = map.get(key); if (!h) map.set(key, h = []); h.push(point); if (h.length > keep) h.shift(); };
         const due = (last) => { if (t - (last.get(key) || 0) < 30000) return false; last.set(key, t); return true; };
         if (el > 0) {
-            if (due(gtrailLast)) add(S.gtrails, { lat: sat.geo.lat, lon: sat.geo.lon, t: ts }, 40);
+            if (due(gtrailLast)) add(S.gtrails, { lat: sat.geo.lat, lon: sat.geo.lon, t: ts }, 180);
             if (due(trailLast)) add(S.trails, { t: ts, az, el, cn0 }, 180);       // 90 min
         }
         let pass = inView.get(key);
@@ -178,11 +181,11 @@ export function createRealDevice(session, opts = {}) {
         if (firstFix !== 'done') firstFix = S.fix.valid ? 'done' : 'none';
     }
     /// 2D or 3D, and how many satellites are used: GSA says it. Without it the kind is not known (null), and the number
-    /// is GGA's. GGA has room for 12, GSA for 12 of each system, so the larger number is the right one.
+    /// is GGA's. GGA has room for 12, GSA for 12 of each system, so the larger number is the right one. null: neither says it.
     function solution(t) {
         const u = sky.used(t);
         S.fix.type = !S.fix.valid ? 0 : u && u.type > 1 ? u.type : null;
-        S.fix.sats = !S.fix.valid ? 0 : Math.max(ggaUsed, u ? u.used.size : 0);
+        S.fix.sats = !S.fix.valid ? 0 : Math.max(ggaUsed ?? 0, u ? u.used.size : 0) || ggaUsed;
     }
 
     // ---- $PMTXTS → S.pps: the clock sends one for each pulse of the receiver (`pps = on`), and none without a pulse.
@@ -297,10 +300,10 @@ export function createRealDevice(session, opts = {}) {
                         }
                     }
                 } else {
-                    S.fix.valid = false;                   // fix === 0 → no position
+                    Object.assign(S.fix, { valid: false, hdop: null, pdop: null, vdop: null });     // fix === 0: no position, and no precision of one
                 }
                 solution(lastRxT);
-                if (!replay) timeFirstFix();
+                if (counts) timeFirstFix();
                 // Sample POSITION-scatter / DOP / continuity history once per whole
                 // second (GGA is ~1 Hz; guard against faster emitters), mirroring
                 // sim.tick so the POSITION room populates on hardware. ENU east/north
@@ -318,8 +321,7 @@ export function createRealDevice(session, opts = {}) {
                         if (S.posHist.length > 3600) S.posHist.shift();
                     }
                     if (Array.isArray(S.dopHist)) {
-                        const { hdop, pdop, vdop } = S.fix.valid ? S.fix : {};      // without a fix the receiver sends 99.99 or its last ones
-                        S.dopHist.push({ t: tSec, h: hdop ?? null, p: pdop ?? null, v: vdop ?? null });
+                        S.dopHist.push({ t: tSec, h: S.fix.hdop, p: S.fix.pdop, v: S.fix.vdop });
                         if (S.dopHist.length > 3600) S.dopHist.shift();
                     }
                     if (Array.isArray(S.fixHist)) {
@@ -337,7 +339,7 @@ export function createRealDevice(session, opts = {}) {
         // stay null and the DOP chart shows only the HDOP trace from GGA.
         if (/GSA/.test(text) && text.startsWith('$')) {
             const a = parseGSA(text);
-            if (a) {
+            if (a && a.fixType > 1) {                      // without a fix the receiver writes 99.99 for each
                 if (Number.isFinite(a.pdop)) S.fix.pdop = a.pdop;
                 if (Number.isFinite(a.vdop)) S.fix.vdop = a.vdop;
                 if (Number.isFinite(a.hdop)) S.fix.hdop = a.hdop;
@@ -429,37 +431,33 @@ export function createRealDevice(session, opts = {}) {
         // Everything else ($PMTX ACKs, boot banners, plain text): logged only.
     }
 
-    /// The telemetry a fresh connection starts from — the sim's convincing leftovers cleared, every
-    /// history empty, the per-device readings (tempcomp model, transits, ladders, dimmer) absent until
-    /// THIS device sends them. connect() and a replay's start share it.
-    function freshTelemetry() {
-        S.sats = []; sky.clear(); inView.clear();
+    /// Nothing is known of the clock yet and nothing is counted: how every connection begins.
+    function freshStart() {
+        S.sats = []; S.viewed = null; sky.clear(); inView.clear();
         Object.assign(S.fix, { valid: false, type: 0, sats: 0, alt: null, hdop: null, pdop: null, vdop: null });
-        // Stale sim ground tracks / trails / chart history must not linger.
-        S.gtrails.clear(); S.trails.clear(); gtrailLast.clear(); trailLast.clear();
-        if (S.cn0Hist && S.cn0Hist.clear) S.cn0Hist.clear();
-        if (Array.isArray(S.posHist)) S.posHist.length = 0;
-        if (Array.isArray(S.dopHist)) S.dopHist.length = 0;
-        if (Array.isArray(S.fixHist)) S.fixHist.length = 0;
-        lastHistT = 0;
-        // SESSION recorder starts at zero for THIS connection — a prior sim's counts
-        // must never headline a real session — and Started means connect, not page load.
         S.passes = 0; S.obsCount = 0; S.peakEl = 0;
         if (S.bins && S.bins.clear) S.bins.clear();
+        S.ttff = null; firstFix = null; ggaUsed = null;
         obsSeeded = false;
         S.deviceTimeMs = 0;             // no device time until an RMC lands
-        S.ttff = null; firstFix = null;
-
-        // Nothing of the simulator's pulses, nor of another clock's.
-        S.pps = noPulses();
-        ppsLastSeq = null;
-        lastCal = null;
+        ppsLastSeq = null; lastCal = null;
         S.tc = null;   // learned model belongs to ONE device — never show a previous clock's
         S.star = null; // same rule for the transit list and stability ladders: they arrive
         S.stab = null; // fresh from THIS device or not at all
         S.bright = null;
         S.fixAgeT = 0; // no fix seen yet this session — FIX AGE dashes until a valid GGA lands
         S.lastRxT = 0; lastRxT = 0;   // watchdog clock starts when the first line arrives
+    }
+    /// ...and with every history empty. connect(), a replay's start and a simulation's share it.
+    function freshTelemetry() {
+        freshStart();
+        S.gtrails.clear(); S.trails.clear(); gtrailLast.clear(); trailLast.clear();
+        if (S.cn0Hist && S.cn0Hist.clear) S.cn0Hist.clear();
+        if (Array.isArray(S.posHist)) S.posHist.length = 0;
+        if (Array.isArray(S.dopHist)) S.dopHist.length = 0;
+        if (Array.isArray(S.fixHist)) S.fixHist.length = 0;
+        lastHistT = 0;
+        S.pps = noPulses();
     }
 
     function stopAsking() { clearInterval(visitTimer); visitTimer = null; }
@@ -528,6 +526,7 @@ export function createRealDevice(session, opts = {}) {
             const bridge = await BridgeClock.detect();
             if (!bridge && !Clock.isSupported())
                 throw new Error('No transport: this browser lacks Web Serial and the pccd bridge is not running. Start pccd, or use Chrome/Edge.');
+            const before = S.nmeaLog.at(-1);
             const known = quiet && !bridge ? await Clock.knownPort(usbIds) : null;
             if (bridge ? !BridgeClock.hasClock(bridge) : (quiet && !known))
                 throw Object.assign(new Error(bridge ? 'pccd is running and finds no clock. Check the USB cable.' : 'no clock on USB'), { noClock: true });
@@ -586,6 +585,9 @@ export function createRealDevice(session, opts = {}) {
             // start from the device's honest state and fill in as sentences land.
             S.real = true;
             S.connected = true;
+            // The monitor and the downloads hold the lines of one source: a simulation's go now.
+            if (S.source !== 'clock') S.nmeaLog.splice(0, S.nmeaLog.indexOf(before) + 1);
+            S.source = 'clock';
             freshTelemetry();
             S.t0 = Math.floor(Date.now() / 1000);
             // Allow one observer seed from the device's first fix; remember the current observer
@@ -634,6 +636,16 @@ export function createRealDevice(session, opts = {}) {
             S.t0 = Math.floor(ms / 1000);
             S.obsUserSet = false;   // like a connect: the recorded clock's first fix sets the observer
         },
+        /// The session begins at `ms`, after the lines of an earlier time: the charts keep these, and the rest starts anew.
+        replayStart(ms) {
+            vNow = ms; counts = true;
+            freshStart();
+            const { list, samples, tempHist, tempT, phaseRef } = S.pps;
+            S.pps = { ...noPulses(), list, samples, tempHist, tempT, phaseRef };
+            S.t0 = Math.floor(ms / 1000);
+        },
+        /// Nothing more comes, and nothing stays.
+        replayEnd() { ingesting = false; freshTelemetry(); S.t0 = null; },
         replayLine(ms, text, tx) {
             vNow = ms;
             if (tx) { log(String(text).trim(), false, 'tx'); return; }

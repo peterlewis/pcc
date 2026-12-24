@@ -1,62 +1,38 @@
-// adev_chart_check.mjs — the TIMING room's ADEV-chart data pipeline, end to end in Node:
-// sim.createSession generates $PMTXTS (the openly-synthetic oscillator) → ppsts.parsePMTXTS →
-// emu_adev_push (the app's simulation hook, µs·80 ticks) → the FIRMWARE's own overlapping-ADEV
-// reduction → emu_adev_line ($PMADEV, byte-faithful) → pmext.parsePMADEV → the ladder drawAdev plots.
-// Run: node adev_chart_check.mjs   (from phase1/)
+// adev_chart_check.mjs: the Allan ladder of the simulated clock, from its pulses to the chart on TIMING.
+// crystals.js says where the cycle counter is at each pulse; the firmware captures it, reduces its own record and writes
+// $PMADEV; pmext.js reads that. The values must be those of the reference (adev_ref.mjs), and near those of a real
+// Mk IV with its GPS receiver.
+// Run: node adev_chart_check.mjs
 import factory from '../clock-fw.mjs';
-import * as SIM from '../../js/sim.js';
-import * as PT from '../../js/ppsts.js';
-import * as PM from '../../js/pmext.mjs';
+import { VirtualGPS } from '../sim-gps.mjs';
+import { cycles } from '../../js/crystals.js';
+import { parsePMADEV } from '../../js/pmext.mjs';
+import { oadev } from './adev_ref.mjs';
 
-const M = await factory();
-const w = (n, r = 'void', a = []) => M.cwrap(n, r, a);
-const bootCold = w('emu_boot_cold', 'void', ['number']);
-const adevPush = w('emu_adev_push', 'void', ['number']);
-const adevLine = w('emu_adev_line', 'string');
+const M = await factory(), w = (n, r = 'void', a = []) => M.cwrap(n, r, a);
+const tick = w('emu_tick'), pendsv = w('emu_pendsv'), pending = w('emu_pendsv_pending', 'number');
+const setDwt = w('emu_set_dwt', 'void', ['number']), pps = w('emu_pps'), feed = w('emu_feed_nmea', 'void', ['string']);
+let failed = 0;
+const check = (name, ok) => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`); };
 
-const results = [];
-const check = (n, pass) => { results.push({ n, pass: !!pass }); if (!pass) console.error('FAIL:', n); };
+const START = 1798027200, MINUTES = 12, at = [];
+w('emu_boot_cold', 'void', ['number'])(START);
+const gps = new VirtualGPS({ line: (s) => feed(s + '\r\n'), pps() { setDwt(cycles(gps.t)); pps(); at.push(gps.t); } }, { at: START * 1000 });
+for (let ms = 0; ms < MINUTES * 60e3; ms++) { if (!gps.tick()) tick(); if (pending()) pendsv(); }
 
-bootCold(1783627200);
+const ladder = parsePMADEV((w('emu_adev_line', 'string')() || '').trim());
+check('the firmware writes a $PMADEV that the app reads', ladder);
+const of = new Map((ladder ? ladder.taus : []).map((t, i) => [t, ladder.sigmas[i]]));
+console.log('      ' + [...of].map(([t, s]) => `${t} s ${s.toExponential(2)}`).join('   '));
+check(`it has every step that ${at.length} pulses allow, four averaging times each`, [1, 2, 4, 8, 16, 32, 64, 128].every((t) => of.get(t) > 0));
 
-// 1. The sim generates $PMTXTS sentences with realistic phase jitter (gated on connect()).
-const session = SIM.createSession({ preroll: 0 });
-session.connect();
-const t0 = Date.now();
-const lines = [];
-for (let k = 0; k < 140; k++) {
-  session.tick(t0 + k * 1000);
-  for (const e of session.S.nmeaLog) {
-    if (e && typeof e.text === 'string' && e.text.startsWith('$PMTXTS,') && !e._seen) { e._seen = 1; lines.push(e.text); }
-  }
-}
-check(`sim emitted $PMTXTS (${lines.length})`, lines.length >= 100);
+// The first pulse comes before the firmware knows the time, and is not in its record.
+const x = [0];
+for (let k = 2; k < at.length; k++) x.push(x.at(-1) + (((cycles(at[k]) - cycles(at[k - 1])) >>> 0) - 80e6) / 80e6);
+for (const [t, s] of of) { const want = oadev(x, 1, t); check(`${t} s: as the reference (${want.toExponential(2)})`, Math.abs(s / want - 1) < 0.02); }
 
-// 2. The app's simulation hook: parse each sentence, push centred µs·80 ticks into the firmware ring.
-let pushed = 0;
-for (const t of lines) {
-  const r = PT.parsePMTXTS(t);
-  if (r && Number.isFinite(r.phaseMs)) {
-    const us = (r.phaseMs > 500 ? r.phaseMs - 1000 : r.phaseMs) * 1000;
-    adevPush(us * 80);
-    pushed++;
-  }
-}
-check(`all sentences parsed + pushed (${pushed})`, pushed === lines.length);
+// Three hours of a real clock's pulses.
+for (const [t, real] of [[1, 4.6e-8], [2, 2.2e-8], [4, 1.1e-8], [8, 5.9e-9], [16, 3.2e-9], [32, 2.0e-9]]) check(`${t} s: near a real clock's ${real.toExponential(1)}`, of.get(t) > real / 1.6 && of.get(t) < real * 1.6);
 
-// 3. The firmware's own reduction publishes a σ_y(τ) ladder, and the chart parser accepts it.
-const raw = (adevLine() || '').trim();
-const parsed = PM.parsePMADEV(raw);
-check('firmware emits a parseable $PMADEV', !!parsed);
-const pts = parsed ? parsed.taus.map((t, i) => ({ t, s: parsed.sigmas[i] })).filter((q) => q.s > 0) : [];
-check(`ladder has published octaves (${pts.length} of noct=${parsed && parsed.noct})`, pts.length >= 4);
-// 140 samples → 4m gate publishes τ=1(4),2(8),4(16),8(32),16(64),32(128) = 6 octaves
-check('maturity gate honoured (τ up to 32 s at 140 samples)', pts.length === 6 && pts[pts.length - 1].t === 32);
-check('sigmas are sane magnitudes (σ_y ~1e-7..1e-4 for ~µs jitter)', pts.every((q) => q.s > 1e-9 && q.s < 1e-2));
-// white-FM-ish source → σ should broadly FALL with τ (τ^-1/2); allow slack for the random draw
-check('ladder slopes downward overall', pts[pts.length - 1].s < pts[0].s);
-
-console.log('ladder:', pts.map((q) => `τ${q.t}=${q.s.toExponential(1)}`).join(' '));
-const pass = results.filter((r) => r.pass).length;
-console.log(`${pass}/${results.length} ${pass === results.length ? 'ALL PASS' : 'FAILURES ABOVE'}`);
-process.exit(pass === results.length ? 0 : 1);
+console.log(failed ? `\n${failed} FAIL` : '\nALL PASS');
+process.exitCode = failed ? 1 : 0;

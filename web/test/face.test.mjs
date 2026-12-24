@@ -1,8 +1,8 @@
 process.env.TZ = 'Europe/London';               // the browser's zone
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { run, setTime, startApp } from './app.mjs';
-import { frame, tick } from './fakes.mjs';
+import { run, second, setTime, startApp } from './app.mjs';
+import { frame, gsv, tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 import { CLOCKFACE_CORE } from '../js/clockface.js';
 
@@ -102,7 +102,7 @@ const colon = (app, face) => { setTime(Date.now() + 100); app.frame(); const { c
 const colons = (app, face, seconds) => Array.from({ length: seconds * 10 }, () => colon(app, face));
 
 test('without a pulse the colon is dark, as on the clock', async (t) => {
-    t.after(() => setTime(null));
+    t.after(() => setTime(null)); setTime(1798027200000);      // an even second: five whole beats in ten seconds
     const app = await startApp({ clock: false, left: true }), face = watch(app);
     app.rv().onStandbyExplore();
     assert.equal(Math.max(...colons(app, face, 3)), 0, 'before the first pulse');
@@ -122,6 +122,21 @@ test('a solid colon stays lit', async () => {
     t = run(app, 3, { from: t });
     t = run(app, 5, { from: t, fix: false });
     assert.equal(colon(app, face), 1);
+});
+
+test('the satellite display keeps its numbers from one list of the clock to the next', async (t) => {
+    t.after(() => setTime(null));
+    const app = await connect('MODE_ISO8601_STD = off\nMODE_SATVIEW = on\n'), sky = gsv('GP', [[1, 40, 100, 40], [2, 30, 200, 38], [3, 20, 300, 41], [4, 50, 10, 44]]);
+    const start = Math.floor(Date.now() / 1000) + 5, seen = [];
+    let now = start * 1000;
+    const to = (ms) => { while (now < ms) { const step = Math.min(17, ms - now); setTime(now += step); app._emuLast = performance.now() - step; app.driveEmu(); } };      // as a screen draws
+    for (let i = 0; i < 16; i++) {
+        to((start + i) * 1000 + 8 + (i * 7) % 11);                             // a line comes some milliseconds after its pulse
+        [...second(start + i), ...(i % 5 ? [] : sky)].forEach((l) => app.bridge.line(l));
+        to((start + i) * 1000 + 950);
+        seen.push([app.emu.state().sats, app.emu.frame().dateRow.trim()].join());
+    }
+    assert.deepEqual([...new Set(seen)], ['4,GPS 4 -']);
 });
 
 test('Standby shows this computer, the simulation its own clock', async () => {

@@ -14,13 +14,13 @@ export const CONSTELLATIONS = {
 };
 const SYSTEMS = Object.values(CONSTELLATIONS), byTalker = (t) => SYSTEMS.find((c) => c.talkers.includes(t));
 
+const checksum = (body) => { let c = 0; for (let i = 0; i < body.length; i++) c ^= body.charCodeAt(i); return c; };
+/// `body` as a sentence, `$body*HH`.
+export const sentence = (body) => `$${body}*${checksum(body).toString(16).toUpperCase().padStart(2, '0')}`;
 /// Is this a whole sentence, `$…*HH` with the right checksum? The receiver puts one on every line.
 export function sentenceOK(line) {
     const star = line.lastIndexOf('*');
-    if (line[0] !== '$' || star < 0 || !/^[0-9A-Fa-f]{2}$/.test(line.slice(star + 1).trim())) return false;
-    let c = 0;
-    for (let i = 1; i < star; i++) c ^= line.charCodeAt(i);
-    return c === parseInt(line.slice(star + 1), 16);
+    return line[0] === '$' && star > 0 && /^[0-9A-Fa-f]{2}$/.test(line.slice(star + 1).trim()) && checksum(line.slice(1, star)) === parseInt(line.slice(star + 1), 16);
 }
 
 /// Strip the `*XX` checksum and split on commas, keeping empty fields.
@@ -62,7 +62,7 @@ export function parseGGA(line) {
         // use isFinite so we keep that and only swap NaN → null.
         altitudeM: Number.isFinite(altParsed) ? altParsed : null,
         fix,
-        satsUsed: Number.isFinite(satsParsed) ? satsParsed : 0,
+        satsUsed: Number.isFinite(satsParsed) ? satsParsed : null,
         hdop: Number.isFinite(hdopParsed) ? hdopParsed : null,
     };
 }
@@ -162,6 +162,8 @@ export class Satellites {
         this._list.set(key, set.sats);
     }
 
+    /// Has the receiver sent a list in the last 15 s? Without one nobody knows how many are in view.
+    listed(t) { return [...this._sets.values()].some((s) => t - s.at <= Satellites.STAY_MS); }
     /// Those in the position: { type: 1 none, 2 2D, 3 3D; used: names }. null: the receiver has not said for 15 s.
     used(t) { return this._used && t - this._used.at <= Satellites.STAY_MS ? this._used : null; }
 

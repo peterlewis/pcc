@@ -116,13 +116,9 @@
                 <div class="between"><span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.14em;color:var(--txt3)">FIX AGE</span><span style="font-family:var(--mono);font-size:var(--fs-label);color:var(--txt);white-space:nowrap">{{ageLabel}}</span></div>
                 <div style="height:1px;background:var(--line);margin:2px 0"></div>
                 <sc-if value="{{simOn}}" hint-placeholder-val="{{false}}">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-                  <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.14em;color:var(--txt3)">SIM FIX</span>
-                  <div class="seg">
-                    <button onClick="{{onScenLock}}" disabled="{{scenDisabled}}" style="{{ssScenLock}}">LOCK</button>
-                    <button onClick="{{onScenAcq}}" disabled="{{scenDisabled}}" style="{{ssScenAcq}}">ACQ</button>
-                    <button onClick="{{onScenNone}}" disabled="{{scenDisabled}}" style="{{ssScenNone}}">NO FIX</button>
-                  </div>
+                <div class="between">
+                  <span class="lbl">SIMULATED</span>
+                  <button class="btn btn--mini" aria-pressed="{{apGps}}" onClick="{{onGpsSignal}}">GPS SIGNAL</button>
                 </div>
                 </sc-if>
                 <button onClick="{{onHdrConnect}}" style="margin-top:3px;font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.08em;color:var(--face-led,#ff3b2e);background:transparent;border:1px solid var(--face-led,#ff3b2e);border-radius:var(--r-1);padding:8px 0;cursor:pointer" style-hover="background:var(--led-fill)">{{hdrConnectLabel}}</button>
@@ -596,7 +592,7 @@
               <div class="row row--lg"><span class="sub">Emulator firmware</span><span class="val">{{fwVer}}</span></div>
               <div class="row row--lg"><span class="sub">Source</span><span class="val">{{fwSrc}}</span></div>
               <div class="row row--lg"><span class="sub">Built</span><span class="val">{{fwBuilt}}</span></div>
-              <div class="row row--lg"><span class="sub">Provenance</span><span style="font-family:var(--mono);font-size:var(--fs-label);color:var(--txt);text-align:right">BYTE-FAITHFUL · 4363/4363 VS REFERENCE · MK IV VERIFIED</span></div>
+              <div class="row row--lg"><span class="sub">Checks against reference values</span><span class="val val--r">{{fwChecks}}</span></div>
               <div class="row row--lg"><span class="sub">Timezone data</span><span class="val val--r">{{fwTz}}</span></div>
               <div style="display:flex;align-items:center;gap:14px;padding:12px;flex-wrap:wrap">
                 <button onClick="{{onFwCheck}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:7px 16px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">CHECK GITHUB FOR FIRMWARE UPDATES</button>
@@ -1608,7 +1604,7 @@
               <section class="mod">
                 <div class="panelhead">
                   <span class="lbl">READOUTS</span>
-                  <span class="lbl lbl--nano">LIVE</span>
+                  <span class="lbl lbl--nano">{{gSrc}}</span>
                 </div>
                 <div class="row"><span class="sub">Sub-solar point</span><span class="val">{{gSub}}</span></div>
                 <div class="row"><span class="sub">In view at observer</span><span class="val">{{gVis}}</span></div>
@@ -1649,63 +1645,6 @@
                 </div>
               </section>
             </sc-if>
-          </div>
-        </sc-if>
-
-        <sc-if value="{{sec_weather}}" hint-placeholder-val="{{false}}">
-          <div data-screen-label="Weather" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(370px,1fr));gap:14px;align-items:start;max-width:1180px">
-            <section class="mod">
-              <div class="panelhead">
-                <span class="lbl">08 · CONDITIONS AT FIX</span>
-                <span class="lbl lbl--nano">OPEN-METEO · KEYLESS</span>
-              </div>
-              <sc-if value="{{wxOnline}}" hint-placeholder-val="{{true}}">
-                <div>
-                  <div class="row"><span class="sub">Temperature</span><span class="val">{{wTemp}}</span></div>
-                  <div class="row"><span class="sub">Feels like</span><span class="val">{{wApp}}</span></div>
-                  <div class="row"><span class="sub">Sky</span><span class="val">{{wCode}} · {{wCloud}}</span></div>
-                  <div class="row"><span class="sub">Humidity</span><span class="val">{{wRh}}</span></div>
-                  <div class="row"><span class="sub">Pressure MSL</span><span class="val">{{wMslp}}</span></div>
-                  <div class="row"><span class="sub">Wind / gust</span><span class="val">{{wWind}} / {{wGust}}</span></div>
-                  <div class="row"><span class="sub">Precipitation</span><span class="val">{{wPrecip}}</span></div>
-                  <div class="row"><span class="sub">Updated</span><span class="val">{{wAsOf}}</span></div>
-                  <div class="row row--plain"><span class="sub">Point forecast at</span><span style="font-family:var(--mono);font-size:var(--fs-label);color:var(--txt2)">{{wPos}}</span></div>
-                </div>
-              </sc-if>
-              <sc-if value="{{wxOffline}}" hint-placeholder-val="{{false}}">
-                <div style="margin:12px;padding:12px;background:var(--well);border:1px solid var(--line2)">
-                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-                    <span style="width:8px;height:8px;background:var(--none)"></span>
-                    <span style="font-family:var(--mono);font-size:var(--fs-label);font-weight:700;letter-spacing:.08em;color:var(--none)">WEATHER UNAVAILABLE</span>
-                  </div>
-                  <div style="font-size:var(--fs-data-sm);color:var(--txt2);line-height:1.5;margin-bottom:10px">Open-Meteo is not reachable. Other views are not affected.</div>
-                  <button onClick="{{onWxRetry}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">RETRY</button>
-                </div>
-              </sc-if>
-              <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-top:1px solid var(--line)">
-                <button onClick="{{oWxOff}}" style="display:flex;align-items:center;gap:7px;background:transparent;border:0;padding:0;cursor:pointer;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)"><span style="{{cbWxOff}}"></span>SIMULATE OUTAGE</button>
-                <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.08em;color:var(--txt3)">PROTOTYPE CONTROL</span>
-              </div>
-            </section>
-            <section class="mod">
-              <div class="panelhead">
-                <span class="lbl">PUSH TO CLOCK</span>
-                <span class="lbl lbl--nano">TEXT MODE</span>
-              </div>
-              <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:11px">
-                <div style="padding:9px 10px;background:var(--well);border:1px solid var(--line2);font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);min-height:36px">{{pushPreview}}</div>
-                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                  <button onClick="{{onWxPush}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:6px 16px;background:transparent;border:1px solid var(--led);color:var(--txt);cursor:pointer" style-hover="background:var(--led-fill)">PUSH TO DISPLAY</button>
-                  <span class="lbl">REFRESH</span>
-                  <div class="seg">
-                    <button onClick="{{oWivOff}}" style="{{ssWivOff}}">OFF</button>
-                    <button onClick="{{oWiv5}}" style="{{ssWiv5}}">5M</button>
-                    <button onClick="{{oWiv15}}" style="{{ssWiv15}}">15M</button>
-                  </div>
-                </div>
-                <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2);line-height:var(--lh-body)">Shows on the date row. Text over 10 characters scrolls.</span>
-              </div>
-            </section>
           </div>
         </sc-if>
 

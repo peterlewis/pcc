@@ -69,6 +69,12 @@ test('FIX CONTINUITY is one bar while there is a fix, whatever the rate of the r
     const lost = bars(every(1, NOW - 890, NOW, (i) => ({ type: i > 300 && i < 400 ? 0 : 3, sats: i > 300 && i < 400 ? 0 : 12 })));
     assert.deepEqual(lost.map((b) => b.ink.fill), [TOK.lock, TOK.none, TOK.lock]);
     assert.deepEqual(texts(drawn((c) => drawContinuity(c, TOK, [], 7200, NOW, null, ''))), ['NOTHING RECORDED IN THE LAST 2 H']);
+    // The mark of the first fix has its name inside the frame, wherever it is.
+    for (const ago of [890, 450, 5]) {
+        const c = drawn((x) => drawContinuity(x, TOK, every(1, NOW - 890, NOW, fix), 900, NOW, NOW - ago, '')), name = c.calls.find(([k, s]) => k === 'fillText' && s === 'FIRST FIX');
+        const left = name[2] - (name.ink.align === 'right' ? 54 : 0);
+        assert.ok(left >= 30 && left + 54 <= 634 - 10, `${ago} s ago: from ${left}`);
+    }
     // More than 24 satellites: they fit too.
     const many = drawn((c) => drawContinuity(c, TOK, every(1, NOW - 800, NOW, () => ({ type: 3, sats: 37 })), 900, NOW, null, ''));
     assert.ok(Math.min(...strokes(many, TOK.txt).flat().map((p) => p[1])) > 28);
@@ -93,8 +99,9 @@ test('POSITION needs some fixes before it says how good they are', async (t) => 
     assert.match(v.pCep, /^\d\.\d\d m$/); assert.notEqual(v.pCep, '0.00 m');
 });
 
-test('the numbers on POSITION are those of the window that is chosen', async () => {
-    const app = await startApp({ clock: false, left: true }), now = Math.floor(Date.now() / 1000);
+test('the numbers on POSITION are those of the window that is chosen', async (t) => {
+    t.after(() => setTime(null)); setTime(NOW * 1000);
+    const app = await startApp({ clock: false, left: true }), now = NOW;
     app.session.S.posHist = every(10, now - 3000, now, (i) => ({ e: i % 4, n: i % 3, lat: 51.4779, lon: -0.0015 }));
     let page; const values = app.renderVals; app.renderVals = function () { const v = values.call(this); page = v.pN; return v; };      // what the page got last
     for (const [seconds, fixes] of [[900, '91'], [3600, '301'], [900, '91']]) {

@@ -68,7 +68,7 @@ function makeFrame(obs) {
   return {
     real: false, connected: false, nmeaLog: [],
     fix: { valid: false, type: 0, sats: 0, lat: NaN, lon: NaN, alt: null, hdop: null, pdop: null, vdop: null },
-    sats: [], obs: { ...obs }, obsUserSet: false,
+    sats: [], viewed: null, obs: { ...obs }, obsUserSet: false,
     gtrails: new Map(), trails: new Map(), cn0Hist: new Map(), posHist: [], dopHist: [], fixHist: [],
     bins: new Set(), passes: 0, peakEl: 0, obsCount: 0,
     pps: noPulses(),
@@ -79,7 +79,7 @@ function makeFrame(obs) {
 
 // The session.S fields a frame carries. projectInto points them at the frame's (no copies: the next
 // feed shows through); the caller snapshots them before REVIEW and restores them after.
-export const FRAME_FIELDS = ['sats', 'fix', 'posHist', 'dopHist', 'fixHist', 'cn0Hist', 'trails', 'gtrails', 'pps',
+export const FRAME_FIELDS = ['sats', 'viewed', 'fix', 'posHist', 'dopHist', 'fixHist', 'cn0Hist', 'trails', 'gtrails', 'pps',
   'tc', 'star', 'stab', 'bright', 'fixAgeT', 'lastRxT', 'deviceTimeMs', 'deviceTimeAtHost',
   'passes', 'obsCount', 'peakEl', 'bins', 't0', 'nmeaLog'];
 

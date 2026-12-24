@@ -8,8 +8,7 @@ import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=8';
 import { prepReview, drawReview, tAtX } from './review.js?v=3';
 import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=11';
-import { subSatellitePoint } from './satpass.js?v=3';
-import { parsePMSTAR, parsePMADEV } from './pmext.mjs?v=2';
+import { subSatellitePoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
 import { brightnessOf, plainText, readSettings, running, setLines } from './clock-settings.js?v=2';
 import { SPECIAL, commandsForPatch, nextScroll, textLine, tolerances } from './clock-commands.js?v=3';
@@ -49,7 +48,7 @@ class Component extends DcLite {
   state = {
     phase: 'boot', entryVisible: true, docked: false, drawerOpen: false, hdrPose: 'open',
     facePose: (typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.facePose')) || 'flat',
-    section: 'display', theme: 'dark', scenario: 'locked',
+    section: 'display', theme: 'dark',
     mode: 'time',
     brightness: 0.85,
     // What a config.txt decides (modes, colon, zone, tolerances, brightness curve ...) comes from one, here the
@@ -102,7 +101,6 @@ class Component extends DcLite {
     // GROUND TRACK: one tab, two projections of the same scene — the globe* layer toggles drive
     // both (the old separate map* set existed only because the views were separate tabs).
     groundProj: 'globe',
-    wxOffline: false, wxInterval: 'off',
     monPaused: false, monAutoscroll: true, monFilter: '',
     hdrBar: false, rebootArm: false,
     hdrPop: false,   // header connection/status popover (H2 — collapses the dense readout columns)
@@ -146,7 +144,7 @@ class Component extends DcLite {
     Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=107'), import('./charts.js?v=116'), import('./realdev.js?v=131'), import('./emu-driver.js?v=49'), import('./ppsts.js?v=18'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
-      this.session = SIM.createSession({ preroll: 1560 });
+      this.session = SIM.createSession();
       this.realdev = RD.createRealDevice(this.session); // real Mk IV over Web Serial -> same session.S
       // ONE RECORDER: with no pccd recorder behind this connection, the browser keeps the clock's stream
       // (every line in, every command out, stamped as they happen) for REVIEW to replay.
@@ -410,14 +408,13 @@ class Component extends DcLite {
   emuObserverTag() {
     if (!this.emu) return '';
     const s = this.emu.state();
-    // Sat data is CelesTrak-only now — no synthetic fallback. Honest tag: the real count when we have
-    // TLEs (live or cached), else why we don't (policy block vs simply no data yet).
-    const S = this.session && this.session.S, own = this.appMode() === 'connected' || this._reviewing;     // the clock's receiver says it
-    const sats = own ? S.sats.filter((x) => x.visible).length + ' SATELLITES IN VIEW'
-      : s.satsReal ? this.emu.sats().length + ' SATELLITES IN VIEW'
-      : (s.satBlocked ? 'SAT DATA BLOCKED (CELESTRAK)' : 'NO SAT DATA');
+    // The simulated receiver hears the real satellites, from CelesTrak's orbits. Without orbits it has none, and says why.
+    const S = this.session && this.session.S, sim = this.appMode() === 'simulation' && !this._reviewing;
+    const sats = this.appMode() === 'standby' && !this._reviewing ? ''
+      : sim && !s.satsReal ? (s.satBlocked ? ' · SAT DATA BLOCKED (CELESTRAK)' : ' · NO SAT DATA')
+      : S.viewed == null ? '' : ' · ' + S.viewed + ' SATELLITES IN VIEW';
     const p = this.placeShown();
-    return (p.lat == null ? '' : p.lat.toFixed(3) + ', ' + p.lon.toFixed(3) + ' · ') + p.name + ' · ' + sats;
+    return (p.lat == null ? '' : p.lat.toFixed(3) + ', ' + p.lon.toFixed(3) + ' · ') + p.name + sats;
   }
   // Timezone tell — honest about which time the clock is showing. The real device auto-detects
   // the zone from the GPS fix; the emulator sources the same offset from the browser's IANA zone.
@@ -540,8 +537,7 @@ class Component extends DcLite {
   // decimal point off, colon steady (no PPS heartbeat to sync to). Same firmware-shaped frame the
   // emulator emits, so it flows through applyDeviceFrame unchanged — no fabricated precision.
   paintStandby() { this.paintFaceAt(Date.now()); }
-  // Start / stop SIMULATION: one switch for both sources of the simulated world, the emulator's virtual GPS (the
-  // face) and the simulated session (satellites, charts). A clock and a simulation never run together: the clock wins.
+  // Start / stop SIMULATION: the emulator becomes a simulated clock, and the session reads what it sends (sim.js). A clock and a simulation never run together: the clock wins.
   setSim(on) {
     on = !!on;
     const S = this.session && this.session.S;
@@ -556,7 +552,6 @@ class Component extends DcLite {
     } else {
       // What belongs to the simulation goes with it: its telemetry, its place and its switches.
       if (S.connected && !S.real) { this.session.disconnect(); this.session.log('tx', 'SIMULATION STOP'); }
-      this.session.setScenario('locked'); this.setState({ scenario: 'locked' });
       if (this.emu) this.emu.setSignal(true);
       if (!S.real) { this.runSettings(true); this.goHome(); }
     }
@@ -663,27 +658,6 @@ class Component extends DcLite {
     } else {   // NOT connected → the virtual GPS owns the firmware. Unconditional (same self-healing
       // rationale as the standby branch): setLive(false) is a boolean store, free at frame rate.
       this.emu.setLive(false); this._emuLive = false;
-      // SIMULATION: feed the sim's $PMTXTS phase (the same openly-synthetic samples the PHASE chart
-      // plots) into the firmware's OWN ADEV accumulator via emu_adev_push — the WASM shim has no
-      // live DWT cycle counter, so the firmware's internal PPS path can't self-feed (its gap detector
-      // resets on every edge). The real reduction pipeline — overlapping ADEV, 4m maturity gates,
-      // octave cache, $PMADEV formatting — then runs on the sim's phase. A connected clock never
-      // takes this path: its ladder arrives ready-made in its own $PMADEV stream (S.stab).
-      if (this.emu.adevPush && this.PT && this.PT.parsePMTXTS) {
-        const log = this.session.S.nmeaLog || [];
-        if (!this._adevFed) this._adevFed = new WeakSet();   // object-identity dedupe (survives the log's front-trim)
-        for (let i = 0; i < log.length; i++) {
-          const it = log[i];
-          if (!it || typeof it !== 'object' || this._adevFed.has(it)) continue;
-          this._adevFed.add(it);
-          if (it.dir !== 'rx' || typeof it.text !== 'string' || !it.text.startsWith('$PMTXTS,')) continue;
-          const r = this.PT.parsePMTXTS(it.text);
-          if (r && isFinite(r.phaseMs)) {
-            const us = (r.phaseMs > 500 ? r.phaseMs - 1000 : r.phaseMs) * 1000;  // centre across the boundary (like centrePhase)
-            this.emu.adevPush(us * 80);                                          // µs → DWT ticks @ 80 MHz
-          }
-        }
-      }
     }
     const t = performance.now();
     this.emu.tick(t - (this._emuLast || t));
@@ -1654,18 +1628,8 @@ class Component extends DcLite {
     }
     // REVIEW: session.S is frozen to the playhead by the scrub — never advance live data over it.
     if (this._reviewing) { this.onTickStats(); this.drawCharts(); return; }
-    // When a real device is streaming, its NMEA drives session.S — don't let the
-    // simulator overwrite it. The sim only advances when not mirroring hardware.
-    if (!this.session.S.real) this.session.tick(Date.now());
-    // Only in SIMULATION does the virtual GPS feed sats into the Sky / Globe / Map. In STANDBY the
-    // telemetry stays empty (no fake data); in CONNECTED the real device owns S.sats.
-    if (this.appMode() === 'simulation' && this.emu && this.emu.satsLoaded && this.emu.satsLoaded()) {
-      const rs = this.emu.sats();
-      if (rs && rs.length) {
-        this.session.S.sats = rs;
-        if (this.session.S.fix) this.session.S.fix.sats = rs.length;
-      }
-    }
+    // A clock on the wire drives session.S with its lines. In a simulation the emulator sends them.
+    if (!this.session.S.real) this.session.tick(Date.now(), this.emu);
     // Menu idle-exit: menu_poll only runs on our menuEvent/menuTick calls (emu_poll doesn't drive
     // it), so pump one tick/second while the menu is open — advancing uwTick in Standby (where the
     // firmware clock is frozen) and just re-polling in the live modes — to honour the 15 s auto-exit.
@@ -1721,20 +1685,6 @@ class Component extends DcLite {
         this._adevAsked = (this._adevAsked || 0) + 1;   // unanswered asks drive the honest no-answer state
         if (this.session.log) { this.session.log('tx', 'adev_dump = on'); this.session.log('tx', 'hdev_dump = on'); }
       }
-    }
-    // SIMULATED TRANSITS: the emulator runs the firmware's own MODE_STAR predictor for the sim
-    // observer, so the NEXT TRANSITS panel needn't stay blank in Simulation. Refresh every ~10 s
-    // (transits move slowly); the panel labels this SIMULATED, kept visually distinct from a real
-    // clock's list, so it can never masquerade as device data.
-    this._simStarTick = (this._simStarTick || 0) + 1;
-    if (this.appMode() === 'simulation' && this.emu && this.emu.starLine) {
-      if (this._simStarTick >= 10 || !this.session.S.simStar) {
-        this._simStarTick = 0;
-        const r = parsePMSTAR(this.emu.starLine());
-        this.session.S.simStar = r ? { ...r, at: Math.floor(Date.now() / 1000) } : null;
-      }
-    } else if (this.session.S.simStar) {
-      this.session.S.simStar = null;   // leaving simulation drops the synthesized list
     }
     // Sky-history persistence: snapshot the accumulations every 30 s while a session is live, so a
     // reload (or an accidental unplug) doesn't erase hours of collected sky. Kind-separated buckets.
@@ -1827,14 +1777,14 @@ class Component extends DcLite {
       // or else this tab's connect (nothing models a real sky). When that depth is younger than the
       // TRAIL window, say so on the plot instead of looking broken.
       let accNote = '';
-      if (!sim && S.real && (st.skyTrails || st.skyHeatmap)) {
+      if (!sim && S.connected && (st.skyTrails || st.skyHeatmap)) {
         let oldest = nowS;
         for (const tr of source.values()) if (tr.length && tr[0].t < oldest) oldest = tr[0].t;
         if (nowS - oldest < cut * 0.95) {
           const m = Math.max(0, Math.round((nowS - oldest) / 60));
           const rec = m < 60 ? m + ' MIN' : (m / 60).toFixed(m % 60 ? 1 : 0) + ' H';
           const win = cut >= 3600 ? (cut / 3600) + ' H' : Math.round(cut / 60) + ' MIN';
-          accNote = (comp || this._reviewing ? 'RECORDED · ' : 'LIVE BUFFER · ') + rec + ' OF ' + win;   // REVIEW draws the record
+          accNote = (comp || this._reviewing ? 'RECORDED · ' : S.real ? 'LIVE BUFFER · ' : 'SIMULATION BUFFER · ') + rec + ' OF ' + win;   // REVIEW draws the record
         }
       }
       return CH.drawSky(el, T, {
@@ -1877,11 +1827,7 @@ class Component extends DcLite {
     const gcut = (g) => {
       const comp = this.simTrails(st.skyTrailAge) || this.archTrails(st.skyTrailAge);
       if (comp) return comp.gtrails;   // computed (sim) or recorded (connected) ground tracks already span the window
-      const n = Math.round(st.skyTrailAge / 45);
-      if (n >= 40) return g;
-      const m = new Map();
-      for (const [k, tr] of g) m.set(k, tr.length > n ? tr.slice(-n) : tr);
-      return m;
+      return new Map([...g].map(([k, way]) => [k, way.filter((p) => p.t >= nowMs / 1000 - st.skyTrailAge)]));
     };
     if (name === 'globe') {
       return CH.drawGlobe(el, T, {
@@ -2415,11 +2361,6 @@ class Component extends DcLite {
       this.drawCharts();
     });
   }
-  setScen(s) {
-    if (!this.session || !this.session.S.connected) return;
-    this.session.setScenario(s);
-    this.setState({ scenario: s });
-  }
   dl(name, mime, str) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([str], { type: mime }));
@@ -2442,21 +2383,20 @@ class Component extends DcLite {
       ? { state: 'RECONNECTING', sub: 'CLOCK LOST · SYSTEM TIME' } : { state: 'WAITING', sub: 'NO CLOCK ON USB' }) };
     if (!S.connected) return { led: 'var(--line2)', glow: 'transparent', state: 'STANDBY', sub: 'SYSTEM TIME · NO CLOCK' };
     if (S.rebooting) return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', state: 'REBOOT', sub: 'RE-ENUMERATING USB' };
-    if (S.real) {
-      // Real device: status comes from the actual NMEA, never the sim scenario.
-      if (S.fix.valid) return { led: 'var(--lock)', glow: 'rgba(54,201,139,.55)', state: 'LOCKED', sub: fixName(S.fix) + ' · STREAM OK' };
-      if (S.sats && S.sats.length) return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', state: 'NO FIX', sub: 'SEARCHING SKY' };
-      if (S.deviceTimeMs) return { led: 'var(--none)', glow: 'rgba(255,106,61,.55)', state: 'NO FIX', sub: 'GNSS TIME — NO FIX' };
-      const waiting = S.realConnectedAt && Date.now() - S.realConnectedAt < 6000;
-      return waiting
-        ? { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', state: 'CONNECTING', sub: 'WAITING FOR NMEA…' }
-        : { led: 'var(--none)', glow: 'rgba(255,106,61,.55)', state: 'NO SIGNAL', sub: 'NO NMEA ON THIS PORT' };
-    }
-    // Simulation (connected, but not a real device): every readout says SIMULATION, never a bare lock.
-    if (S.scenario === 'locked') return { led: 'var(--lock)', glow: 'rgba(54,201,139,.55)', state: 'LOCKED', sub: 'SIMULATION · 3D FIX' };
-    if (S.scenario === 'acquiring') return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', state: 'ACQUIRING', sub: 'SIMULATION' };
-    return { led: 'var(--none)', glow: 'rgba(255,106,61,.55)', state: 'NO FIX', sub: 'SIMULATION' };
+    // The state is what the receiver's sentences say. A simulated clock sends the same ones, and is named as one.
+    const lock = { led: 'var(--lock)', glow: 'rgba(54,201,139,.55)' }, acq = { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)' }, none = { led: 'var(--none)', glow: 'rgba(255,106,61,.55)' };
+    const sub = (text) => (S.real ? text : 'SIMULATION · ' + text);
+    if (S.fix.valid) return { ...lock, state: 'LOCKED', sub: sub(fixName(S.fix)) + (S.real ? ' · STREAM OK' : '') };
+    if (S.sats.length) return { ...acq, state: 'NO FIX', sub: sub('SEARCHING SKY') };
+    if (S.viewed === 0) return { ...none, state: 'NO FIX', sub: sub('NO SATELLITES') };
+    if (!S.real) return S.lastRxT ? { ...acq, state: 'NO FIX', sub: sub('SEARCHING SKY') } : { ...acq, state: 'STARTING', sub: 'SIMULATION' };
+    if (S.deviceTimeMs) return { ...none, state: 'NO FIX', sub: 'GPS TIME, NO POSITION' };
+    return S.realConnectedAt && Date.now() - S.realConnectedAt < 6000
+      ? { ...acq, state: 'CONNECTING', sub: 'WAITING FOR NMEA…' }
+      : { ...none, state: 'NO SIGNAL', sub: 'NO NMEA ON THIS PORT' };
   }
+  // The satellites in the position and those in view, as the receiver counts them. A dash: it did not say.
+  satCount() { const S = this.session.S; return [num(S.fix.sats), num(S.viewed)]; }
 
   // ---------- style helpers ----------
   seg(on, first) {
@@ -2591,19 +2531,7 @@ class Component extends DcLite {
     this._adevAsked = 0;   // fresh judgement for the next connection
     return 'standby';
   }
-  adevData() {
-    const S = this.session && this.session.S;
-    if (S && S.real && S.stab) return S.stab;
-    if (S && S.real) return null;                       // connected but no $PMADEV yet (mode off / stock fw)
-    if (!this.emu || !this.emu.adevLine || this.appMode() !== 'simulation') return null;
-    const now = Date.now();
-    if (!this._adevEmu || now - this._adevEmu.t > 1000) {   // 1 Hz cache — same cadence a real clock emits
-      const a = parsePMADEV(this.emu.adevLine() || '');
-      const h = parsePMADEV(this.emu.hdevLine() || '');
-      this._adevEmu = { t: now, stab: (a || h) ? { adev: a, hdev: h, at: Math.floor(now / 1000) } : null };
-    }
-    return this._adevEmu.stab;
-  }
+  adevData() { return (this.appMode() !== 'standby' && this.session.S.stab) || null; }
 
   // Ordinal → 'MODE_XXX' enum-name lookup for the SETTINGS.BIN override decoder. Built by resolving
   // settings-bin's name list through the emulator's modeId export (the emu IS the firmware), so the
@@ -2830,7 +2758,7 @@ class Component extends DcLite {
     return Object.assign({},
       this.rvShell(), this.rvDisplay(), this.rvConnect(), this.rvConfig(), this.rvSats(),
       this.rvSignal(), this.rvPosition(), this.rvTiming(), this.rvGlobe(),
-      this.rvWeather(), this.rvMonitor(), this.rvExport(), this.rvFirmware(), this.rvArchive(), this.rvSignalPath());
+      this.rvMonitor(), this.rvExport(), this.rvFirmware(), this.rvArchive(), this.rvSignalPath());
   }
 
   rvShell() {
@@ -2879,7 +2807,7 @@ class Component extends DcLite {
       hdrConnectLabel: (S && S.real) ? 'DEVICE ROOM →' : 'CONNECT MK IV',
       portLabel: this.portName(S),
       fixTypeLabel: S ? (S.fix.valid ? fixKind(S.fix) : 'NONE') : '—',
-      satsLabel: S ? (S.fix.sats + '/' + S.sats.filter((x) => x.visible).length) : '—',
+      satsLabel: S ? this.satCount().join('/') : '—',
       ageLabel: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
       ssThemeDark: this.seg(st.theme === 'dark', true), ssThemeLight: this.seg(st.theme === 'light', false),
       onThemeDark: () => this.setTheme('dark'), onThemeLight: () => this.setTheme('light'),
@@ -2912,20 +2840,14 @@ class Component extends DcLite {
       onOpenLocal: (e) => { if (e && e.preventDefault) e.preventDefault(); this.openLocalApp(); },
       onLocalAlways: () => { this.setLocalPref('always'); this.openLocalApp(); },
       onLocalNotNow: () => { this._localDismissed = true; try { sessionStorage.setItem('pcc.localDismissed', '1'); } catch (e) {} this.setState({ localBand: null }); },
-      ssScenLock: this.seg(st.scenario === 'locked', true),
-      ssScenAcq: this.seg(st.scenario === 'acquiring', false),
-      ssScenNone: this.seg(st.scenario === 'nofix', false),
-      onScenLock: () => this.setScen('locked'), onScenAcq: () => this.setScen('acquiring'), onScenNone: () => this.setScen('nofix'),
-      scenDisabled: !(S && S.connected),
     };
     // Four-room rail (the redesign IA). Each room row: active bg/text + LED left-edge + a
     // live status dot on the right that gives an at-a-glance health readout per room.
     const curRoom = this.roomOf(st.section);
-    const acqLike = ci.state === 'ACQUIRING' || ci.state === 'CONNECTING';   // ci, S from rvShell() top
     const realDev = !!(S && S.connected && S.real);
     const dots = {
       display: (S && S.connected) ? 'var(--led)' : 'var(--line2)',                          // segments lit
-      sky: ci.state === 'LOCKED' ? 'var(--lock)' : (acqLike ? 'var(--acq)' : 'var(--line2)'),// fix health
+      sky: (S && S.connected) ? ci.led : 'var(--line2)',                                     // fix health; ci, S from rvShell() top
       timing: ci.state === 'LOCKED' ? 'var(--lock)' : 'var(--line2)',                         // PPS stream live
       device: realDev ? (ci.state === 'LOCKED' ? 'var(--lock)' : 'var(--acq)') : 'var(--line2)', // real hardware
       datalink: 'var(--line2)',   // watch-programming surface; no live status source
@@ -2945,7 +2867,6 @@ class Component extends DcLite {
     out.drawerXform = st.drawerOpen ? 'translateY(0)' : 'translateY(calc(100% + 2px))';
     out.drawerBtnStyle = 'display:flex;align-items:center;gap:8px;padding:0 15px;background:' + (st.drawerOpen ? 'var(--strip)' : 'transparent') + ';border:0;border-left:1px solid var(--line);cursor:pointer;font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:' + (st.drawerOpen ? 'var(--txt)' : 'var(--txt3)');
     // Sections keep driving their content (sec_X) and act as sub-tabs (go_X + a segmented style).
-    out.sec_weather = false;   // retired section (COMING SOON); keep the binding defined so its sc-if stays hidden
     out.dlShow = this.DATALINK_SHOW;   // Datalink room hidden while the feature matures
     if (!this.DATALINK_SHOW) out.sec_datalink = false;
     for (const sec of this.SECTIONS) {
@@ -2988,7 +2909,7 @@ class Component extends DcLite {
       const pr = emu && emu.precision();
       if (!pr) return none(rv ? 'WALL TIME ONLY' : 'NO CLOCK');
       const [v, unit] = { P3: ['1', 'ms'], P2: ['10', 'ms'], P1: ['0.1', 's'], P0: ['1', 's'] }[pr.level];
-      if (sim) return [v, unit, !pr.hadPps ? 'ACQUIRING' : Number.isFinite(pr.uUs) ? '±' + (pr.uUs < 1 ? '<1' : pr.uUs) + ' µs' : 'HOLDOVER', own];
+      if (sim) return [v, unit, !pr.hadPps ? 'NO PULSE YET' : Number.isFinite(pr.uUs) ? '±' + (pr.uUs < 1 ? '<1' : pr.uUs) + ' µs' : 'HOLDOVER', own];
       const { lock, age } = this._timing || { lock: 'none' };
       if (lock === 'locked') return [v, unit, 'LOCKED TO THE PULSE', own];
       if (lock === 'holdover') return [v, unit, 'NO PULSE FOR ' + lasted(age).join(' '), 'stale'];
@@ -3041,21 +2962,18 @@ class Component extends DcLite {
   // connected clock stops sending and every value sits there looking exactly as confident as it did
   // a second earlier. The one thing an instrument must not do.
   // The honest clock is S.lastRxT — the last line actually received — not a render tick, which would
-  // keep counting happily while the link is dead. Simulation is live by construction; standby has no
+  // keep counting happily while the link is dead. A simulation is not called LIVE; standby has no
   // stream to be stale about and says so by saying nothing.
   rackFresh() {
     const mode = this.appMode();
-    if (!this._reviewing) {   // REVIEW: the recorded stream's own age at the playhead
-      if (mode === 'standby') return { rkFresh: 'na', rkAge: '' };
-      if (mode === 'simulation') return { rkFresh: 'live', rkAge: '' };
-    }
+    if (mode === 'standby' && !this._reviewing) return { rkFresh: 'na', rkAge: '' };
     const S = this.session && this.session.S;
     const t = S && S.lastRxT;
     if (!t) return { rkFresh: 'dead', rkAge: 'NO DATA RECEIVED' };
     const a = (this.viewNowMs() - t) / 1000;
     return {
       rkFresh: a < 3 ? 'live' : a < 15 ? 'stale' : 'dead',
-      rkAge: a < 2 ? (this._reviewing ? 'RECORDED' : 'LIVE')
+      rkAge: a < 2 ? (this._reviewing ? 'RECORDED' : mode === 'simulation' ? '' : 'LIVE')
         : a < 60 ? Math.round(a) + ' S AGO'
         : a < 3600 ? Math.round(a / 60) + ' MIN AGO'
         : 'LINK LOST',
@@ -3063,6 +2981,8 @@ class Component extends DcLite {
   }
   // The provenance sub-line (cell 6 in every room) is where the age belongs — it already says where
   // the value came from, so it is the natural place to say when.
+  // How a readout of SKY and TIMING is marked while its value is of now: a simulation's are amber, as on FACE.
+  get ofNow() { return this.appMode() === 'simulation' && !this._reviewing ? 'sim' : 'live'; }
   withAge(sub) { const a = this.rackFresh().rkAge; return a ? (sub + ' · ' + a) : sub; }
 
   rvDisplay() {
@@ -3079,7 +2999,6 @@ class Component extends DcLite {
       accTogDs: () => this.toggleAccessory('datasources'), accOpenDs: acc.datasources ? 'true' : 'false', accChevDs: acc.datasources ? '▾' : '▸',
       accStatDs: (st.dataSources && st.dataSources.length) ? (st.dataSources.length + ' SOURCE' + (st.dataSources.length === 1 ? '' : 'S')) : 'NONE',
       accTogWx: () => this.toggleAccessory('weather'), accOpenWx: acc.weather ? 'true' : 'false', accChevWx: acc.weather ? '▾' : '▸',
-      accStatWx: st.wxOffline ? 'UNAVAILABLE' : 'AT FIX',
       ...this.faceRack(_mode),
       ...this.rackFresh(),
       faceRoomCap: _mode === 'connected' ? 'MK IV FACE — LIVE HARDWARE' : _mode === 'simulation' ? 'MK IV FACE — SIMULATION' : 'MK IV FACE — SYSTEM TIME',
@@ -3450,8 +3369,8 @@ class Component extends DcLite {
       cPort: this.portName(S),
       cDevice: conn ? (S.real ? 'Precision Clock Mk IV · STM32 CDC' : 'Emulated Mk IV · no hardware') : '—',
       cSession: S && S.t0 && !this._reviewing ? this.fmtDur(Date.now() / 1000 - S.t0) : '—',
-      cFix: S && S.fix.valid ? fixKind(S.fix) + (S.fix.hdop == null ? '' : ' · HDOP ' + S.fix.hdop.toFixed(2)) : (conn ? (S.scenario === 'acquiring' ? 'ACQUIRING' : 'NO FIX') : '—'),
-      cSats: S && conn ? S.fix.sats + ' / ' + S.sats.filter((x) => x.visible).length : '—',
+      cFix: S && S.fix.valid ? fixKind(S.fix) + (S.fix.hdop == null ? '' : ' · HDOP ' + S.fix.hdop.toFixed(2)) : (conn ? 'NO FIX' : '—'),
+      cSats: S && conn ? this.satCount().join(' / ') : '—',
       cAge: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
       // ---- THE RACK (Law 1) for DEVICE. What am I connected to, and is it healthy — stated before
       // the setup procedure rather than after it. Disconnected is the honest default: cells dash and
@@ -3466,7 +3385,7 @@ class Component extends DcLite {
           vLinkSt: conn ? (real ? 'live' : 'sim') : 'absent',
           vLinkV: conn ? '115200' : '—',
           vDeviceS: conn ? (real ? 'MK IV · STM32 CDC' : 'EMULATED · NO HARDWARE') : 'NOT CONNECTED',
-          vSatsS: conn ? ((S.fix.sats || 0) + ' USED / ' + S.sats.filter((x) => x.visible).length + ' IN VIEW') : 'NO RECEIVER',
+          vSatsS: !conn ? 'NO RECEIVER' : S.fix.sats == null && S.viewed == null ? 'NOT KNOWN' : this.satCount().join(' USED / ') + ' IN VIEW',
           ...(() => {
             const r = this.recorderState(), h = r.kind === 'pccd' && st.bridgeInfo.history;
             return { vRecSt: r.on ? 'live' : 'absent', vRecV: r.on ? 'ON' : 'OFF', vRecS: h ? 'pccd · ' + (h.stream || h).retain + ' DAYS' : 'THIS BROWSER · 24 H' };
@@ -3606,7 +3525,7 @@ class Component extends DcLite {
       oTrail12h: () => this.setTrailAge(43200), oTrail24h: () => this.setTrailAge(86400),
     };
     if (!S) {
-      Object.assign(out, { fLat: '—', fLon: '—', fAlt: '—', fHdop: '—', fFix: '—', fSatsUV: '—', fGrid: '—', cSunAlt: '—', cSunAz: '—', cMoonAlt: '—', cMoonAz: '—', cMoonPhase: '—', cMoonIllum: '—', cRise: '—', cSet: '—', sStarted: '—', sPasses: '—', sObs: '—', sPeak: '—', sCover: '—', nGps: '·', nGlo: '·', nGal: '·', nBds: '·', starShow: false, starSrc: '', starRows: [],
+      Object.assign(out, { fLat: '—', fLon: '—', fAlt: '—', fHdop: '—', fFix: '—', fSatsUV: '—', fGrid: '—', cSunAlt: '—', cSunAz: '—', cMoonAlt: '—', cMoonAz: '—', cMoonPhase: '—', cMoonIllum: '—', cRise: '—', cSet: '—', sStarted: '—', sPasses: '—', sObs: '—', sPeak: '—', sCover: '—', nGps: '·', nGlo: '·', nGal: '·', nBds: '·', starShow: false, starSrc: '', starRows: [], gSrc: '',
         // Rack, with no session at all: every cell absent and saying why, never a fabricated zero.
         kRackSt: 'absent', kRackPps: 'off', kConst: 'NO SESSION', kDopNote: 'NO FIX',
         kLatLon: 'NO POSITION', kFixNote: 'NO FIX', kAgeSt: 'absent', kPeak: '—',
@@ -3624,8 +3543,8 @@ class Component extends DcLite {
       fLon: S.fix.valid ? this.ll(S.fix.lon, false) : '—',
       fAlt: S.fix.valid ? num(S.fix.alt, 1, ' m') : '—',
       fHdop: S.fix.valid ? num(S.fix.hdop, 2) : '—',
-      fFix: S.fix.valid ? fixName(S.fix) : (S.connected ? (S.scenario === 'acquiring' ? 'ACQUIRING' : 'NO FIX') : 'NO DEVICE'),
-      fSatsUV: S.fix.sats + ' / ' + vis.length,
+      fFix: S.fix.valid ? fixName(S.fix) : (S.connected ? 'NO FIX' : 'NO DEVICE'),
+      fSatsUV: this.satCount().join(' / '),
       fGrid: place.lat == null ? '—' : ASTRO.maidenhead(place.lat, place.lon),
       cSunAlt: sun.el.toFixed(1) + '°', cSunAz: sun.az.toFixed(1) + '°',
       cMoonAlt: moon.el.toFixed(1) + '°', cMoonAz: moon.az.toFixed(1) + '°',
@@ -3647,27 +3566,22 @@ class Component extends DcLite {
         const ageS = (S.fix && S.fix.valid && S.fixAgeT) ? (this.viewNowMs() - S.fixAgeT) / 1000 : null;
         const hd = valid ? S.fix.hdop : null;
         return {
-          kRackSt: valid ? 'live' : 'absent',
+          kRackSt: valid ? this.ofNow : 'absent',
           kConst: valid ? inViewBySystem(S.sats, ' ') : 'NO FIX',
           kDopNote: !valid ? 'NO FIX' : hd == null ? 'NOT GIVEN' : hd < 1 ? 'IDEAL GEOMETRY' : hd < 2 ? 'GOOD GEOMETRY' : hd < 5 ? 'MODERATE' : 'POOR GEOMETRY',
           kLatLon: valid ? (S.obs.lat.toFixed(4) + ', ' + S.obs.lon.toFixed(4)) : place.name,
           kFixNote: ageS == null ? 'NO FIX' : 'RMC 1 Hz',
-          kAgeSt: ageS == null ? 'absent' : ageS < 5 ? 'live' : ageS < 30 ? 'stale' : 'alert',
+          kAgeSt: ageS == null ? 'absent' : ageS < 5 ? this.ofNow : ageS < 30 ? 'stale' : 'alert',
           kPeak: S.passes ? 'PEAK EL ' + num(S.peakEl, 0, '°') : '',
-          kRecSt: S.passes > 0 ? 'live' : 'absent',
+          kRecSt: S.passes > 0 ? this.ofNow : 'absent',
           kRecSub: S.passes > 0
             ? this.withAge((S.obsCount > 1000 ? (S.obsCount / 1000).toFixed(1) + 'k' : String(S.obsCount)) + ' OBS')
             : 'NOTHING RECORDED YET',
         };
       })(),
     });
-    // NEXT TRANSITS — the star-transit predictor's $PMSTAR list (MODE_STAR). From a real clock
-    // (realdev.js → S.star) when Connected; from the emulator's own predictor (S.simStar, refreshed
-    // in onTick) when Simulating. The panel's source label (starSrc) marks which, so a SIMULATED
-    // list is never mistaken for device data; Standby still synthesises nothing.
-    const devData = S.real || this._reviewing;   // REVIEW: the recorded clock's own list
-    const star = devData ? S.star : (this.appMode() === 'simulation' ? S.simStar : null);
-    const starSrc = this._reviewing ? 'RECORDED' : S.real ? 'DEVICE' : (star ? 'SIMULATED' : '');
+    // NEXT TRANSITS: the firmware's own list ($PMSTAR), and whose it is: a clock's, a recording's or the simulated clock's.
+    const star = S.star, gSrc = this._reviewing ? 'RECORDED' : S.real ? 'DEVICE' : this.appMode() === 'simulation' ? 'SIMULATED' : '', starSrc = S.real || star ? gSrc : '';
     const nowS = Math.floor(this.viewNowMs() / 1000);
     // Countdown formats: mm:ss under an hour, h:mm above (transit lists span hours).
     const eta = (s) => {
@@ -3678,7 +3592,7 @@ class Component extends DcLite {
     };
     Object.assign(out, {
       starShow: !!(star && star.stars.length),
-      starSrc,
+      starSrc, gSrc,
       starRows: star ? star.stars.map((x) => ({
         name: x.name,
         // sec_to_transit was true at receive time (star.at) — age it against the
@@ -3749,7 +3663,7 @@ class Component extends DcLite {
         : !none ? 'NO PULSE FOR ' + age
         : device && S.fix.valid && !early ? 'NO $PMTXTS · NEEDS THE EXTENDED FIRMWARE' : (S.fix.valid ? '' : 'NO FIX · ') + 'NO PULSE YET',
       ppsBannerC: off ? 'var(--txt3)' : device && locked && !out ? 'var(--lock)' : 'var(--acq)',
-      tRackSt: locked ? 'live' : none ? 'absent' : 'stale',
+      tRackSt: locked ? this.ofNow : none ? 'absent' : 'stale',
       tRackProv: off ? 'NO CLOCK' : none ? 'NO PULSE YET' : this.withAge('DROPPED ' + T.drop),
       tJitter: jitter, tJitterU: jitterU, tP2p: span, tP2pU: spanU,
       tDrift: num(T.ppm, 1), tTemp: num(T.temp), tSeq: num(T.seq),
@@ -3815,32 +3729,6 @@ class Component extends DcLite {
       // (used to promise "production uses photographic earth" — a leftover from the macOS-app port
       // plan. This IS production; the cartographic render is the design, so say only what's true.)
       landNote: this.landTried && !this.land ? 'NO COASTLINE DATA · GRATICULE ONLY' : 'VECTOR COASTLINES + GRATICULE',
-    };
-  }
-
-  rvWeather() {
-    const st = this.state, S = this.session && this.session.S;
-    const W = S ? S.weather : null;
-    const dirName = (d) => ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'][Math.round(d / 22.5) % 16];
-    const push = W ? (W.temp.toFixed(1) + 'C ' + W.code.slice(0, 3) + ' ' + Math.round(W.rh) + 'RH ' + Math.round(W.mslp) + 'HPA') : '';
-    return {
-      wxOffline: st.wxOffline,
-      wxOnline: !st.wxOffline,
-      cbWxOff: this.cb(st.wxOffline), oWxOff: () => this.setState({ wxOffline: !st.wxOffline }),
-      onWxRetry: () => this.setState({ wxOffline: false }),
-      wTemp: W ? W.temp.toFixed(1) + ' °C' : '—', wApp: W ? W.app.toFixed(1) + ' °C' : '—',
-      wRh: W ? Math.round(W.rh) + ' %' : '—', wMslp: W ? W.mslp.toFixed(1) + ' hPa' : '—',
-      wWind: W ? W.wind.toFixed(1) + ' m/s ' + dirName(W.dir) : '—',
-      wGust: W ? W.gust.toFixed(1) + ' m/s' : '—',
-      wPrecip: W ? W.precip.toFixed(1) + ' mm/h' : '—',
-      wCloud: W ? Math.round(W.cloud) + ' %' : '—',
-      wCode: W ? W.code : '—',
-      wAsOf: W && W.asOf ? new Date(W.asOf).toISOString().slice(11, 16) + ' UTC' : '—',
-      wPos: S && S.fix.valid ? this.ll(S.fix.lat, true) + '  ' + this.ll(S.fix.lon, false) : 'NO FIX — LAST KNOWN',
-      pushPreview: push.length > 10 ? push + '  ·  MARQUEE' : push,
-      onWxPush: () => { if (!W || st.wxOffline) return; this.marqOff = 0; this.set2({ mode: 'text', text: push, standby: false, diag: 'off' }); },
-      ssWivOff: this.seg(st.wxInterval === 'off', true), ssWiv5: this.seg(st.wxInterval === '5', false), ssWiv15: this.seg(st.wxInterval === '15', false),
-      oWivOff: () => this.setState({ wxInterval: 'off' }), oWiv5: () => this.setState({ wxInterval: '5' }), oWiv15: () => this.setState({ wxInterval: '15' }),
     };
   }
 
@@ -4070,18 +3958,16 @@ class Component extends DcLite {
     return { t, s };
   }
   // ---- extended satellite trails --------------------------------------------------------------------
-  // For long TRAIL windows (>90 min live buffer) in SIMULATION, compute each sat's whole track over the
-  // window from the deterministic orbit model (session.computeTrails) instead of waiting to accumulate.
-  // Cached and refreshed at most once per trail step, so it doesn't recompute every animation frame.
-  // Returns null in CONNECTED/STANDBY (a real clock's sats are not modelled) or for short windows.
+  // TRAIL windows over 90 minutes in a simulation: the way of each satellite over the whole window, from its orbit.
+  // Kept for one step of the trail, so that it is not computed for each frame. null for a clock and for short windows.
   simTrails(winSec) {
-    if (this.appMode() !== 'simulation' || winSec <= 5400) return null;
+    if (this.appMode() !== 'simulation' || this._reviewing || winSec <= 5400) return null;
     const obs = this.session.S.obs;
     const key = winSec + '|' + obs.lat.toFixed(3) + ',' + obs.lon.toFixed(3);
     const now = Date.now();
     const stepMs = Math.max(30, Math.min(120, Math.round(winSec / 500))) * 1000;
     if (this._simTrail && this._simTrail.key === key && (now - this._simTrail.at) < stepMs) return this._simTrail;
-    const { trails, gtrails } = this.session.computeTrails(winSec);
+    const { trails, gtrails } = this.emu.tracks(winSec);
     this._simTrail = { key, at: now, trails, gtrails };
     return this._simTrail;
   }
@@ -4562,6 +4448,7 @@ class Component extends DcLite {
       fwVer: bi ? bi.version + ' — WASM, BUILT FROM SOURCE' + (bi.dateVersion ? ' · DATE BOARD ' + bi.dateVersion.replace(/^Version\s*/i, '').trim() : '') : 'BUILT FROM SOURCE (run build.mjs for provenance)',
       fwSrc: bi ? 'clock4 @ ' + bi.fwSha.slice(0, 7) + ' (' + bi.fwBranch + ')' : 'web/emu/firmware submodule',
       fwBuilt: bi ? bi.builtAt + (bi.emcc ? ' · emcc ' + bi.emcc : '') : '—',
+      fwChecks: bi && bi.checks ? bi.checks.toLocaleString('en-GB') + ' PASSED IN THIS BUILD' : '—',
       fwTz: (bi && bi.tzrules ? 'IANA RULES ' + kb(bi.tzrules) : 'IANA RULES (tzrules.bin)')
         + (bi && bi.tzmap ? ' · ZONEDETECT MAP ' + kb(bi.tzmap) + ' (LAZY)' : ' · ZONEDETECT MAP (LAZY)')
         + (zone ? ' · ACTIVE ' + zone.toUpperCase() : ''),
@@ -4589,11 +4476,13 @@ class Component extends DcLite {
   rvExport() {
     const S = this.session && this.session.S;
     const fx = S ? S.posHist.length : 0;
-    const rx = S ? S.nmeaLog.filter((l) => l.dir === 'rx').length : 0;
+    const rx = S ? S.nmeaLog.filter((l) => l.dir === 'rx' && l.text[0] === '$').length : 0;
+    // One source in each file, and its name says which: pcc-clock, pcc-simulation or pcc-recording.
+    const dl = (end, type, make) => () => this.session && this.dl('pcc-' + (this._reviewing ? 'recording' : S.source || 'session') + end, type, this.session[make]());
     return {
       eStarted: S && S.t0 ? new Date(S.t0 * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' UTC' : '—',
       eDur: S && S.t0 ? this.fmtDur(this.viewNowMs() / 1000 - S.t0) : '—',
-      eFixes: String(fx),
+      eFixes: String(S && S.t0 ? S.posHist.filter((p) => p.t >= S.t0).length : 0),       // the files can begin before the session
       eObs: S ? String(S.obsCount) : '0',
       eLines: rx + ' (RING BUFFER 420)',
       ePps: S ? String(S.pps.list.length) : '0',
@@ -4605,11 +4494,11 @@ class Component extends DcLite {
         let pts = 0; for (const tr of S.trails.values()) pts += tr.length;
         return pts + ' PTS · ' + S.trails.size + ' SATS';
       })(),
-      onDlCsv: () => this.session && this.dl('pcc-session.csv', 'text/csv', this.session.toCSV()),
-      onDlJson: () => this.session && this.dl('pcc-session.json', 'application/json', this.session.toJSON()),
-      onDlGpx: () => this.session && this.dl('pcc-session.gpx', 'application/gpx+xml', this.session.toGPX()),
-      onDlNmea: () => this.session && this.dl('pcc-session.nmea', 'text/plain', this.session.toNMEA()),
-      onDlSat: () => this.session && this.dl('pcc-session-sats.csv', 'text/csv', this.session.toSatCSV()),
+      onDlCsv: dl('.csv', 'text/csv', 'toCSV'),
+      onDlJson: dl('.json', 'application/json', 'toJSON'),
+      onDlGpx: dl('.gpx', 'application/gpx+xml', 'toGPX'),
+      onDlNmea: dl('.nmea', 'text/plain', 'toNMEA'),
+      onDlSat: dl('-sats.csv', 'text/csv', 'toSatCSV'),
       // RECORDER — one record of the clock: pccd's when its recorder runs, else this browser's.
       ...this.rvRecorder(),
       // Rewind / scrub: the playhead's moment, replayed from the recorder's stream.

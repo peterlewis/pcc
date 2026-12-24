@@ -45,6 +45,19 @@ test('the emulator runs the file: modes, brightness and zone', async () => {
     assert.equal(emu.tz().zone, Intl.DateTimeFormat().resolvedOptions().timeZone);
 });
 
+test('a start begins a second, wherever the one before it was', async () => {
+    const emu = await nodeEmu(DEFAULT_CONFIG), T = 1798027200;
+    emu.setSignal(false);                                                      // no GPS: it counts from the start by itself
+    for (const before of [0.1, 0.895]) {
+        emu.applyConfig(DEFAULT_CONFIG, T - 100 + before);
+        emu.applyConfig(DEFAULT_CONFIG, T);
+        emu.tick(250); emu.tick(250); emu.tick(250); emu.tick(149);
+        assert.equal(emu.state().now, T);
+        emu.tick(1);
+        assert.equal(emu.state().now, T + 1, 'the firmware takes the next second 0.1 s before it begins');
+    }
+});
+
 test('the emulator reads a changed file without a restart: the time goes on and the face stays on its mode', async () => {
     const three = setLines(DEFAULT_CONFIG, [['MODE_MOON', 'enabled'], ['MODE_GRID', 'enabled']]), emu = await nodeEmu(three);
     emu.setSignal(false);                                                      // no GPS: it counts from here by itself

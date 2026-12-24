@@ -1,113 +1,100 @@
-// Virtual GPS for the clock4 WASM emulator (Phase 2).
-// Generates real NMEA (RMC + GSV, correct XOR checksums) and PPS edges, and drives them into
-// the firmware's OWN reception path — decodeRMC / decodeGSV / the installed PPS handler / the
-// per-second PendSV engine — so acquisition, fix, discipline and the precision ladder all run
-// in the real firmware. The sim is the master 1 Hz clock; PPS re-zeros the firmware's phase.
+// sim-gps.mjs: the simulated GPS receiver. Each second it gives a pulse and writes what a real one writes: time and
+// position (RMC, VTG, GGA, GLL), the satellites in the position and how well they stand (GSA), and every fifth second
+// all that are above the horizon (GSV).
+//
+// The satellites are the real ones, from CelesTrak's orbits. Without orbits there are none: the receiver then has a fix
+// and leaves their number empty. It never makes one up.
+import { sentence } from '../js/nmea.js?v=5';
+import { normal, random } from '../js/random.js?v=1';
 
-const pad = (n, w) => String(n).padStart(w, '0');
+const pad = (n, w = 2) => String(n).padStart(w, '0'), RAD = Math.PI / 180;
+/// Degrees as the receiver writes them, ddmm.mmmmm, and the side of the world.
+const angle = (v, w, [plus, minus]) => { const a = Math.abs(v), d = Math.floor(a); return pad(d, w) + ((a - d) * 60).toFixed(5).padStart(8, '0') + ',' + (v < 0 ? minus : plus); };
 
-function checksum(body) {          // body = chars between '$' and '*'
-  let s = 0;
-  for (let i = 0; i < body.length; i++) s ^= body.charCodeAt(i);
-  return s.toString(16).toUpperCase().padStart(2, '0');
-}
-const sentence = (body) => `$${body}*${checksum(body)}\r\n`;
-
-function fmtLat(lat) {
-  const hemi = lat < 0 ? 'S' : 'N';
-  lat = Math.abs(lat);
-  const deg = Math.floor(lat);
-  const min = (lat - deg) * 60;
-  return `${pad(deg, 2)}${min.toFixed(4).padStart(7, '0')},${hemi}`;
-}
-function fmtLon(lon) {
-  const hemi = lon < 0 ? 'W' : 'E';
-  lon = Math.abs(lon);
-  const deg = Math.floor(lon);
-  const min = (lon - deg) * 60;
-  return `${pad(deg, 3)}${min.toFixed(4).padStart(7, '0')},${hemi}`;
+/// How strongly a satellite is heard in the second `t`, in dB-Hz: more from above, less at the horizon, with a slow swing
+/// of its own and some noise. null: not heard.
+export function strength({ prn, el }, t) {
+    if (el < 4) return null;
+    const own = random(prn * 7919), more = own() * 6 - 3, slow = 40 + own() * 80, at = own() * 6.28;
+    const low = el < 18 ? (18 - el) * 0.38 * (1 + 0.5 * Math.sin(t / 41 + at)) : 0;
+    return Math.round(31.5 + 15 * (el / 90) ** 0.62 + more + 1.7 * Math.sin(t / slow + at) - low + 0.7 * normal(random(t * 97 + +prn)));
 }
 
-// $GxRMC — time, fix status, position, date. `valid` -> 'A' (fix) or 'V' (searching).
-function rmc(date, lat, lon, valid) {
-  const t = `${pad(date.getUTCHours(), 2)}${pad(date.getUTCMinutes(), 2)}${pad(date.getUTCSeconds(), 2)}.00`;
-  const d = `${pad(date.getUTCDate(), 2)}${pad(date.getUTCMonth() + 1, 2)}${pad(date.getUTCFullYear() % 100, 2)}`;
-  const body = `GPRMC,${t},${valid ? 'A' : 'V'},${fmtLat(lat)},${fmtLon(lon)},0.0,0.0,${d},,`;
-  return sentence(body);
-}
-// $GxGSV from a REAL sat list [{prn,el,az,cn0}] — up to 4 sats per message, count in field 3.
-// An empty list yields "GPGSV,1,1,00" — an honest "no satellites in view", which is exactly what
-// we want when CelesTrak is unreachable (there is NO synthetic constellation any more).
-function gsvReal(sats) {
-  const total = Math.max(1, Math.ceil(sats.length / 4));
-  const lines = [];
-  for (let m = 0; m < total; m++) {
-    let body = `GPGSV,${total},${m + 1},${pad(sats.length, 2)}`;
-    for (const s of sats.slice(m * 4, m * 4 + 4))
-      body += `,${pad(+s.prn, 2)},${pad(Math.max(0, Math.round(s.el)), 2)},${pad(Math.round(s.az), 3)},${pad(Math.round(s.cn0), 2)}`;
-    lines.push(sentence(body));
-  }
-  return lines;
+/// How well satellites stand for a position (dilution of precision), from their directions. null for fewer than four.
+export function dilution(sats) {
+    if (sats.length < 4) return null;
+    const M = [0, 1, 2, 3].map((r) => [0, 0, 0, 0, ...[0, 1, 2, 3].map((c) => +(c === r))]);      // the sums on the left, and their inverse on the right
+    for (const { az, el } of sats) {
+        const to = [Math.cos(el * RAD) * Math.sin(az * RAD), Math.cos(el * RAD) * Math.cos(az * RAD), Math.sin(el * RAD), 1];
+        for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) M[r][c] += to[r] * to[c];
+    }
+    for (let c = 0; c < 4; c++) {
+        const p = M[c][c]; for (let k = 0; k < 8; k++) M[c][k] /= p;
+        for (let r = 0; r < 4; r++) if (r !== c) { const f = M[r][c]; for (let k = 0; k < 8; k++) M[r][k] -= f * M[c][k]; }
+    }
+    const [e, n, u] = [M[0][4], M[1][5], M[2][6]];
+    return { p: Math.sqrt(e + n + u), h: Math.sqrt(e + n), v: Math.sqrt(u) };
 }
 
 export class VirtualGPS {
-  /**
-   * @param emu   the cwrapped emulator API (feedNmea, pps, pendsv, pendsvPending, tick...)
-   * @param opts  { lat, lon, acquireSec }
-   */
-  constructor(emu, { lat = 51.4779, lon = -0.0015, acquireSec = 6, satProvider = null } = {}) {
-    this.emu = emu;
-    this.lat = lat; this.lon = lon;
-    this.acquireSec = acquireSec;
-    this.satProvider = satProvider;  // () => [{prn,el,az,cn0}] of REAL sats in view, or null
-    this.shownSats = [];             // the sats actually reported this second (for the app to plot)
-    this.signal = true;            // GPS antenna "connected"
-    this.elapsed = 0;              // simulated seconds since power-on
-    this._sec = -1;                // last integer second we serviced
-    this._burst = false;           // NMEA burst emitted for the current second?
-    this.state = 'ACQUIRING';
-    this.sats = 0;
-  }
-
-  setSignal(on) { this.signal = on; }
-
-  // Called every animation frame with the real seconds elapsed since the previous call.
-  // Advances the sim clock, fires PPS at each second boundary, emits the NMEA burst mid-second.
-  advance(dt, wallDate) {
-    this.elapsed += dt;
-    const sec = Math.floor(this.elapsed);
-    const phase = this.elapsed - sec;
-
-    if (sec !== this._sec) {       // crossed a 1 Hz boundary
-      this._sec = sec;
-      this._burst = false;
-      const locked = this.signal && sec >= this.acquireSec;
-      if (locked) { this.emu.pps(); this._drainPendSV(); }   // discipline the phase
-      this.state = !this.signal ? 'NO SIGNAL'
-                 : locked ? 'LOCKED'
-                 : 'ACQUIRING';
+    /// `emu` takes what it does: pps() at the start of a second, and line(sentence).
+    /// `sky(t)`: the satellites above the horizon in the second `t`, the highest first ({ prn, az, el }), or null without
+    /// orbits. `waits()`: the orbits are still on their way, and so is the first satellite.
+    /// `at`: the time when it is switched on, in ms. From then on it counts by itself.
+    constructor(emu, { lat = 51.4779, lon = -0.0015, acquireSec = 6, sky = () => null, waits = () => false, at = Date.now() } = {}) {
+        Object.assign(this, { emu, lat, lon, acquireSec, sky, waits });
+        this.t = Math.floor(at / 1000); this.ms = Math.floor(at % 1000);
+        this.signal = true;                // the antenna is connected
+        this.state = 'ACQUIRING';          // or LOCKED, NO SIGNAL
+        this.searched = 0;                 // for how many seconds it has listened, so far
     }
 
-    // NMEA burst ~0.30 s into the second (as a real receiver reports the fix just taken)
-    if (!this._burst && phase >= 0.30) {
-      this._burst = true;
-      if (this.signal) {
-        const locked = sec >= this.acquireSec;
-        this.emu.feedNmea(rmc(wallDate, this.lat, this.lon, locked));
-        // ONLY the REAL CelesTrak constellation. If the TLE fetch has nothing to give (offline,
-        // CelesTrak down, or policy-blocked), there are no satellites to report: shownSats is empty
-        // and the GSV honestly carries a 00 count. We NEVER fabricate a synthetic constellation.
-        // During acquisition the real sats are revealed progressively (top-N by elevation).
-        const all = (this.satProvider && this.satProvider()) || [];
-        const n = locked ? all.length : Math.floor(all.length * Math.min(1, sec / this.acquireSec));
-        this.shownSats = all.slice(0, n);
-        this.sats = this.shownSats.length;
-        for (const line of gsvReal(this.shownSats)) this.emu.feedNmea(line);
-        this._drainPendSV();
-      }
-    }
-  }
+    setSignal(on) { this.signal = on; }
+    get time() { return this.t * 1000 + this.ms; }
+    /// It was off until `at`, or nobody ran it: go on from there.
+    jump(at) { this.t = Math.floor(at / 1000); this.ms = Math.floor(at % 1000); }
 
-  // PendSV is what the firmware requests at every second boundary (setPrecision + sat ageing).
-  _drainPendSV() { if (this.emu.pendsvPending()) this.emu.pendsv(); }
+    /// One millisecond later. true: with a pulse. The pulse itself starts the clock's next second, so its millisecond
+    /// counter does not make this step too: a real clock's restarts just before it would have ended the second.
+    tick() {
+        let pulse = false;
+        if (++this.ms === 1000) {
+            this.ms = 0; this.t++;
+            if (this.signal && !this.waits()) this.searched++;
+            this.state = !this.signal ? 'NO SIGNAL' : this.searched >= this.acquireSec ? 'LOCKED' : 'ACQUIRING';
+            pulse = this.state === 'LOCKED';
+            if (pulse) this.emu.pps();
+        }
+        if (this.ms === 300) this.sentences(this.t).forEach(this.emu.line);      // a receiver takes this long to work out its answer
+        return pulse;
+    }
+
+    /// What it writes in the second `t`. `state`: LOCKED for a second before it was switched on.
+    sentences(t, state = this.state) {
+        const d = new Date(t * 1000), fix = state === 'LOCKED', sky = state === 'NO SIGNAL' ? [] : this.sky(t);
+        const time = pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds()) + '.00', date = pad(d.getUTCDate()) + pad(d.getUTCMonth() + 1) + pad(d.getUTCFullYear() % 100);
+        // It finds one satellite after the other, the highest first.
+        const list = sky && sky.slice(0, state === 'ACQUIRING' ? Math.floor(sky.length * this.searched / this.acquireSec) : sky.length).map((s) => ({ ...s, cn0: strength(s, t) }));
+        const used = fix && list ? list.filter((s) => s.el >= 8 && s.cn0 >= 28).slice(0, 12) : [], dop = dilution(used);
+        const dops = ['p', 'h', 'v'].map((k) => (!fix ? '99.99' : dop ? dop[k].toFixed(2) : ''));
+        // Where it finds itself: the place, and a metre or two that wander with the time.
+        const r = random(t), off = (slow, quick) => 0.6 * Math.sin(t / slow) + 0.4 * Math.sin(t / quick) + 0.85 * (dop ? dop.h : 1) * normal(r);
+        const at = !fix ? ',,,' : angle(this.lat + off(470, 130) / 111320, 2, 'NS') + ',' + angle(this.lon + off(540, 97) / (111320 * Math.max(0.01, Math.cos(this.lat * RAD))), 3, 'EW');
+        const high = fix ? (46 + 1.2 * Math.sin(t / 380) + 1.9 * normal(r)).toFixed(1) : '', knots = 0.02 + 0.05 * r(), mode = fix ? 'A' : 'N';
+        const out = [
+            `GNRMC,${time},${fix ? 'A' : 'V'},${at},${fix ? knots.toFixed(3) : ''},,${date},,,${mode},V`,
+            `GNVTG,,T,,M,${fix ? knots.toFixed(3) : ''},N,${fix ? (knots * 1.852).toFixed(3) : ''},K,${mode}`,
+            `GNGGA,${time},${at},${fix ? 1 : 0},${fix && !list ? '' : pad(used.length)},${dops[1]},${high},M,${fix ? '45.5' : ''},M,,`,
+            `GNGSA,A,${fix ? 3 : 1},${Array.from({ length: 12 }, (_, i) => (used[i] ? pad(used[i].prn) : '')).join()},${dops.join()},1`,
+        ];
+        if (list && t % 5 === 0) {
+            const parts = Math.max(1, Math.ceil(list.length / 4));
+            for (let i = 0; i < parts; i++) {
+                const some = list.slice(i * 4, i * 4 + 4).map((s) => `,${pad(s.prn)},${pad(Math.round(s.el))},${pad(Math.round(s.az) % 360, 3)},${s.cn0 == null ? '' : pad(s.cn0)}`);
+                out.push(`GPGSV,${parts},${i + 1},${pad(list.length)}${some.join('')},1`);
+            }
+        }
+        out.push(`GNGLL,${at},${time},${fix ? 'A' : 'V'},${mode}`);
+        return out.map(sentence);
+    }
 }
