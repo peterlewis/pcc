@@ -189,8 +189,10 @@ at any directory holding a `config.txt` (development without a clock).
 The daemon listens on this computer's own addresses only, 127.0.0.1 and `[::1]`, so `localhost`
 is pccd whichever of the two a browser asks. It reconnects automatically when the
 clock re-enumerates (unplug, reboot, firmware flash). It takes 128 connections at one
-time, tabs and requests together. A tab that stops reading is dropped when half a
-megabyte waits for it; it can connect again.
+time, tabs and requests together: 64 tabs at most, and 32 answers that are being written. A tab
+that stops reading is dropped when half a megabyte waits for it; it can connect again. `/health`
+has 8 places of its own, so it answers when a program that reads slowly holds every other one.
+The log says when a tab or a request found every place in use.
 
 ## Timing path — what accuracy to expect
 

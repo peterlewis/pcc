@@ -1575,7 +1575,12 @@ static void sha1_hex(const char *b, size_t n, char out[41]){
 // Everything else (files, the record, the clock's drive) is answered by a child process: respond_detached().
 #define MAXCLI 128          // connections at one time: tabs and requests
 #define MAXWS  64           // tabs among them, so a request always finds a place
-#define MAXKID 32           // answers being written by child processes at one time
+#define MAXKID 40           // answers being written by child processes at one time
+#define MAXBIG 32           // of them all but /health. A client that takes its answer slowly keeps the child that writes it
+                            // (a trickle is not silence: READER_S does not end it), so one program can hold every one of
+                            // these. Every client has the same address here, 127.0.0.1 or [::1], so no bound for each of
+                            // them is possible. /health is a few KB, written at once whatever its client does: it cannot
+                            // be held, and with the 8 places of its own the app always learns that pccd is here
 #define MAXDRV 8            // of them from the clock's drive: one that has stopped answering keeps each of them
 #ifndef READER_S            // shorter in a test
 #define READER_S  30        // seconds in which a client takes nothing of its answer: then it is left
@@ -2455,14 +2460,23 @@ static void drive_request(Client *c, const char *method, const char *want, const
   char body[160]; int bn=snprintf(body,sizeof body,"{\"ok\":true,\"bytes\":%ld,\"version\":\"%s\",\"backup\":%s}",cl,ver,kept?"true":"false");
   http_cors(c,"200 OK","application/json",NULL,body,(size_t)bn);
 }
+// Say who was turned away, at most once a minute: a page can ask thousands of times.
+static void refused(const char *what, const char *who){
+  static double last=0; double now=now_mono_ns();
+  if (last && now-last<60e9) return;
+  last=now; fprintf(stderr,"[pccd] refused %s %s\n",what,who);
+}
 // Fork a child to answer one client, so a long read or a slow client never holds up the timing loop.
 // Returns 1 in the child (answer, then _exit) and 0 in the parent, where nothing is left to do: the child
 // has the socket, or the client was told to try again. The child starts with a copy of everything the
 // loop knows, so /health and /raw are as good from there. A client that takes nothing for READER_S is left, and
-// an answer that is still being worked out after ANSWER_S is given up: there is room for MAXKID of them.
-static int respond_detached(Client *c, int drive){
+// an answer that is still being worked out after ANSWER_S is given up. There is room for MAXKID of them, of
+// which /health alone (quick) may take the last ones: see MAXBIG.
+static int respond_detached(Client *c, int drive, int quick){
   int d=0; if (drive) while (d<MAXDRV && g_drv[d]) d++;
-  pid_t k = g_kids<MAXKID && d<MAXDRV ? fork() : -1;
+  int room = g_kids<(quick?MAXKID:MAXBIG) && d<MAXDRV;
+  if (!room) refused("a request:","every place for an answer is in use");
+  pid_t k = room ? fork() : -1;
   if (k<0){ http_simple(c,"503 Service Unavailable","text/plain","busy: try again\n"); return 0; }
   if (k>0){ g_kids++; if (drive) g_drv[d]=k; cli_close(c); return 0; }
   child_init(c->fd);
@@ -2523,12 +2537,6 @@ static void history_respond(Client *c, const char *q){
   }
 }
 static void http_answer(Client *c, const char *method, char *path);
-// Say who was turned away, at most once a minute: a page can ask thousands of times.
-static void refused(const char *what, const char *who){
-  static double last=0; double now=now_mono_ns();
-  if (last && now-last<60e9) return;
-  last=now; fprintf(stderr,"[pccd] refused %s %s\n",what,who);
-}
 // One HTTP request per plain connection. The loop does the WebSocket upgrade itself; a child answers the rest.
 static void http_or_upgrade(Client *c){
   c->buf[c->len]=0;
@@ -2553,7 +2561,7 @@ static void http_or_upgrade(Client *c){
       "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
       "Sec-WebSocket-Accept: %s\r\n\r\n",acc);
     int tabs=0; for (int j=0;j<MAXCLI;j++) if (g_cli[j].fd>=0 && g_cli[j].ws) tabs++;
-    if (tabs>=MAXWS){ http_simple(c,"503 Service Unavailable","text/plain","too many tabs\n"); return; }
+    if (tabs>=MAXWS){ refused("a tab:","every place for a tab is in use"); http_simple(c,"503 Service Unavailable","text/plain","too many tabs\n"); return; }
     if (send(c->fd,resp,(size_t)n,MSG_DONTWAIT)!=n){ cli_close(c); return; }
     c->ws=1; c->len=0;
     int room=512*1024; setsockopt(c->fd,SOL_SOCKET,SO_SNDBUF,&room,sizeof room);   // ten minutes of lines for a tab that has stopped reading; then it is dropped
@@ -2579,7 +2587,7 @@ static void http_or_upgrade(Client *c){
   }
   if (!strcmp(method,"POST") && body_missing(c)) return;    // the rest of the body is still on its way
   if (!strncmp(path,"/history",8)) raw_flush();             // the child reads what we have written
-  if (!respond_detached(c,!strncmp(path,"/drive",6))) return;
+  if (!respond_detached(c,!strncmp(path,"/drive",6),!strncmp(path,"/health",7))) return;
   http_answer(c,method,path);
   _exit(0);                                                 // not exit(): the stdio buffers belong to the parent
 }

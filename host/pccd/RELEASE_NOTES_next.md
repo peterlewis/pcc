@@ -29,6 +29,10 @@
   `config.txt`. What is over goes, the oldest first, and the log says so. Before, a clock that sent
   far more lines than usual could fill the disk, and no copy of `config.txt` was ever removed. A
   file of your own in `config-backups` is left alone.
+- **`/health` answers when every other place is held.** pccd writes 32 answers at one time. A
+  program that takes its downloads slowly could hold all 32, and the app then showed pccd as gone.
+  `/health` now has 8 places of its own, which no client can hold. The log says when a request or
+  a tab found every place in use.
 
 ## Security
 
