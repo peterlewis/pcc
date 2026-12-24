@@ -1,7 +1,8 @@
-<!-- Rename this file to RELEASE_NOTES_v<version>.md before the tag is made. -->
-# pccd (next)
+# pccd v0.12.1
 
 The faults that the review before v0.12.0 left for later.
+
+Daemons on v0.4.1+ update in place: **DEVICE → UPDATES → UPDATE NOW**.
 
 ## Better
 
