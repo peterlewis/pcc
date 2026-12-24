@@ -114,7 +114,7 @@ export const noPulses = () => ({
     samples: [],                         // { t, temp, ppm } of each calibration of the 32 kHz crystal
     tempHist: [], tempT: 0,              // { t, temp } every ten seconds, and when the last was kept
     lastEdge: 0, seq: null, dropped: 0,  // the last pulse, the clock's count of them, and how many did not arrive
-    temp: null, ppm: null,               // the last of each
+    temp: null, ppm: null, calerr: null, // the last of each; `calerr`: the last calibration as the clock counts it
     phaseRef: null, msFolds: 0,          // foldPhase1ms: the phase before, and how often it had to act
 });
 

@@ -16,7 +16,7 @@ import { Clock, BridgeClock } from './serial.js?v=29';
 import { ClockSession } from './clock-session.js?v=2';
 import { fromBytes, toBytes } from './clock-settings.js?v=3';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=5';
-import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=18';
+import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=19';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
 import { groundPoint } from './satpass.js?v=4';
 
@@ -206,7 +206,7 @@ export function createRealDevice(session, opts = {}) {
         }
         ppsLastSeq = r.seq;
         P.seq = r.seq;
-        P.temp = r.temp;
+        P.temp = r.temp; P.calerr = r.calerr;
         // The die temperature comes every second: keep one of ten.
         if (!P.tempT || ts - P.tempT >= 10) {
             P.tempHist.push({ t: ts, temp: r.temp });

@@ -7,7 +7,7 @@ import * as ASTRO from './astro-fw.js?v=91';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=9';
 import { prepReview, drawReview, tAtX } from './review.js?v=4';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=12';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=13';
 import { groundPoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=3';
@@ -37,6 +37,8 @@ function* recordedSats(rows) {
 }
 /// A row of a list on the page: a name, its value, and the state of that value (a dash is 'absent').
 const entry = (k, v, st = v === '—' ? 'absent' : '') => ({ k, v, st });
+/// What the light sensor of the clock read last ($PMBRIT, once a second), or null when it has not said so for three seconds.
+const lightOf = (S, now) => (S.bright && now - S.bright.at < 3000 ? S.bright : null);
 /// '1 row', '2 rows'.
 const many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 /// `map` holds a list for each key: this adds one.
@@ -133,7 +135,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=108'), import('./charts.js?v=116'), import('./realdev.js?v=132'), import('./emu-driver.js?v=51'), import('./ppsts.js?v=18'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=109'), import('./charts.js?v=116'), import('./realdev.js?v=133'), import('./emu-driver.js?v=52'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -542,8 +544,9 @@ class Component extends DcLite {
       then(() => { if (this.here.src === 'default') this.setPlace(this.here.lat, this.here.lon, 'denied'); }),
       { timeout: 8000, maximumAge: auto ? 600000 : 60000 });
   }
-  /// What the clock of session `S` has reported of itself by `now` (ms), for the emulator that draws its picture.
-  selfReport(S, now) { return { temp: S.pps.lastEdge && now / 1000 - S.pps.lastEdge < 10 ? S.pps.temp : null, tc: S.tc, adev: S.stab && S.stab.adev }; }
+  /// What the clock of session `S` has reported of itself, as far as it still holds at `now` (ms), for the emulator that
+  /// draws its picture. Without pulses it sends no temperature.
+  selfReport(S, now) { return { temp: S.pps.lastEdge && now / 1000 - S.pps.lastEdge < 10 ? S.pps.temp : null, cal: S.pps.calerr, light: lightOf(S, now), tc: S.tc, adev: S.stab && S.stab.adev }; }
   driveEmu() {
     if (this._reviewing) {   // REVIEW: the face shows the firmware at the playhead, else its wall-clock time
       // The live emulator keeps time behind REVIEW (no lines reach it: realdev holds them), so exit finds
@@ -585,6 +588,7 @@ class Component extends DcLite {
         for (const it of log) if (it && typeof it === 'object') this._fedNmea.add(it);   // skip the backlog; feed from now on
         this._lastPpsSec = null;
       }
+      this.emu.reported(this.selfReport(this.session.S, Date.now()));
       for (let i = 0; i < log.length; i++) {
         const it = log[i];
         if (!it || typeof it !== 'object' || this._fedNmea.has(it)) continue;
@@ -599,7 +603,7 @@ class Component extends DcLite {
         let ppsSec = null, m = it.text.match(/RMC,\d{4}(\d{2})/);
         if (m) ppsSec = m[1];
         else if (/PMTXTS/.test(it.text)) { m = it.text.match(/PMTXTS,\d+,(\d+)/); if (m) ppsSec = String(+m[1] % 60).padStart(2, '0'); }
-        if (ppsSec !== null && ppsSec !== this._lastPpsSec) { this._lastPpsSec = ppsSec; this.emu.reported(this.selfReport(this.session.S, Date.now())); this.emu.pulsePps(); }
+        if (ppsSec !== null && ppsSec !== this._lastPpsSec) { this._lastPpsSec = ppsSec; this.emu.pulsePps(); }
       }
       // The observer is where the clock's own fix is. Only a real move counts (0.0001 degree, about 10 m).
       const F = this.session.S.fix, at = this.here;
@@ -1840,13 +1844,10 @@ class Component extends DcLite {
     const adc = this.state.ambientAdc;
     return { adc, dac: this.CH.dacAt(this.state.dacCurve, adc) };
   }
-  // The connected clock's dimmer report — $PMBRIT at 1 Hz once asked (brightness_report = on) — or
-  // null when there is none to trust: not connected, firmware without the key, or a stream that has
-  // stopped (three missed seconds, the rack's own 'live' horizon).
+  // The connected clock's dimmer report, or null: no clock, a firmware without it, or a report that has stopped.
   brightLive() {
     if (this.appMode() !== 'connected' && !this._reviewing) return null;
-    const b = this.session && this.session.S && this.session.S.bright;
-    return b && this.viewNowMs() - b.at < 3000 ? b : null;
+    return this.session && this.session.S ? lightOf(this.session.S, this.viewNowMs()) : null;
   }
   // Connected long enough that a first $PMBRIT is overdue (it follows the connect-time request within
   // a second), so its absence says something about the firmware rather than the link coming up.

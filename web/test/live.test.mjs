@@ -1,7 +1,7 @@
 // The picture of a connected clock: the emulator gets the clock's own lines and pulses, and shows what the clock shows.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { run, second, withClock, withSim } from './app.mjs';
+import { readout, run, second, setTime, withClock, withSim } from './app.mjs';
 import { frame, nodeEmu } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 
@@ -61,8 +61,6 @@ test('TEMP COMP shows what the clock reports of itself', async () => {
     assert.deepEqual(rows(watch(await nodeEmu(config), 50, { report: REPORT })), ['HSE -0.25', 'n  7421 L', 'rtC  19.02', 'tC  27C']);
     // It has said nothing yet: dashes, and nothing from the emulator itself.
     assert.deepEqual(rows(watch(await nodeEmu(config), 50)), ['HSE ----', 'n ----', 'rtC ----', 'tC ----']);
-    // Without pulses it sends no temperature: the last one goes after ten seconds.
-    assert.equal(watch(await nodeEmu(config), 50, { report: REPORT, seconds: 60, lost: 20 }).filter((f, i) => i > 25 * 20).some((f) => f.row === 'tC  27C'), false);
 });
 
 test('ALLAN DEV and FIRST FIX TIME: the values of the clock, or dashes', async () => {
@@ -71,6 +69,17 @@ test('ALLAN DEV and FIRST FIX TIME: the values of the clock, or dashes', async (
     assert.deepEqual(rows(watch(await nodeEmu(config), 50)), ['Adev ----']);
     assert.deepEqual(rows(watch(await nodeEmu(config), 50, { report: REPORT, seconds: 40, lost: 20 }).slice(20 * 20)), ['Adev HOLd']);
     assert.deepEqual(rows(watch(await nodeEmu('MODE_TTFF = enabled\n'), 50, { report: REPORT })), ['ttff ----']);
+});
+
+test('the debug rows are the clock\'s reports, and a checksum is never known', async () => {
+    const row = async (config, report) => rows(watch(await nodeEmu(config), 50, { report }));
+    assert.deepEqual(await row('MODE_DEBUG_RTC = on\n', { cal: -40 }), ['rtc -40']);
+    assert.deepEqual(await row('MODE_DEBUG_RTC = on\n', {}), ['rtc ----']);
+    assert.deepEqual(await row('MODE_DEBUG_BRIGHTNESS = on\n', { light: { adc: 168, dac: 3480 } }), ['0168 3480']);
+    assert.deepEqual(await row('MODE_DEBUG_BRIGHTNESS = on\n', {}), ['---- ----']);
+    const emu = await nodeEmu('MODE_FIRMWARE_CRC = on\n'), seen = [];
+    for (let i = 0; i < 2; i++) { emu.tick(1500); seen.push(emu.frame().dateRow); emu.button1(); }
+    assert.deepEqual(seen, ['t ----', 'd ----'], 'in a simulation too');
 });
 
 test('without GPS the digits stay lit for as long as the clock\'s own numbers say', async () => {
@@ -90,7 +99,8 @@ const DUMP = [
 ];
 const file = (more) => ({ files: { 'config.txt': DEFAULT_CONFIG.replace('freq_hold = off', 'freq_hold = on').replace('significance_fade = off', 'significance_fade = on') + more } });
 
-test('the app hands the clock\'s report to the picture, now and in REVIEW', async () => {
+test('the app hands the clock\'s report to the picture, now and in REVIEW', async (t) => {
+    t.after(() => setTime(null));
     const app = await withClock(file('\nMODE_TEMPCOMP = on\npage_ms = 1000\n')), S = app.session.S;
     for (const l of DUMP) app.bridge.line(l);
     assert.deepEqual([S.tc.offset, S.tc.wander], [-0.25, { level: 156, windows: 300 }]);
@@ -100,6 +110,10 @@ test('the app hands the clock\'s report to the picture, now and in REVIEW', asyn
     for (let i = 0; i < 12; i++) { at = run(app, 1, { from: at, temp: 27 }); seen.add(app._frame.dateRow); }
     assert.deepEqual([...seen].sort(), ['HSE -0.25', 'n  7421 L', 'rtC  19.02', 'tC  27C']);
     assert.equal(app.emu.precision().level, 'P3');
+    // Without pulses it sends no temperature: the last one goes after ten seconds.
+    seen.clear();
+    for (let i = 0; i < 24; i++) { setTime((at + 1) * 1000); at = run(app, 1, { from: at, fix: false }); if (i > 11) seen.add(app._frame.dateRow); }
+    assert.ok(seen.has('tC ----') && !seen.has('tC  27C'), [...seen].join(' | '));
     // REVIEW has an emulator of its own. It gets the report from the recording's session.
     const emu = await nodeEmu(''), end = 1.8e12, rows = new Set();
     for (let i = 0; i < 8; i++) {
@@ -127,4 +141,23 @@ test('a simulated clock measures its own crystal, so its digits stay lit without
     const lit = () => app.emu.frame().time.smallFade.map((v) => +(v > 0.5)).join(''), steps = [];
     for (let i = 0; i < 400; i++) { app.frame(100); if (steps.at(-1) !== lit()) steps.push(lit()); }
     assert.deepEqual(steps, ['111', '110', '100', '000']);
+});
+
+test('the debug rows in the app: the calibration and the light that the pages show', async (t) => {
+    const only = (mode) => ({ files: { 'config.txt': mode + ' = on\n' } }), row = (app) => { app.frame(1000); return app.emu.frame().dateRow; };
+    let app = await withClock(only('MODE_DEBUG_RTC'));
+    assert.equal(row(app), 'rtc -40');
+    app = await withClock(only('MODE_DEBUG_BRIGHTNESS'));
+    assert.equal(row(app), '---- ----');
+    app.bridge.line(frame('PMBRIT,1168,3480,A,40,186')); run(app, 1);
+    assert.equal(row(app), '1168 3480');
+    app.session.S.bright.at -= 4000;
+    assert.equal(row(app), '---- ----', 'no light for three seconds');
+    app = await withSim(t);
+    app.command('MODE_DEBUG_RTC = on'); for (let i = 0; i < 40 && !/^rtc/.test(row(app)); i++) app.emu.button1();
+    assert.equal(row(app), 'rtc ' + app.session.S.pps.calerr);
+    app.command('MODE_DEBUG_BRIGHTNESS = on'); for (let i = 0; i < 40 && !/^\d{4} \d{4}$/.test(row(app)); i++) app.emu.button1();
+    app.frame(2000);
+    const [adc, dac] = row(app).split(' ').map(Number), [shown, says] = readout(app, 'Brightness');
+    assert.deepEqual([says, shown], ['AUTO · LIGHT ' + adc, Math.round(dac / 40.95) + '%']);
 });

@@ -32,6 +32,8 @@ function rtcError(t) {
 export class Pulses {
     count = 0;
     #error = 0; #measured = 0; #begun = -Infinity;
+    /// The last calibration, in cycles.
+    get error() { return this.#error; }
 
     /// The report of the pulse in the second `t`. `flags`: 1 the time is known, 2 there was a pulse before, 4 good RTC.
     report(t, flags) {
