@@ -116,6 +116,25 @@ export const noPulses = () => ({
     phaseRef: null, msFolds: 0,          // foldPhase1ms: the phase before, and how often it had to act
 });
 
+/// What pccd's recorder kept goes into `P` where it has nothing of its own: before the first line of this connection, and
+/// into the gaps. `phase` and `timing` are the rows of GET /history, in the order of time.
+export function addRecorded(P, { phase = [], timing = [] }) {
+    /// `own` and the rows that are `apart` seconds or more from each of its own: the last `keep` of them.
+    const fill = (own, rows, apart, keep) => {
+        let i = 0;
+        const far = rows.filter((r) => { while (i < own.length && own[i].t < r.t) i++; return !(own[i]?.t - r.t < apart) && !(r.t - own[i - 1]?.t < apart); });
+        return [...own, ...far].sort((a, b) => a.t - b.t).slice(-keep);
+    };
+    const list = P.list = fill(P.list, phase.filter((r) => r.residual_ns != null).map((r) => ({ t: r.t, us: r.residual_ns / 1000 })), 1, 1800);
+    for (let i = list.length - 2; i >= 0; i--) list[i].us = foldPhase1ms(list[i].us, list[i + 1].us);     // the newest one leads
+    P.phaseRef = list.at(-1)?.us ?? P.phaseRef;
+    P.lastEdge = Math.max(P.lastEdge, list.at(-1)?.t ?? timing.at(-1)?.t ?? 0);
+    P.samples = fill(P.samples, timing.filter((r) => r.ppm != null).map((r) => ({ t: r.t, temp: r.temp, ppm: r.ppm })), 64, 1500);
+    P.tempHist = fill(P.tempHist, timing.filter((r) => r.temp != null).map((r) => ({ t: r.t, temp: r.temp })), 10, 360);
+    P.ppm ??= P.samples.at(-1)?.ppm ?? null;
+    P.temp ??= P.tempHist.at(-1)?.temp ?? null;
+}
+
 // Rolling monitor: feed it lines (or parsed records) and read derived stats for the charts.
 export class PpsMonitor {
   constructor({ capacity = 900 } = {}) {   // ~15 min at 1 Hz

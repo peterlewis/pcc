@@ -232,9 +232,9 @@ export class BridgeClock extends EventTarget {
     static hasClock(health) { return !!(health && health.device && health.serial_open !== false); }
 
     /// Read a decimated slice of the daemon's flight-recorder archive (GET /history).
-    /// params: { series: 'timing'|'sky'|'sats', from, to (epoch s), points }. Returns an array of
-    /// objects keyed by the CSV header: numbers, except text fields (series=sats' satellite list),
-    /// which stay strings. Throws on HTTP/parse failure.
+    /// params: { series: 'timing'|'phase'|'sky'|'sats'|'pos', from, to (epoch s), points }. Returns an array of
+    /// objects keyed by the CSV header: numbers, except text fields (series=sats' satellite list), which stay
+    /// strings, and null for a value that is not there. Throws on HTTP/parse failure.
     static async fetchHistory(params = {}) {
         const qs = new URLSearchParams(params).toString();
         const r = await fetch(`http://${BridgeClock.authority()}/history?${qs}`);
@@ -243,7 +243,9 @@ export class BridgeClock extends EventTarget {
         const keys = (lines.shift() || '').split(',');
         return lines.filter(Boolean).map((ln) => {
             const v = ln.split(','); const o = {};
-            keys.forEach((k, i) => { const n = +v[i]; o[k] = Number.isNaN(n) && v[i] ? v[i] : n; });
+            keys.forEach((k, i) => { o[k] = !v[i] ? null : Number.isNaN(+v[i]) ? v[i] : +v[i]; });
+            // pccd writes 0 and 0 before the first $PMTXTS, and 0 ppm until the clock has calibrated its crystal.
+            if (o.ppm === 0) { o.ppm = null; if (o.temp === 0) o.temp = null; }
             return o;
         });
     }

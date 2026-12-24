@@ -7,7 +7,7 @@ import * as ASTRO from './astro-fw.js?v=90';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=8';
 import { prepReview, drawReview, tAtX } from './review.js?v=3';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=8';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=9';
 import { subSatellitePoint } from './satpass.js?v=3';
 import { parsePMSTAR, parsePMADEV } from './pmext.mjs?v=2';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=11';
@@ -134,7 +134,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=104'), import('./charts.js?v=113'), import('./realdev.js?v=128'), import('./emu-driver.js?v=48'), import('./ppsts.js?v=16'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=105'), import('./charts.js?v=114'), import('./realdev.js?v=129'), import('./emu-driver.js?v=48'), import('./ppsts.js?v=17'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession({ preroll: 1560 });
@@ -1733,6 +1733,7 @@ class Component extends DcLite {
     // open, so without this the app stays CONNECTED on a frozen stream. Drops to Standby after 8 s
     // of silence, and connects again when the clock is back (self-guarded; a no-op without a clock).
     if (this.realdev && this.realdev.checkRxStale && !this._pccdUpdating) this.realdev.checkRxStale();   // a self-update drops the bridge briefly — not a "clock lost"
+    this.fillPulses();
     // Telemetry logging — CONNECTED real data only. On by default (it stays on this machine, like
     // pccd's recorder); turning it off must stop beginSession/record too, not just the UI, so nothing
     // (not even the sessions row with the observer's home coordinates) is written while it is off.
@@ -2307,6 +2308,20 @@ class Component extends DcLite {
       lock: lockState({ lastEdge: P.lastEdge, now }), age: now - P.lastEdge, pulses: pulses(P.list.filter((p) => now - p.t <= 900)),
       ppm: recent ? P.ppm : null, temp: recent ? P.temp : null, seq: P.seq, drop: P.dropped, fit: driftFit(P.samples),
     };
+  }
+  // TIMING starts with what pccd's recorder kept: the pulses of the last half hour, and a day of drift and temperature.
+  // Asked once for each store of pulses: after a connect, and after REVIEW, whose time is a gap in the live ones.
+  async fillPulses() {
+    const P = this.session.S.pps, hi = this.state.bridgeInfo && this.state.bridgeInfo.history;
+    if (this._filled === P || !this.session.S.real || !hi || this.realdev.transport() !== 'bridge' || this.computerOut()) return;
+    this._filled = P;
+    const to = Math.floor(Date.now() / 1000), get = (series, span, points) => this.realdev.fetchBridgeHistory({ series, from: to - span, to, points });
+    try {
+      const phase = await get('phase', 1800, 1800), timing = await get('timing', 86400, 1350);     // one drift value in 64 s, as the clock measures them
+      if (this.session.S.pps !== P) return;
+      this.PT.addRecorded(P, { phase, timing });
+      this.onTickStats(); this.drawCharts();
+    } catch (e) { setTimeout(() => { if (this._filled === P) this._filled = null; }, 60000); }
   }
   // pccd uses no pulse while this computer's time is more than half a second from the clock's: how far, or ''.
   computerOut() {
@@ -3786,7 +3801,7 @@ class Component extends DcLite {
       tDrift: num(T.ppm, 1), tTemp: num(T.temp), tSeq: num(T.seq),
       tHold: none ? '—' : locked ? '0' : lasted(T.age)[0], tHoldU: none || locked ? 's' : lasted(T.age)[1],
       tHoldSub: off ? 'NO CLOCK' : none ? 'NO PULSE YET' : locked ? 'GPS DISCIPLINED' : 'NO PULSE · FREE-RUNNING',
-      fitK0: num(fit.k0, 4), fitK1: num(fit.k1, 5), fitK2: num(fit.k2, 6), fitRms: num(fit.rms, 2, ' ppm'),
+      fitK0: num(fit.k0, 4), fitK1: num(fit.k1, 5), fitK2: fit.lineOnly ? '—' : num(fit.k2, 6), fitRms: num(fit.rms, 2, ' ppm'),
       fitN: String(fit.n), fitSpread: fit.n ? num(fit.spread, 1, ' °C') : '—',
       fitStatus: fit.ready ? (fit.lineOnly ? 'READY · LINE' : 'READY · PARABOLA') : 'NEEDS 30 SAMPLES OVER 8 °C',
       fitStatusC: fit.ready ? 'var(--lock)' : 'var(--acq)',
@@ -4822,12 +4837,11 @@ class Component extends DcLite {
       const last = runs[runs.length - 1];
       if (last && r.t - last.t1 <= gap) last.t1 = r.t + w / 2; else runs.push({ t0: r.t - w / 2, t1: r.t + w / 2 });
     }
-    const timed = tim.filter((r) => !(r.temp === 0 && r.ppm === 0));   // pccd writes 0 / 0 before the first $PMTXTS
     return {
       source: 'pccd', tMin, tMax, runs,
       points: {
-        temp: timed.map((r) => ({ t: r.t, v: r.temp })),
-        ppm: timed.map((r) => ({ t: r.t, v: r.ppm })),
+        temp: tim.map((r) => ({ t: r.t, v: r.temp })),
+        ppm: tim.map((r) => ({ t: r.t, v: r.ppm })),
         sats: sky.filter((r) => r.fix > 0).map((r) => ({ t: r.t, v: r.used })),
       },
     };

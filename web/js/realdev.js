@@ -12,10 +12,10 @@
 //
 // Chromium only (Web Serial). Gate the connect button on isSupported().
 
-import { Clock, BridgeClock } from './serial.js?v=27';
+import { Clock, BridgeClock } from './serial.js?v=28';
 import { ClockSession } from './clock-session.js?v=1';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=4';
-import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=16';
+import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=17';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
 // subSatellitePoint reconstructs a sat's ground point from observer-relative
 // az/el (all GSV gives us) — the exact inverse of the sim's forward azel(). The
@@ -211,7 +211,7 @@ export function createRealDevice(session, opts = {}) {
         const calibrated = r.epoch - r.sincecal;
         if (lastCal === null ? r.calerr !== 0 : calibrated > lastCal) {
             P.ppm = r.ppm;
-            P.samples.push({ t: ts, temp: r.temp, ppm: r.ppm });
+            P.samples.push({ t: ts - r.sincecal, temp: r.temp, ppm: r.ppm });
             if (P.samples.length > 1500) P.samples.shift();   // a day of them
         }
         lastCal = calibrated;

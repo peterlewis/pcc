@@ -1198,15 +1198,20 @@ export function drawArchiveAux(canvas, tok, rows) {
   if (!rows || !rows.length) { archAbsent(ctx, w, h, tok, 'NO ARCHIVE DATA IN RANGE'); return; }
   const t0 = rows[0].t, t1 = rows[rows.length - 1].t || t0 + 1;
   const X = (t) => fr.X((t - t0) / (t1 - t0));
-  const span = (k) => { let lo = Infinity, hi = -Infinity; for (const r of rows) { if (r[k] < lo) lo = r[k]; if (r[k] > hi) hi = r[k]; } const p = Math.max((hi - lo) * 0.15, 0.05); return [lo - p, hi + p]; };
-  const [plo, phi] = span('ppm'), [tlo, thi] = span('temp');
-  const Yp = (v) => fr.Y((v - plo) / (phi - plo)), Yt = (v) => fr.Y((v - tlo) / (thi - tlo));
-  yTicks(ctx, tok, fr, [plo + (phi - plo) * 0.12, phi - (phi - plo) * 0.12].map((v) => ({ v, f: (v - plo) / (phi - plo) })), (v) => v.toFixed(2));
-  ctx.font = F9; ctx.fillStyle = tok.acq; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText(thi.toFixed(1) + '°', fr.m.l + fr.iw + 4, Yt(thi - (thi - tlo) * 0.12));
-  ctx.fillText(tlo.toFixed(1) + '°', fr.m.l + fr.iw + 4, Yt(tlo + (thi - tlo) * 0.12));
-  ctx.strokeStyle = tok.led; ctx.lineWidth = 1.25; archLine(ctx, rows, X, Yp, 'ppm');
-  ctx.strokeStyle = tok.acq; ctx.lineWidth = 1; archLine(ctx, rows, X, Yt, 'temp');
+  /// One of the two lines on its own scale. Its values can be missing (null).
+  const draw = (key, color, width, label) => {
+    const v = rows.map((r) => r[key]).filter((x) => x != null);
+    if (!v.length) return;
+    const lo = Math.min(...v), hi = Math.max(...v), pad = Math.max((hi - lo) * 0.15, 0.05), at = (f) => lo - pad + (hi - lo + 2 * pad) * f;
+    const Y = (x) => fr.Y((x - at(0)) / (at(1) - at(0)));
+    label(at, Y);
+    ctx.strokeStyle = color; ctx.lineWidth = width; archLine(ctx, rows, X, Y, key);
+  };
+  draw('ppm', tok.led, 1.25, (at) => yTicks(ctx, tok, fr, [0.12, 0.88].map((f) => ({ v: at(f), f })), (x) => x.toFixed(2)));
+  draw('temp', tok.acq, 1, (at, Y) => {
+    ctx.font = F9; ctx.fillStyle = tok.acq; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    for (const f of [0.88, 0.12]) ctx.fillText(at(f).toFixed(1) + '°', fr.m.l + fr.iw + 4, Y(at(f)));
+  });
   archXLabels(ctx, tok, fr, h, t0, t1);
 }
 export function drawArchiveSky(canvas, tok, rows) {

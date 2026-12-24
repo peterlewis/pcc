@@ -88,7 +88,8 @@ test('each calibration of the crystal is one value, also when it does not change
     for (let s = 0; s < 40; s++) pulse(s, 0, -9000);                       // after a start: no result yet, the last one long ago
     assert.deepEqual([session.S.pps.samples.length, session.S.pps.ppm], [0, null]);
     for (let s = 40; s < 240; s++) pulse(s, 38, 39 + 64 * Math.floor((s - 40) / 64));
-    assert.deepEqual(session.S.pps.samples.map((p) => [p.t - T0, +p.ppm.toFixed(2)]), [[40, 18.41], [104, 18.41], [168, 18.41], [232, 18.41]]);
+    assert.deepEqual(session.S.pps.samples.map((p) => [p.t - T0, +p.ppm.toFixed(2)]), [[39, 18.41], [103, 18.41], [167, 18.41], [231, 18.41]],
+        'each at the time of its calibration');
 });
 
 test('a computer whose time is out is named, and its pulses are not shown', async () => {
