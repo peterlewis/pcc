@@ -127,3 +127,12 @@ test('a clock without a fix has no place', async () => {
     run(app, 3, { from: t, lat: PARIS[0], lon: PARIS[1] });
     assert.match(app.emu.frame().dateRow, /48\.8|2\.3/);
 });
+
+test('pccd starts after the page: the settings come with the connection, not with the next regular question', async () => {
+    const app = await startApp({ files, pccd: false });
+    assert.equal(!!app.state.bridgeInfo, false);
+    app.bridge.running = true;
+    await app.connectRealDevice();
+    await connected(app);
+    assert.equal(app.state.colon, 'solid');
+});

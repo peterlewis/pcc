@@ -152,7 +152,7 @@ class Component extends DcLite {
       this.realdev.setTrafficTap((ms, text, tx) => { if (this.browserRecords()) this.telemetryLog.recordLine(ms, text, tx); });
       // pccd bridge presence: probed at boot and refreshed every 15 s. Drives the Connection
       // room's live BRIDGE row and un-gates CONNECT DEVICE in browsers without Web Serial.
-      const probeBridge = () => {
+      const probeBridge = this.askPccd = () => {
         if (this._pccdUpdating) return;   // don't null bridgeInfo mid-update — it would unmount the panel + its live progress
         return this.realdev.detectBridge().then((j) => {
         const next = j || null, prev = this.state.bridgeInfo;
@@ -3336,6 +3336,7 @@ class Component extends DcLite {
       // config.txt by itself: through pccd when it sees the drive, else a remembered handle whose permission
       // still holds. Deferred a beat so the connect's own log lines land first.
       setTimeout(() => this.readClockDrive('auto'), 400);
+      if (!this.state.bridgeInfo && this.realdev.transport() === 'bridge') this.askPccd();   // pccd started after the page: its drive now, not at the next question
     } catch (e) {
       if (quiet) return;   // the clock is not back yet
       if (this.session) this.session.log('rx', 'ERR: ' + ((e && e.message) || 'connect cancelled'), true);

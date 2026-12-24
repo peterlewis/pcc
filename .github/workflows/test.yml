@@ -22,6 +22,7 @@ jobs:
     # A branch of this repository is tested when it is pushed; a pull request adds the ones from a fork.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -62,6 +63,7 @@ jobs:
           - { on: ubuntu-latest, name: alpine, test: 'docker run --rm --init --privileged -v "$PWD:/src:ro" alpine:3 sh -c "apk add -q --no-cache build-base python3 bash curl git && cp -R /src /pccd && cd /pccd && make && make -j4 test"' }
     name: pccd (${{ matrix.name || matrix.on }})
     runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:

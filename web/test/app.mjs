@@ -35,7 +35,7 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     set('cancelAnimationFrame', () => {});
     for (const name of ['setInterval', 'setTimeout']) {   // the app's timers must not keep the test alive
         const real = globalThis[name];
-        if (!real.unrefs) set(name, Object.assign((...a) => { const t = real(...a); if (new Error().stack.includes('/web/js/')) t.unref?.(); return t; }, { unrefs: true }));
+        if (!real.unrefs) set(name, Object.assign((...a) => { const t = real(...a); if (new Error().stack.includes(new URL('js/', web).href)) t.unref?.(); return t; }, { unrefs: true }));
     }
     const drive = { ...files };
     const bridge = fakeBridge({
