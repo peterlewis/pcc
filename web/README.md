@@ -94,7 +94,7 @@ They never mix:
 
 - **Standby**: the computer's time on the clock's face, no measurements.
 - **Simulation**: only on request, and labelled. A virtual GPS feeds the real firmware.
-- **Connected**: a real Mk IV. What was not measured is a dash.
+- **Connected**: a real Mk IV. The firmware in the page draws its display again from the lines, the settings and the report that the clock sends. What it does not send is a dash.
 
 What the app sends to a clock by itself: requests for a report (`tc_dump`, `adev_dump`, `hdev_dump`), and `nmea`, `pps` and `brightness_report` when those lines do not come. DISCONNECT sets `nmea` and `brightness_report` back, and ends a text or a countdown on the display. `pps` stays on, because the computer's time may depend on it. Everything else is sent by a click, and only SAVE writes to the clock's drive.
 
