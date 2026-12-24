@@ -33,7 +33,7 @@
   /* Its materials: the black face of a digit and the seam beside it, printed covers, the Delrin of the hinge,
      a black screw head from its lit side to its rim, and the lens of the light sensor. */
   --clock-face:#0b0c0f; --clock-face-hi:#1a1c22; --clock-seam:#22252c; --clock-print:#0d0e11; --clock-delrin:#121419;
-  --clock-head:#1c1e23; --clock-head-hi:#565b66; --clock-head-lo:#08090b; --clock-lens:#8d8987; --clock-lens-lo:#3f3d3c;
+  --clock-head:#1c1e23; --clock-head-hi:#565b66; --clock-head-lo:#08090b; --clock-lens:#2c2f37; --clock-lens-lo:#050607;
   /* The acrylic front: the smoke of the sheet, what its polished surface reflects, its cut edge, and the link that
      is cut from the same sheet. Behind the smoke a segment that is off is almost black (--face-dim-smoked). */
   --clock-smoke:#050607; --clock-gloss:#dfe7f5; --clock-glass-edge:#3a3f4a; --clock-glass:#08090b; --clock-glass-hi:#1d2027; --clock-ghost:#2a2d35;

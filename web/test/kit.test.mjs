@@ -111,6 +111,13 @@ test('behind the smoked front a segment that is off is almost black', () => {
     assert.match(read('js/clockface.js'), new RegExp(`ledDimSmoked: '${smoked}'`));
 });
 
+// The light sensor is a black part. Only a faint highlight shows that it is a dome.
+test('the light sensor is black', () => {
+    const hex = (name) => base.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`))[1], light = (c) => Math.max(...[1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)));
+    assert.ok(light(hex('clock-lens-lo')) <= 12, hex('clock-lens-lo') + ' is its body');
+    assert.ok(light(hex('clock-lens')) <= 56 && light(hex('clock-lens')) > light(hex('clock-lens-lo')), hex('clock-lens') + ' is a faint highlight');
+});
+
 // The link of the acrylic front is cut from the same sheet as the two fronts.
 test('with the acrylic front the link is of the smoked sheet', () => {
     const link = kit.match(/\[data-front="acrylic"\] \.hinge\s*\{([^}]*)\}/);

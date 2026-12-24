@@ -43,7 +43,7 @@ const FACE = 'var(--clock-face, #0b0c0f)', FACE_HI = 'var(--clock-face-hi, #1a1c
 const SEAM = 'var(--clock-seam, #22252c)';                                                  // the edge of a part
 const PRINT = 'var(--clock-print, #0d0e11)', DELRIN = 'var(--clock-delrin, #121419)';       // printed covers, the hinge
 const HEAD_HI = 'var(--clock-head-hi, #565b66)', HEAD_MID = 'var(--clock-head, #1c1e23)', HEAD_LO = 'var(--clock-head-lo, #08090b)';   // a screw head
-const LENS = 'var(--clock-lens, #8d8987)', LENS_LO = 'var(--clock-lens-lo, #3f3d3c)';       // the light sensor
+const LENS = 'var(--clock-lens, #2c2f37)', LENS_LO = 'var(--clock-lens-lo, #050607)';       // the light sensor: a black dome, with a faint highlight
 const HOLLOW = 'var(--inset, #040506)';                                                     // a socket, a button's hole
 // The acrylic front: the smoke of the sheet, what its surface reflects, and its cut edge.
 const SMOKE = 'var(--clock-smoke, #050607)', GLOSS = 'var(--clock-gloss, #dfe7f5)', SHEET_EDGE = 'var(--clock-glass-edge, #3a3f4a)';
@@ -247,7 +247,7 @@ export function createClockFaceSVG(container, opts = {}) {
     lights = {
       face: gradient('linearGradient', 'face', { gradientUnits: 'userSpaceOnUse', x1: 0, x2: 0 }, [[0, FACE_HI], [0.42, FACE], [1, FACE]]),
       head: gradient('radialGradient', 'head', { cx: 0.5, cy: 0.5, r: 0.5 }, [[0, HEAD_HI], [0.5, HEAD_MID], [1, HEAD_LO]]),
-      lens: gradient('radialGradient', 'lens', { cx: 0.5, cy: 0.5, r: 0.5 }, [[0, LENS], [1, LENS_LO]]),
+      lens: gradient('radialGradient', 'lens', { cx: 0.5, cy: 0.5, r: 0.5 }, [[0, LENS], [0.6, LENS_LO], [1, LENS_LO]]),
       // The polished sheet shows the light of the room above it: most at its upper edge.
       gloss: gradient('linearGradient', 'gloss', { gradientUnits: 'userSpaceOnUse', x1: 0, x2: 0 }, [[0, GLOSS, 0.11], [0.3, GLOSS, 0.035], [0.62, GLOSS, 0]]),
     };
