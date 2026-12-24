@@ -370,11 +370,43 @@ static long serial_location(const char *dev){                  // -1 = not on US
 // $PMTXTS we feed chrony with when this is on, the config default is off, and any app that sends
 // `pps = off` on disconnect would otherwise silently end our stratum-1 feed. Idempotent + cheap.
 static void raw_line(const char *line, int tx);   // the full-stream recorder (below): commands are part of the record
+// ---- a command to the clock -----------------------------------------------------------------------
+// The port does not wait. When the clock has stopped reading, the port's queue fills: a write is then refused, or
+// takes a part. The stream record gets a command when the port has all of it, so the record says what was
+// written. The rest of a command that the port took in part is kept here and goes out before anything else:
+// without it the clock would read the part and the next command as one line. A command that the port refused is
+// not sent later. The log says when that begins, and how many it was.
+static char g_cmd_rest[320], g_cmd_held[320];    // the rest that is not written yet, and its command for the record
+static int  g_cmd_rest_n = 0;
+static long g_cmd_refused = 0;                   // refused in a row
+static void clock_port_new(void){ g_cmd_rest_n=0; g_cmd_refused=0; }   // the rest belonged to the port that is gone
+static int clock_rest(int sfd){                  // 1: nothing waits
+  while (sfd>=0 && g_cmd_rest_n>0){
+    ssize_t w=write(sfd,g_cmd_rest,(size_t)g_cmd_rest_n);
+    if (w<0 && errno==EINTR) continue;
+    if (w<=0) return 0;
+    g_cmd_rest_n-=(int)w; memmove(g_cmd_rest,g_cmd_rest+w,(size_t)g_cmd_rest_n);
+    if (!g_cmd_rest_n) raw_line(g_cmd_held,1);
+  }
+  return g_cmd_rest_n==0;
+}
+static int clock_send(int sfd, const char *cmd){ // 1: written. 0: written in part, the rest waits. -1: not sent
+  char b[sizeof g_cmd_rest]; int n=snprintf(b,sizeof b,"%s\r\n",cmd);     // the firmware ends a line with CR LF
+  if (sfd<0 || n<=2 || n>=(int)sizeof b) return -1;
+  ssize_t w=-1;
+  if (clock_rest(sfd)) do w=write(sfd,b,(size_t)n); while (w<0 && errno==EINTR);
+  if (w<=0){
+    if (!g_cmd_refused++) fprintf(stderr,"[pccd] the clock's port takes no more: a command was not sent\n");
+    return -1;
+  }
+  if (g_cmd_refused){ fprintf(stderr,"[pccd] the clock's port takes commands again: %ld %s not sent\n",g_cmd_refused,g_cmd_refused==1?"was":"were"); g_cmd_refused=0; }
+  if (w==n){ raw_line(cmd,1); return 1; }
+  g_cmd_rest_n=n-(int)w; memcpy(g_cmd_rest,b+w,(size_t)g_cmd_rest_n); snprintf(g_cmd_held,sizeof g_cmd_held,"%s",cmd);
+  return 0;
+}
 static void pps_assert(int sfd){
   if (sfd < 0) return;
-  static const char cmd[] = "pps = on\r\n";
-  ssize_t w = write(sfd, cmd, sizeof cmd - 1); (void)w;
-  raw_line("pps = on",1);
+  clock_send(sfd,"pps = on");
   g_last_ppson = now_mono_ns();
 }
 
@@ -1623,9 +1655,7 @@ static void cfg_sync_line(const char *line){
 // Ask the clock for its menu choices: when the port opens, and when its drive appears.
 static void cfg_ask(int sfd){
   if (sfd<0 || !opt_cfgsync) return;
-  static const char cmd[] = "menu_export = on\r\n";
-  ssize_t w = write(sfd, cmd, sizeof cmd - 1); (void)w;
-  raw_line("menu_export = on",1);
+  clock_send(sfd,"menu_export = on");
   g_cfg_ask = 0;
 }
 
@@ -2550,11 +2580,7 @@ static void ws_read(Client *c, int serial_fd){
             else { g_web_manual=1; web_progress(c,"started"); }
           }
           else upd_tell(c,"error unknown-control");
-        } else if (serial_fd>=0){
-          raw_line(cmd,1);
-          memcpy(cmd+n,"\r\n",2);                               // the firmware ends a line with CR LF
-          if (write(serial_fd,cmd,(size_t)n+2)<0){ /* the read side sees a lost port */ }
-        }
+        } else if (serial_fd>=0) clock_send(serial_fd,cmd);     // a lost port is seen where it is read
       }
     }
     memmove(c->buf, c->buf+off+plen, c->len-(off+plen));
@@ -3103,6 +3129,7 @@ int main(int argc, char **argv){
       if (t_iter > next_drive){ drive_scan(); next_drive = t_iter + 5e9; } }
     clean_when_due(); rec_look();
     upd_turn();
+    if (g_cmd_rest_n) clock_rest(sfd);                    // the rest of a command that the port took in part
     // Self-heal the $PMTXTS stream: port open but nothing landing for 60 s → re-assert `pps = on`.
     // Covers a clock reboot (back to the pps=off config default), a reflash, and any app that switched
     // it off behind our back. Costs one 10-byte write a minute in the worst case (no GPS lock).
@@ -3116,7 +3143,7 @@ int main(int argc, char **argv){
       if (!dev && serial_autopick(devbuf,sizeof devbuf,&others)==0) dev=devbuf;
       if (dev && (sfd=serial_open(dev))>=0){
         if (g_nodev_warned){ fprintf(stderr,"[pccd] clock reappeared: %s\n",dev); g_nodev_warned=0; }
-        g_serial_open=1;
+        g_serial_open=1; clock_port_new();
         pps_assert(sfd);                               // our feed, our switch — the clock boots with pps=off
         g_cfg_ask = 1;                                 // a (re)connected clock may hold menu choices config.txt lacks
         usb_close(); usb_open(serial_location(dev)); g_strays=0; g_far_n=0;   // the frame counter of this same device
