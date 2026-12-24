@@ -60,6 +60,11 @@ const NO_ANSWER = { pccd: 'pccd DID NOT ANSWER', browser: 'THE LOG OF THIS BROWS
 // Where pccd serves this same app on a machine that runs it (BridgeClock.PORT in serial.js, not imported here).
 const LOCAL_APP_URL = 'http://localhost:4192/';
 
+// A turn of the hinge's link about one of its pins: a frame of a fold, or a pose that is held. --link-turn says how far.
+// The kit turns the sheen of the link and the heads of its two screws back by as much, so the light on them stays above.
+const linkTurn = (deg) => ({ transform: `rotate(${deg}deg)`, '--link-turn': `${deg}deg` });
+const holdLinkTurn = (el, deg) => { el.style.transform = deg ? `rotate(${deg}deg)` : ''; if (deg) el.style.setProperty('--link-turn', `${deg}deg`); else el.style.removeProperty('--link-turn'); };
+
 class Component extends DcLite {
   state = {
     phase: 'boot', entryVisible: true, docked: false, drawerOpen: false, hdrPose: 'open',
@@ -1034,8 +1039,8 @@ class Component extends DcLite {
     const tempo = 1 / (this.props.foldTempo || 1);
     const ease = 'cubic-bezier(.5,.03,.16,1)';
     if (E.hint) E.hint.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' });
-    const run = (el, dur, delay) => el && el.animate(
-      [{ transform: 'rotate(0deg)' }, { transform: 'rotate(-90deg)' }],
+    const run = (el, dur, delay, frame = (deg) => ({ transform: `rotate(${deg}deg)` })) => el && el.animate(
+      [frame(0), frame(-90)],
       { duration: dur * tempo, delay: (delay || 0) * tempo, easing: ease, fill: 'forwards' });
     if (stacked) { await this.sleep(190 * tempo); if (this.state.phase === 'folding') await this.dockBar(true); return; }
     await this.settle(run(E.dateHalf, 540, 70), (540 + 70) * tempo);
@@ -1046,7 +1051,7 @@ class Component extends DcLite {
          { left: (g2.originX - g2.Wk - 8) + 'px', width: (2 * g2.Wk + 16) + 'px' }],
         { duration: 770 * tempo, easing: ease, fill: 'forwards' });
     }
-    await this.settle(run(E.linkWrap, 620, 150), (620 + 150) * tempo);
+    await this.settle(run(E.linkWrap, 620, 150, linkTurn), (620 + 150) * tempo);   // the link rides this wrap
     if (this.faces.entryDate) this.faces.entryDate.setInverted(true); // the hinge switch — firmware swaps to the pre-rotated LUT
     await this.sleep(190 * tempo);
     if (this.state.phase === 'folding') await this.dockBar();       // else the page went out of sight, and is open already
@@ -1137,7 +1142,7 @@ class Component extends DcLite {
         inner.style.transformOrigin = (Wk - pin) + 'px ' + pin + 'px';   // date-side pin
         play(dock, [{ transform: 'translateY(0px)' }, { transform: 'translateY(' + D + 'px)' }],
           { duration: 220, easing: easeMove, fill: 'forwards' });
-        play(wrap, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }],
+        play(wrap, [linkTurn(0), linkTurn(90)],
           { duration: 560, delay: 140, easing: ease, fill: 'forwards' });
         play(inner, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }],
           { duration: 500, delay: 320, easing: ease, fill: 'forwards' });
@@ -1170,7 +1175,7 @@ class Component extends DcLite {
         if (E.hdrTime) this.sizeFaceCanvas('hdrTime', E.hdrTime, th, kOpen);
         if (link) { link.style.left = (Wk - 12 * kOpen) + 'px'; link.style.top = '0px';
           link.style.width = (24 * kOpen) + 'px'; link.style.height = (12 * kOpen) + 'px'; link.style.borderRadius = (6 * kOpen) + 'px'; }
-        wrap.style.transformOrigin = (Wk + pin) + 'px ' + pin + 'px'; wrap.style.transform = 'rotate(90deg)';
+        wrap.style.transformOrigin = (Wk + pin) + 'px ' + pin + 'px'; holdLinkTurn(wrap, 90);
         inner.style.transformOrigin = (Wk - pin) + 'px ' + pin + 'px'; inner.style.transform = 'rotate(90deg)';
         dock.style.transform = 'none';
         const L0 = dh.getBoundingClientRect();  // forced layout, no paint yet
@@ -1185,10 +1190,10 @@ class Component extends DcLite {
           { duration: 300, easing: ease, fill: 'forwards' });
         await nap(310);
         // The unfold — the entry's own order: leaf first, wrap (with the plate) following.
-        wrap.style.transform = ''; inner.style.transform = '';
+        holdLinkTurn(wrap, 0); inner.style.transform = '';
         play(inner, [{ transform: 'rotate(90deg)' }, { transform: 'rotate(0deg)' }],
           { duration: 500, easing: ease, fill: 'forwards' });
-        play(wrap, [{ transform: 'rotate(90deg)' }, { transform: 'rotate(0deg)' }],
+        play(wrap, [linkTurn(90), linkTurn(0)],
           { duration: 560, delay: 180, easing: ease, fill: 'both' });
         nap(340).then(() => face() && face().setInverted(true));
         await nap(760);
@@ -1199,6 +1204,7 @@ class Component extends DcLite {
     } finally {
       // Land the final pose through the ONE writer of dock statics, then drop the transients.
       this._hdrFolding = false;
+      wrap.style.removeProperty('--link-turn');
       this.setState({ hdrPose: pose, hdrPoseAuto: false });
       this.sizeHdrBar();
       for (const a of anims) { try { a.cancel(); } catch (e) {} }
@@ -1365,7 +1371,7 @@ class Component extends DcLite {
         inner.style.transformOrigin = (Wk - pin) + 'px ' + pin + 'px';   // date-side pin
         play(bar, [{ transform: 'translateY(0px)' }, { transform: 'translateY(' + D + 'px)' }],
           { duration: 220, easing: easeMove, fill: 'forwards' });
-        play(wrap, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }],
+        play(wrap, [linkTurn(0), linkTurn(90)],
           { duration: 560, delay: 140, easing: ease, fill: 'forwards' });
         play(inner, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }],
           { duration: 500, delay: 320, easing: ease, fill: 'forwards' });
@@ -1394,7 +1400,7 @@ class Component extends DcLite {
         // stacked positions for the whole animation) — then wraps held folded INLINE (reflected by
         // forced layout, unlike pending WAAPI) + a bar transform matching the stacked rest.
         this.sizeDispBar(0, 'flat');
-        wrap.style.transformOrigin = (Wk + pin) + 'px ' + pin + 'px'; wrap.style.transform = 'rotate(90deg)';
+        wrap.style.transformOrigin = (Wk + pin) + 'px ' + pin + 'px'; holdLinkTurn(wrap, 90);
         inner.style.transformOrigin = (Wk - pin) + 'px ' + pin + 'px'; inner.style.transform = 'rotate(90deg)';
         bar.style.transform = 'none';
         const OB = bar.getBoundingClientRect(), L0 = dh.getBoundingClientRect();  // forced layout, no paint
@@ -1405,10 +1411,10 @@ class Component extends DcLite {
         play(bar, [{ transform: bar.style.transform }, { transform: 'translateY(' + D + 'px)' }],
           { duration: 300, easing: ease, fill: 'forwards' });
         await nap(310);
-        wrap.style.transform = ''; inner.style.transform = '';
+        holdLinkTurn(wrap, 0); inner.style.transform = '';
         play(inner, [{ transform: 'rotate(90deg)' }, { transform: 'rotate(0deg)' }],
           { duration: 500, easing: ease, fill: 'forwards' });
-        play(wrap, [{ transform: 'rotate(90deg)' }, { transform: 'rotate(0deg)' }],
+        play(wrap, [linkTurn(90), linkTurn(0)],
           { duration: 560, delay: 180, easing: ease, fill: 'both' });
         nap(340).then(() => face() && face().setInverted(true));
         await nap(760);
@@ -1418,6 +1424,7 @@ class Component extends DcLite {
       }
     } finally {
       this._faceFolding = false;
+      wrap.style.removeProperty('--link-turn');
       delete frame.dataset.folding;
       this.setState({ facePose: pose });
       this.sizeDispBar();

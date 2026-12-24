@@ -124,6 +124,17 @@ test('with the acrylic front the link is of the smoked sheet', () => {
     assert.ok(link && /var\(--clock-glass\)/.test(link[1]) && /var\(--clock-glass-hi\)/.test(link[1]));
 });
 
+// The link turns when the clock folds, and the entry clock's link is a turned part when that clock lies flat. The light
+// on the clock comes from above all the same: the code says how far the link is turned, and the sheen of the link and
+// the heads of its two screws are turned back by as much.
+test('the light on the link and on its two screws stays above when the link is turned', () => {
+    const turn = kit.match(/@property --link-turn\s*\{([^}]*)\}/);
+    assert.ok(turn && /syntax:\s*"<angle>"/.test(turn[1]) && /inherits:\s*true/.test(turn[1]) && /initial-value:\s*0deg/.test(turn[1]), 'the turn is an angle that the parts of the link inherit');
+    // A browser that does not know @property has no turn until the code says one: there the link is drawn as not turned.
+    assert.match(kit.match(/\[data-front="acrylic"\] \.hinge\s*\{([^}]*)\}/)[1], /linear-gradient\(calc\(180deg - var\(--link-turn, 0deg\)\),/, 'the sheen of the link');
+    assert.match(kit.match(/(?:^|\n)\.pin\s*\{([^}]*)\}/)[1], /transform:\s*rotate\(calc\(-1 \* var\(--link-turn, 0deg\)\)\)/, 'the heads of its screws');
+});
+
 test('a link has the colours of the kit, not those of the browser', () => {
     assert.match(kit, /^a \{ color:inherit; text-decoration:underline 1px var\(--led\);/m);
     assert.match(page, /<a href=/, 'and the reference page shows one');
