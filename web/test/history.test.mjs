@@ -74,7 +74,7 @@ test('the sky that the page kept does not hide what pccd recorded since', async 
     // The page was open until three hours ago.
     const end = NOW - 3 * HOUR, open = every(1, end - 600, end, (s) => s), at = (s) => ({ t: s, lat: LAT, lon: LON });
     const kept = {
-        v: 1, savedAt: end * 1000, obs: { lat: LAT, lon: LON },
+        v: 2, clock: 'PCC BRIDGE · /dev/cu.usbmodem1', savedAt: end * 1000, obs: { lat: LAT, lon: LON },
         trails: [['G05', [{ az: 80, el: 45, t: end - 30 }, { az: 80, el: 45, t: end }]]], gtrails: [['G05', [at(end - 30), at(end)]]],
         cn0: [['G05', open.slice(-120).map((s) => ({ t: s, v: 40 }))]], posHist: open.map((s) => ({ ...at(s), e: 0, n: 0, alt: 46 })),
         dopHist: open.map((s) => ({ t: s, h: 0.9, p: 1.5, v: 1.2 })), fixHist: open.map((s) => ({ t: s, type: 3, sats: 9 })),
@@ -90,6 +90,27 @@ test('the sky that the page kept does not hide what pccd recorded since', async 
         assert.ok(NOW - list[0].t > 5.9 * HOUR && NOW - list.at(-1).t <= 90, name);
         assert.ok(list.every((p, i) => !i || p.t > list[i - 1].t), `${name}: in the order of time, and each second once`);
     }
+});
+
+test('the sky that the page kept is of one clock: another clock does not get it', async (t) => {
+    const end = NOW - HOUR, open = every(1, end - 60, end, (s) => s), at = (s) => ({ t: s, lat: LAT, lon: LON });
+    const kept = (clock) => JSON.stringify({
+        v: 2, ...clock, savedAt: end * 1000, obs: { lat: LAT, lon: LON },
+        trails: [['G05', [{ az: 80, el: 45, t: end - 30 }, { az: 80, el: 45, t: end }]]], gtrails: [['G05', [at(end - 30), at(end)]]],
+        cn0: [['G05', open.map((s) => ({ t: s, v: 40 }))]], posHist: open.map((s) => ({ ...at(s), e: 0, n: 0, alt: 46 })),
+        dopHist: open.map((s) => ({ t: s, h: 0.9, p: 1.5, v: 1.2 })), fixHist: open.map((s) => ({ t: s, type: 3, sats: 9 })),
+    });
+    const held = (S) => [S.posHist.length, S.dopHist.length, S.fixHist.length, S.trails.size, S.gtrails.size, S.cn0Hist.size];
+    // The pretend pccd has the clock on /dev/cu.usbmodem1.
+    for (const [clock, what] of [[{ clock: 'PCC BRIDGE · /dev/cu.usbmodem7' }, 'of a clock on another port'], [{ clock: 'USB 0483:5741' }, 'of a clock on Web Serial'], [{}, 'without a mark']]) {
+        const app = await connected(t, { local: { 'pccweb.skyHist.real': kept(clock) } });
+        assert.deepEqual(held(app.session.S), [0, 0, 0, 0, 0, 0], what);
+    }
+    const app = await connected(t, { local: { 'pccweb.skyHist.real': kept({ clock: 'PCC BRIDGE · /dev/cu.usbmodem1' }) } });
+    assert.deepEqual(held(app.session.S), [61, 61, 61, 1, 1, 1], 'its own');
+    run(app, 3, { from: NOW, lat: LAT, lon: LON });
+    app.saveSkyHistory();
+    assert.equal(JSON.parse(localStorage.getItem(app.SKY_HIST)).clock, 'PCC BRIDGE · /dev/cu.usbmodem1', 'what it keeps says which clock it is of');
 });
 
 test('each part of the window counts as long as it lasted, whether or not the page was open', async (t) => {

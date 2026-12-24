@@ -439,6 +439,9 @@ class Component extends DcLite {
   // The SKY accumulations (az/el trails, ground tracks, C/N0 + pos/DOP/fix histories) build up over
   // hours and used to die on every reload. The clock's are kept, so a reload or a lost connection gets the
   // sky back. A simulation computes its own at each start.
+  // What is kept is of one clock, and says which: the port as its connection names it (S.portLabel). Through pccd
+  // that is the port's path, which holds the clock's serial number on a Mac. Web Serial gives the USB IDs alone, the
+  // same for every Mk IV. Another clock does not get this history, and neither does one kept without the mark.
   SKY_HIST = 'pccweb.skyHist.real';
   saveSkyHistory() {
     const S = this.session && this.session.S;
@@ -446,7 +449,7 @@ class Component extends DcLite {
     const m2a = (m) => [...m.entries()];
     const paint = !!this.pccdRecorder();
     const payload = {
-      v: 1, savedAt: Date.now(), obs: S.obs ? { lat: S.obs.lat, lon: S.obs.lon } : null,
+      v: 2, clock: S.portLabel || '', savedAt: Date.now(), obs: S.obs ? { lat: S.obs.lat, lon: S.obs.lon } : null,
       trails: m2a(S.trails), gtrails: m2a(S.gtrails),
       // With a pccd archive on the bridge host, that is the system of record — this store becomes a
       // paint cache for instant reload, so the bulky series keep only a short tail. Web Serial (no
@@ -468,7 +471,7 @@ class Component extends DcLite {
     if (!S) return;
     let p = null;
     try { p = JSON.parse(localStorage.getItem(this.SKY_HIST) || 'null'); } catch (e) {}
-    if (!p || p.v !== 1) return;
+    if (!p || p.v !== 2 || p.clock !== (S.portLabel || '')) return;
     if (Date.now() - p.savedAt > 12 * 3600e3) return;   // half a sidereal lap — older sky is stale
     // Adopt the saved observer BEFORE restoring, so the connect-time obs-seed (realdev.js: first
     // GGA clears the trails when the fix moved >1e-4 deg from S.obs) sees the location the history
