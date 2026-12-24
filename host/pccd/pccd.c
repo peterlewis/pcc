@@ -1733,11 +1733,16 @@ static void cfg_sync_line(const char *line){
   snprintf(g_cfgset.it[g_cfgset.n].val,sizeof g_cfgset.it[0].val,"%s",f[3]);
   g_cfgset.n++;
 }
-// Ask the clock for its menu choices: when the port opens, and when its drive appears.
+// Ask the clock for its menu choices: when the port opens, and when its drive appears. A port that refuses the
+// question gets it again when it takes commands again. Until then each turn has one look at the port and no
+// write, so the count of commands that were not sent stays true.
+static int g_cfg_held = 0;                   // the port refused the question
 static void cfg_ask(int sfd){
   if (sfd<0 || !opt_cfgsync) return;
-  clock_send(sfd,"menu_export = on");
-  g_cfg_ask = 0;
+  if (g_cfg_held){ struct pollfd p={sfd,POLLOUT,0}; if (poll(&p,1,0)<=0 || !(p.revents&POLLOUT)) return; }
+  if (clock_send(sfd,"menu_export = on")>=0){ g_cfg_ask=0; g_cfg_held=0; return; }
+  if (!g_cfg_held) fprintf(stderr,"[pccd] config sync: the question for the clock's menu choices was not sent. It goes out when the port takes commands again\n");
+  g_cfg_held=1;
 }
 
 // buf holds one HTTP request INCLUDING a POST /drive body (config.txt is a few KB; 64 KB is the cap).
@@ -3286,7 +3291,7 @@ int main(int argc, char **argv){
         if (g_nodev_warned){ fprintf(stderr,"[pccd] clock reappeared: %s\n",dev); g_nodev_warned=0; }
         g_serial_open=1; clock_port_new();
         pps_assert(sfd);                               // our feed, our switch — the clock boots with pps=off
-        g_cfg_ask = 1;                                 // a (re)connected clock may hold menu choices config.txt lacks
+        g_cfg_ask = 1; g_cfg_held = 0;                 // a (re)connected clock may hold menu choices config.txt lacks
         usb_close(); usb_open(serial_location(dev)); g_strays=0; g_far_n=0;   // the frame counter of this same device
 #ifdef __APPLE__
         fprintf(stderr,"[pccd] serial open: %s%s\n",dev,g_usb?"":"  (no USB frame clock — arrival timestamps, ~ms accuracy)");

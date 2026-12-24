@@ -55,4 +55,17 @@ with Pccd(port_dev=False) as d:
     tab = d.ws(); tab.send("mode = 3"); tab.send("mode = 4")
     told = [l for l in processed(tab, "mark") if l.startswith("pccd:command")]
     check("without a clock the tab is told too", told == ["pccd:command not-sent mode = 3"], told)
+
+# ---- pccd's own question for the menu choices, when the port refuses it ----
+with Pccd(drive={}) as d:                                                    # the clock's drive is not there yet
+    tab = d.ws()
+    for i in range(3000): tab.send("note = %04d %s" % (i, "x" * 80))          # the clock stops reading
+    check("the port is full", processed(tab, "mark") and "takes no more" in d.log(), d.log()[-300:])
+    with open(os.path.join(d.drive, "config.txt"), "w") as f: f.write("page_ms = 2000\r\n")   # the drive comes: pccd asks
+    wait_for(lambda: "clock drive mounted" in d.log(), 12)
+    waits = wait_for(lambda: "menu choices" in d.log(), 3)                     # ...and the port refuses the question
+    check("pccd asks for the menu choices again when the clock reads", wait_for(lambda: b"menu_export = on\r\n" in d.commands(), 6), d.log()[-400:])
+    check("the log says that the question waits", waits, d.log()[-400:])
+    tab.send("last = 1"); wait_for(lambda: b"last = 1\r\n" in d.commands(), 5)
+    check("...and it asks once", d.commands().count(b"menu_export = on\r\n") == 1, d.commands().count(b"menu_export = on\r\n"))
 finish()

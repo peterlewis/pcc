@@ -25,6 +25,10 @@ The faults that the review before v0.12.0 left for later.
   first command by name, and how many it was when its commands are written again. The app shows
   both in the log on DEVICE. Before, only pccd's own log had it. This holds too when pccd has no
   clock.
+- **Config sync asks again.** pccd asks the clock for its menu choices when the port opens and when
+  the clock's drive comes. Before, a question that the clock's port refused was not asked again,
+  and `config.txt` got those choices only after the next change in the menu. Now the question goes
+  out when the port takes commands again. The log says when it waits.
 - **Config sync keeps your notes.** When pccd writes a menu choice into `config.txt`, a note after
   the old value (`page_ms = 2000   # how long a page shows`) is kept. It goes to a line of its own
   above the setting, because the clock reads all that follows the `=` as the value. A comment of
