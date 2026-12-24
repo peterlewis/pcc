@@ -1,6 +1,8 @@
 <!-- Rename this file to RELEASE_NOTES_v<version>.md before the tag is made. -->
 # pccd (next)
 
+The faults that the review before v0.12.0 left for later.
+
 ## Better
 
 - **A damaged pulse message is not used.** Each `$PMTXTS` line has a checksum, and pccd now checks
@@ -34,6 +36,18 @@
   `/health` now has 8 places of its own, which no client can hold. The log says when a request or
   a tab found every place in use.
 
+## In the app
+
+- **The sky history belongs to one clock.** The history of the sky that the browser keeps is marked
+  with the clock that it came from, and is shown for that clock only. Before, the history of one
+  clock could show under another. History from before this version has no mark and is not shown;
+  the chart fills again from pccd's recording.
+- **CONNECT right after DISCONNECT connects.** Before, a click in the first third of a second did
+  nothing.
+- **One lost answer from pccd changes nothing.** The app asks every 15 s if pccd is there. Before,
+  one answer that got lost made the app forget pccd until the next question. Now it asks once more
+  a second later, and only two misses in a row say that pccd is gone.
+
 ## Security
 
 - **`localhost` is pccd at both of its addresses.** pccd now listens on `[::1]` as well as on
@@ -41,3 +55,13 @@
   on `[::1]` at pccd's port and answer a browser that asked for `http://localhost:4192` there. If
   another program has that place when pccd starts, the log says so, and pccd takes the place when
   it is free.
+
+## Changed
+
+- A `$PMTXTS` line must carry its checksum. Every firmware that sends the line does.
+- With `-F` set to many days, the stream record can lose its oldest hours before that many days
+  are over, when it is larger than 64 MB for each day.
+- In `config-backups`, copies beyond the newest 200 are removed at the next clean-up.
+- pccd writes 40 answers at one time, of which 8 are for `/health` only. Before: 32.
+- After the port opens, the first pulse that is placed by USB frames comes one second later: the
+  rate of the clock's counter is taken from two readings that agree.
