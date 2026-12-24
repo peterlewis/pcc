@@ -3,7 +3,7 @@
 // Three things are kept apart: what the clock runs (its file, the choices of its own menu that stand, and
 // what this app has sent), what the file on its drive holds, and the text in the editor. SEND is the
 // difference to the first, SAVE the difference to the second. No page and no clock in here.
-import { changes, commandsFor, effective, isSetting, meaning, merge, readSettings, running, setLines, showable, withEnds } from './clock-settings.js?v=4';
+import { changes, commandsFor, effective, isSetting, meaning, merge, readSettings, running, setLines, showable, withEnds } from './clock-settings.js?v=5';
 
 // Shown for a moment, or asked for by the app itself: these come and go without being the clock's settings.
 const PASSING = /^(text|countdown_to|mode_(text|countdown|standby|satview|displaytest|vbat|ttff|firmware_crc|debug_\w+)|nmea|pps|brightness_report)$/;

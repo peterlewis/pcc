@@ -1,7 +1,7 @@
 process.env.TZ = 'Asia/Tokyo';                  // the browser's zone, far from UTC
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readout, run, startApp } from './app.mjs';
+import { inside, readout, run, startApp } from './app.mjs';
 import { pressOn } from './markup.mjs';
 import { tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
@@ -97,6 +97,24 @@ test('a data source sends to the clock after the user switched it on there', asy
     app.rv().onConnectReal();
     await until(() => app.appMode() === 'connected', 'the next visit');
     assert.deepEqual(await poll(25), [], 'and asks again after a DISCONNECT');
+});
+// AUTO that is switched on with no clock is for the app's own display.
+for (const where of ['in Standby', 'in a simulation']) test('AUTO that was switched on ' + where + ' sends nothing to a clock that connects later', async () => {
+    let t = 21;
+    const app = inside(await startApp({ files, clock: false, local: { 'pccweb.dataSources': JSON.stringify([{ ...source, autoPush: false }]) }, web: { 'https://feed.test/t': () => ({ t }) } }));
+    await until(() => app.dsValues.get('a')?.value === '21C', 'the first value');
+    const sim = where !== 'in Standby', d = () => app.rv().dsList[0];
+    if (sim) { app.rv().onConnect(); app.frame(500); }
+    d().onAuto();
+    assert.equal(d().autoOn, true);
+    if (sim) app.rv().onConnect();                       // the simulation ends
+    app.bridge.plugged = true;                           // the clock is plugged in, and the page of pccd connects by itself
+    await app.askPccd();
+    await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects');
+    t = 22;
+    const n = app.bridge.sent.length;
+    await app.pollDataSource(app.state.dataSources[0]);
+    assert.deepEqual([app.bridge.sent.slice(n), d().autoOn], [[], false]);
 });
 
 test('DISPLAY MODES: one that goes on is shown, and a text ends', async () => {

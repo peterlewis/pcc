@@ -10,7 +10,7 @@ import factory from '../emu/clock-fw.mjs?v=17';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
 import { Pulses, cycles, temperature } from './crystals.js?v=2';
 import { createSatTracker } from './sat-tracker.js?v=5';
-import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=4';
+import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=5';
 import { ownZone } from './zones.js?v=1';
 
 const SEG = [0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f]; // 0-9 seven-seg

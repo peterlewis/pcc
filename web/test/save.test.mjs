@@ -163,6 +163,28 @@ test('IMPORT shows its whole difference and sends nothing', async () => {
     assert.equal(app.els.cfgEditor.value, '# 21°C\nMODE_UNIX = on\n');
 });
 
+// What one clock has learned about its two crystals. Another clock's numbers are wrong for it.
+const MODEL = 'tc_t0 = 40\r\ntc_hse_b = -0.0312\r\ntc_hse_c = 0.00114\r\ntc_lse_a = 18.68\r\ntc_lse_b = -0.41\r\ntc_lse_c = -0.0335\r\ntc_seed_lo = 21\r\ntc_seed_hi = 47\r\ntc_seed = on\r\n';
+const OTHER = 'MODE_UNIX = on\ntc_learn = off\ntc_t0 = 35\ntc_lse_a = 7\ntc_lse_b = 1\ntc_lse_c = -0.05\ntc_seed_lo = 10\ntc_seed_hi = 30\ntc_seed = on\n';
+const model = (text) => text.split(/\r?\n/).filter((l) => /^tc_(t0|hse|lse|seed)/.test(l));
+const pickFile = (app) => { let pick; app.ref('cfgFile')({ addEventListener: (what, then) => { pick = then; } }); return (text) => pick({ target: { files: [new Blob([Buffer.from(text)])], value: 'config.txt' } }); };
+test('IMPORT keeps the temperature model that this clock has in its file', async () => {
+    const app = await config(FILE + 'tc_learn = on\r\n' + MODEL), pick = pickFile(app), tc = () => list(app).filter((c) => /^tc_/.test(c[0])).map((c) => c.slice(0, 3));
+    await pick(OTHER);
+    assert.deepEqual([tc(), app.state.cfgSaid], [[['tc_learn', 'on', 'off']], 'The clock keeps its own temperature model.'], 'the file of another clock: a switch is a setting, the numbers are not');
+    await pick('MODE_UNIX = on\n');
+    assert.deepEqual(tc(), [['tc_learn', 'on', 'DEFAULT']], 'a file without a model');
+    await app.save();
+    assert.deepEqual(model(app.bridge.text('config.txt')), model(MODEL));
+});
+test('IMPORT brings a temperature model to a clock whose file has none', async () => {
+    const app = await config(FILE), pick = pickFile(app);
+    await pick(FILE + MODEL);
+    assert.deepEqual([list(app).map((c) => c[0]), app.state.cfgSaid], [model(MODEL).map((l) => l.split(' ')[0]).filter((k) => k !== 'tc_t0'), ''], 'tc_t0 is 40 without a line too');
+    await app.save();
+    assert.equal(app.bridge.text('config.txt'), FILE + MODEL);
+});
+
 /// SETTINGS.BIN with one choice of the clock's menu that stands: the colon (0 slowfade, 1 heartbeat, 4 toggle, 5 solid).
 function menuColon(colon) {
     const u8 = new Uint8Array(16384).fill(0xff), dv = new DataView(u8.buffer);
@@ -174,6 +196,12 @@ function menuColon(colon) {
     dv.setUint16(126, crc16ccitt(u8.subarray(64, 126), 62), true);
     return u8;
 }
+test('the choices of the clock\'s menu are read again when their answer got lost', async () => {
+    const app = await startApp({ files: { 'config.txt': FILE, 'SETTINGS.BIN': menuColon(5) }, lost: (path, n) => path === '/drive' && n === 2 });
+    await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects and its file is read');
+    run(app, 2);
+    assert.deepEqual([app.state.colon, app.rv().menuOvrRows.map((r) => [r.label, r.value])], ['solid', [['COLON', 'SOLID']]]);
+});
 test('MERGE takes the choices of the clock\'s menu that stand, and after a SAVE that beat them, none', async () => {
     const app = await config({ 'config.txt': FILE, 'SETTINGS.BIN': menuColon(5) }), menu = () => app.rv().menuOvrRows.map((r) => [r.label, r.value, r.tag]);
     run(app, 2);

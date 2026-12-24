@@ -14,7 +14,7 @@
 
 import { Clock, BridgeClock } from './serial.js?v=29';
 import { ClockSession } from './clock-session.js?v=3';
-import { fromBytes, toBytes } from './clock-settings.js?v=4';
+import { fromBytes, toBytes } from './clock-settings.js?v=5';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=5';
 import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=19';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
@@ -752,7 +752,8 @@ export function createRealDevice(session, opts = {}) {
             const file = await BridgeClock.driveRead('config.txt');
             if (!file) throw new Error('pccd sees the clock drive, but there is no config.txt on it');
             let settings = null;
-            try { const sb = await BridgeClock.driveRead('SETTINGS.BIN'); if (sb) settings = sb.bytes; } catch (e) { /* stock firmware: none */ }
+            // Stock firmware has no such file (null). An answer that got lost is an error: the menu's choices are not known then.
+            const sb = await BridgeClock.driveRead('SETTINGS.BIN'); if (sb) settings = sb.bytes;
             return { name: 'config.txt', ...fromBytes(file.bytes), fh: null, mtime: file.mtime, version: file.version, settings, via: 'bridge' };
         },
         /// Rewrite config.txt on the clock's drive through pccd (origin-gated there; temp file + rename on disk).

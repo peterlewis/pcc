@@ -242,6 +242,20 @@ function beside(was, now) {
     return { kept, added };
 }
 
+// What one clock has learned about its two crystals (its answer to tc_dump). tc_seed is the last: it applies the others.
+const MODEL = ['tc_t0', 'tc_hse_b', 'tc_hse_c', 'tc_lse_a', 'tc_lse_b', 'tc_lse_c', 'tc_seed_lo', 'tc_seed_hi', 'tc_seed'];
+/// `text` is a file from elsewhere, `own` the text of this clock. When `own` has a temperature model and `text` says
+/// another, the answer is `text` with the lines of `own` for it, at its end and in their order, and none of its own:
+/// the numbers of another clock are wrong for this one. Else it is `text` as it came. Line ends are \n alone.
+export function withModelOf(text, own) {
+    const mine = readSettings(own), theirs = readSettings(text);
+    if (!MODEL.some((k) => mine.has(k)) || MODEL.every((k) => Object.is(effective(mine, k), effective(theirs, k)))) return text;
+    const model = (raw) => { const l = raw.replace(/ /g, ''), eq = l.indexOf('='); return eq > 0 && l[0] !== '#' && l[0] !== ';' && MODEL.includes(l.slice(0, eq).toLowerCase()); };
+    const lines = (t) => String(t).split('\n').map((l) => l.replace(/\r$/, '')), rest = lines(text).filter((l) => !model(l));
+    while (rest.length && !rest[rest.length - 1].trim()) rest.pop();
+    return [...rest, ...lines(own).filter(model), ''].join('\n');
+}
+
 /// config.txt as the clock runs it: the file, with the choices of the clock's own menu that stand
 /// (settings-bin.js, menuToConfigLines) laid over it.
 export function running(text, menuLines = []) { return setLines(text, menuLines); }

@@ -7,14 +7,14 @@ import * as ASTRO from './astro-fw.js?v=91';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=9';
 import { prepReview, drawReview, tAtX } from './review.js?v=5';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=15';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=16';
 import { groundPoint } from './satpass.js?v=4';
-import { DEFAULT_CONFIG, configToState } from './default-config.js?v=13';
-import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=4';
-import { SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=4';
+import { DEFAULT_CONFIG, configToState } from './default-config.js?v=14';
+import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes, withModelOf } from './clock-settings.js?v=5';
+import { SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=5';
 import { ownZone, zoneAt } from './zones.js?v=1';
 import { driftFit, filled, fixKind, fixName, lasted, lockState, num, pulses, reach, tiny } from './readings.js?v=3';
-import { SettingsEditor, valueText } from './settings-editor.js?v=5';
+import { SettingsEditor, valueText } from './settings-editor.js?v=6';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 import { horizon } from './horizon.js?v=1';
@@ -143,7 +143,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=111'), import('./charts.js?v=117'), import('./realdev.js?v=135'), import('./emu-driver.js?v=55'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=112'), import('./charts.js?v=117'), import('./realdev.js?v=136'), import('./emu-driver.js?v=56'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -307,10 +307,13 @@ class Component extends DcLite {
       el.addEventListener('change', async (e) => {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
+        const came = fromBytes(new Uint8Array(await file.arrayBuffer())).text.replace(/^\ufeff/, '');
+        // A clock keeps what it has learned about its own crystals: the file may be from another clock.
+        const text = this.cfgEd === this.appCfg ? came : withModelOf(came, this.cfgEd.text);
         // The list shows its whole difference. Nothing is sent yet.
-        this.cfgEd.edit(fromBytes(new Uint8Array(await file.arrayBuffer())).text.replace(/^\ufeff/, ''));
+        this.cfgEd.edit(text);
         e.target.value = '';                         // the same file can be picked again
-        this.fillCfgEditor(); this.setState({ cfgSaid: '' });
+        this.fillCfgEditor(); this.setState({ cfgSaid: text === came ? '' : 'The clock keeps its own temperature model.' });
       });
       return;
     }
@@ -367,7 +370,8 @@ class Component extends DcLite {
     if (part == null) return;
     this._mq = now; this.marqOff = (this.marqOff || 0) + 1;
     if (this.emu) this.emu.configLine('text = ' + part);
-    if (this.appMode() === 'connected' && this.realdev) this.realdev.send('text = ' + part);
+    // A clock that is just back gets nothing: the text may be one that was typed while the app waited.
+    if (this.appMode() === 'connected' && !this._connecting && this.realdev) this.realdev.send('text = ' + part);
   }
   // A clock keeps the last line that it got. When the app goes, a text that scrolled is there from its start.
   endScroll() {
@@ -493,7 +497,7 @@ class Component extends DcLite {
     const S = this.session && this.session.S;
     if (!S || on === !!this.state.sim || (on && S.real)) return;
     if (this._reviewing) this.exitReview();  // REVIEW has S: give it back first
-    if (on && (this.cfgEd !== this.appCfg || this._connecting)) this.stopWaiting();
+    if (on && (this.cfgEd !== this.appCfg || this._connecting || this.state.linkLost)) this.stopWaiting();
     this.setState({ sim: on });
     this._emuLast = performance.now();       // resume the emulator cleanly (no dt spike from the pause)
     if (on) {
@@ -752,6 +756,7 @@ class Component extends DcLite {
   // after a lost connection, so edits stay.
   editClock(again) {
     clearTimeout(this._brTimer);                       // a slider that moved just before is not for this clock
+    if (!again) this._dsAuto.clear();                  // and AUTO was for the one before
     let ed = this.cfgEd;
     if (again && ed !== this.appCfg) ed.unread();
     else (ed = new SettingsEditor()).load(DEFAULT_CONFIG, 'unread');
@@ -1906,7 +1911,7 @@ class Component extends DcLite {
   dsAuto(src) { return this.appMode() === 'connected' ? this._dsAuto.has(src.id) : !!src.autoPush; }
   toggleDsAuto(src) {
     const on = !this.dsAuto(src);
-    if (on) this._dsAuto.add(src.id); else this._dsAuto.delete(src.id);
+    if (on && this.appMode() === 'connected') this._dsAuto.add(src.id); else this._dsAuto.delete(src.id);
     this.setState({ dataSources: this.state.dataSources.map((s) => (s.id === src.id ? { ...s, autoPush: on } : s)) }, () => this.saveDataSources());
     if (on) this.pushDataSource(src);
   }
@@ -2976,7 +2981,8 @@ class Component extends DcLite {
   clockLost() {
     if (this._left) return;
     this._tries = 0;
-    if (this.state.linkLost !== 'lost') this._shown = this.onDisplay();
+    // A try that breaks off before the clock has said who it is leaves what the display showed at the loss.
+    if (this.state.linkLost !== 'lost' && !this._connecting) this._shown = this.onDisplay();
     this.setState({ linkLost: 'lost' });
     this.goHome();
     this.retryLater();
@@ -3030,6 +3036,7 @@ class Component extends DcLite {
     this._connecting = true;
     try {
       await this.realdev.connect({ quiet });
+      clearTimeout(this._brTimer);            // a slider that moved just before was for the page
       this.restoreSkyHistory();               // before the first line: a history that has begun is not filled
       clearTimeout(this._retry);
       const back = this.state.linkLost === 'lost';
@@ -3044,7 +3051,8 @@ class Component extends DcLite {
     } catch (e) {
       if (quiet || (e && e.left)) return;   // the clock is not back yet, or nobody waits for it any more
       if (this.session) this.session.log('rx', 'ERR: ' + ((e && e.message) || 'connect cancelled'), true);
-      if (e && e.noClock) { this._tries = 0; this.setState({ linkLost: 'none' }); this.retryLater(); }   // pccd runs: wait for the clock
+      // pccd runs: wait for the clock. A visit that was lost is still that: the clock may have run on.
+      if (e && e.noClock) { this._tries = 0; this.setState({ linkLost: this.state.linkLost === 'lost' ? 'lost' : 'none' }); this.retryLater(); }
       this.setState({});
     } finally { this._connecting = false; }
   }

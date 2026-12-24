@@ -2,7 +2,7 @@
 process.env.TZ = 'Europe/London';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { run, second, setTime, startApp } from './app.mjs';
+import { inside, run, second, setTime, startApp } from './app.mjs';
 import { control, pressOn } from './markup.mjs';
 import { tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
@@ -124,6 +124,61 @@ test('a try that breaks off before the first pulse does not end the visit', asyn
     await until(() => app.state.linkLost === 'lost', 'gone again');
     await back(app);
     assert.deepEqual([list(app), app.state.colon], [[['colon_mode', 'solid', 'save']], 'solid'], 'the clock has it still');
+});
+
+const LONG = 'THIS TEXT IS LONG ENOUGH TO SCROLL';
+test('a text that was typed while the app waits is not what the clock showed, after a try that broke off', async () => {
+    const app = await start();
+    app.bridge.drop();
+    say(app, LONG);
+    await until(() => app.session.S.real, 'connected, and the clock has said nothing yet');
+    app.bridge.drop();
+    await until(() => app.state.linkLost === 'lost', 'gone again');
+    sent(app);
+    await back(app);
+    await tick(1200);                                // a text that scrolls sends a part about three times a second
+    assert.deepEqual([app.state.mode, /^\d{4}-/.test(face(app)), sent(app)], ['time', true, []]);
+});
+test('a long text that was typed while the app waits does not scroll on the clock that is back', async () => {
+    const app = await start();
+    app.bridge.drop();
+    say(app, LONG);
+    assert.deepEqual(sent(app), []);
+    let i = 0, t = Math.floor(Date.now() / 1000);    // back without a fix: the app waits for a pulse, up to three seconds
+    await until(() => { if (i++ % 20 === 0) for (const l of second(t++, { fix: false })) app.bridge.line(l); return app.appMode() === 'connected' && !app._connecting; }, 'the app is with the clock again');
+    assert.deepEqual(sent(app), []);
+});
+test('a brightness that was set just before the clock is back does not go to it', async () => {
+    const app = await start();
+    app.bridge.drop();
+    app.devBright(0.4);                              // the slider rests for 200 ms before it sends
+    const tried = app.keepConnected();               // the clock is back in that moment, and has sent no pulse yet
+    await tick(600);
+    assert.deepEqual([app.appMode(), !!app._connecting, sent(app)], ['connected', true, []]);
+    await tried;
+});
+test('TRY NOW while pccd has no port yet: the visit goes on when the clock is back', async () => {
+    const app = await start();
+    say(app, 'HELLO'); sent(app);
+    app.bridge.plugged = false; app.bridge.drop();
+    await app.rv().onConnectReal();
+    assert.equal(app.state.linkLost, 'lost');
+    app.bridge.plugged = true;
+    await back(app);
+    assert.deepEqual([app.state.mode, face(app)], ['text', 'HELLO']);
+    sent(app); app.rv().onDisconnect(); await tick(30);
+    assert.deepEqual(sent(app).filter((l) => /text/i.test(l)), ['mode_text = disabled'], 'DISCONNECT takes the text back');
+});
+test('CONNECT DEVICE without a clock, then a simulation: after it the page connects by itself as always', async () => {
+    const app = inside(await startApp({ files, clock: false }));
+    await app.rv().onConnectReal();
+    assert.equal(app.state.linkLost, 'none');
+    app.rv().onConnect(); app.frame(500);            // SIMULATE
+    assert.deepEqual([app.appMode(), app.state.linkLost], ['simulation', null]);
+    app.rv().onConnect();                            // STOP SIMULATION
+    app.bridge.plugged = true;
+    await app.askPccd();                             // its regular question
+    await until(() => app.appMode() === 'connected', 'the page of pccd connects by itself');
 });
 
 test('the clock comes back without GPS: the app waits three seconds for a pulse, and no longer', async (t) => {
