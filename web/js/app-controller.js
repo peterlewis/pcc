@@ -18,6 +18,8 @@ import { SettingsEditor, valueText } from './settings-editor.js?v=4';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 import { horizon } from './horizon.js?v=1';
+import * as DL from './datalink/transmission.js?v=1';
+import { decodeWatch } from './datalink/datalink-decode.mjs?v=1';
 
 // config.txt is the single source of truth: the clock-behaviour defaults (enabled modes, colon,
 // astro dwell, …) are DERIVED from the canonical golden config, not hand-written here. See
@@ -55,6 +57,7 @@ class Component extends DcLite {
     phase: 'boot', entryVisible: true, docked: false, drawerOpen: false, hdrPose: 'open',
     facePose: (typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.facePose')) || 'flat',
     section: 'display', theme: 'dark',
+    watch: DL.START, flashed: null,           // DATALINK: what goes to the watch; how many of its bytes the light has shown
     mode: 'time',
     brightness: 0.85,
     // What a config.txt decides (modes, colon, zone, tolerances, brightness curve ...) comes from one, here the
@@ -235,10 +238,7 @@ class Component extends DcLite {
     Object.values(this.faces).forEach((f) => f && f.destroy && f.destroy());
   }
 
-  // 'weather' retired from the routable sections while the feature is rebuilt (COMING SOON pill on
-  // the FACE-room accessory keeps the promise visible); a stale saved section falls back to display.
-  // 'datalink' hidden for now — early days on the feature; flip DATALINK_SHOW to bring the room back
-  // (modules, tests and room wiring all stay intact).
+  // DATALINK is not on the page yet: its light is a preview that no watch can read. DATALINK_SHOW brings the room in.
   get DATALINK_SHOW() { return false; }
   get SECTIONS() {
     const s = ['connect', 'devmodes', 'devbright', 'devconfig', 'devadvanced', 'devupdates', 'display', 'satellites', 'signal', 'position', 'timing', 'ground', 'archive', 'monitor', 'export'];
@@ -1674,6 +1674,7 @@ class Component extends DcLite {
     else if (s === 'archive') { this.fetchArchive(); this.drawChart('archSky'); }
     else if (s === 'timing') { this.drawChart('phase'); this.drawChart('stair'); this.drawChart('ppmtemp'); this.drawChart('adev'); this.spSyncSource(); this.drawChart('signalPath'); this.spKick(); this.fetchArchive(); this.drawChart('archOffset'); this.drawChart('archAux'); }
     else if (s === 'export') { this.readRecorder(); this.drawChart('reviewCanvas'); }
+    else if (s === 'datalink') this.drawChart('light');
     else if (s === 'ground') {
       if (this.state.groundProj === 'flat') this.drawChart('map');
       else if (!this.state.globeRotate) this.drawChart('globe');   // rotating globe repaints on its own driver
@@ -1694,6 +1695,7 @@ class Component extends DcLite {
     const T = this.tok(el), S = this.session.S, CH = this.CH, st = this.state;
     const nowMs = this.viewNowMs(), nowS = Math.floor(nowMs / 1000);   // the playhead while REVIEWING
     const known = this.placeShown().lat != null;                       // a clock without a fix: its place is not
+    if (name === 'light') return st.flashed == null ? CH.drawNothing(el, T, 'DARK') : undefined;      // else startFlash() paints it
     if (name === 'dacCurve') return CH.drawDacCurve(el, T, st.dacCurve, this._dacDrag, {
       presets: Object.values(this.DAC_PRESETS).map((p) => p.map(([adc, dac]) => ({ adc, dac }))),
       interp: true, live: this.dacLive(),
@@ -2167,7 +2169,7 @@ class Component extends DcLite {
     this.setState({ section: sec }, () => { const tab = this.els.tabs && this.els.tabs.querySelector('[aria-current="page"]'); if (tab && tab.scrollIntoView) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); this.drawCharts(); });
     localStorage.setItem('pccweb.section', sec);
     if (this.els.main) this.els.main.scrollTop = 0;
-    if (sec === 'datalink') this.mountDatalink();                          // lazy-mount the watch-programming UI
+    if (sec !== 'datalink') this.endFlash();
     // Entering TIMING with a live clock: request the σ_y(τ) ladder now (dump-on-request) so the ADEV
     // chart fills at once instead of waiting up to a full poll interval.
     if (sec === 'timing') {
@@ -2235,14 +2237,6 @@ class Component extends DcLite {
     }
   }
 
-  // Lazily import + mount the Datalink room (self-contained; builds its own DOM in the refDatalink node).
-  mountDatalink() {
-    if (this._dlMounted) return;
-    const host = this.els.datalink;   // populated once the section's sc-if renders the mount div
-    if (!host) { setTimeout(() => this.mountDatalink(), 60); return; }
-    this._dlMounted = true;
-    import('./datalink/datalink-ui.js?v=5').then((m) => m.mountDatalink(host));
-  }
   // The redesign collapses the ten sections into four rooms; each room routes to one or more
   // existing sections, surfaced as a sub-tab bar. Content is unchanged — this is IA only.
   get ROOMS() {
@@ -2654,7 +2648,7 @@ class Component extends DcLite {
     const v = Object.assign({},
       this.rvShell(), this.rvDisplay(), this.rvConnect(), this.rvModes(), this.rvBright(), this.rvConfig(), this.rvAdvanced(), this.rvSats(),
       this.rvSignal(), this.rvPosition(), this.rvTiming(), this.rvGlobe(),
-      this.rvMonitor(), this.rvExport(), this.rvFirmware(), this.rvArchive(), this.rvSignalPath());
+      this.rvMonitor(), this.rvExport(), this.rvFirmware(), this.rvArchive(), this.rvSignalPath(), this.rvDatalink());
     v.rack = this.rackOf(this.roomOf(this.state.section), v);
     v.rackOn = v.rack.length > 0;
     return v;
@@ -2812,7 +2806,7 @@ class Component extends DcLite {
     out.dlShow = this.DATALINK_SHOW;        // hidden while the feature is young
     if (!this.DATALINK_SHOW) out.sec_datalink = false;
     for (const sec of this.SECTIONS) { out['go_' + sec] = () => this.go(sec); out['sec_' + sec] = st.section === sec; }
-    for (const r of ['Tabs', 'StatusMenu', 'StatusBtn', 'MonitorBtn', 'EntryBg', 'FoldStage', 'TimeHalf', 'DateHalf', 'LinkWrap', 'LinkPlate', 'PinTop', 'PinBot', 'EntryTime', 'EntryDate', 'Hint', 'EntryCap', 'FloorShadow', 'DockSlot', 'HdrDate', 'HdrTime', 'Main', 'Drawer', 'DispWrap', 'DispBar', 'DispDateHalf', 'DispTimeHalf', 'DispDate', 'DispTime', 'DispLink', 'DispPinA', 'DispPinB', 'GammaCurve', 'TextInput', 'CdInput', 'LatIn', 'LonIn', 'EmuLat', 'EmuLon', 'CfgFile', 'Sky', 'Cn0elev', 'Cn0time', 'PosScatter', 'Dop', 'Cont', 'Phase', 'Stair', 'Ppmtemp', 'Adev', 'Globe', 'Map', 'MonLog', 'MonFilter', 'Cmd', 'ReviewCanvas', 'Datalink', 'Tol1In', 'Tol10In', 'Tol100In', 'DacPresetName']) {
+    for (const r of ['Tabs', 'StatusMenu', 'StatusBtn', 'MonitorBtn', 'EntryBg', 'FoldStage', 'TimeHalf', 'DateHalf', 'LinkWrap', 'LinkPlate', 'PinTop', 'PinBot', 'EntryTime', 'EntryDate', 'Hint', 'EntryCap', 'FloorShadow', 'DockSlot', 'HdrDate', 'HdrTime', 'Main', 'Drawer', 'DispWrap', 'DispBar', 'DispDateHalf', 'DispTimeHalf', 'DispDate', 'DispTime', 'DispLink', 'DispPinA', 'DispPinB', 'GammaCurve', 'TextInput', 'CdInput', 'LatIn', 'LonIn', 'EmuLat', 'EmuLon', 'CfgFile', 'Sky', 'Cn0elev', 'Cn0time', 'PosScatter', 'Dop', 'Cont', 'Phase', 'Stair', 'Ppmtemp', 'Adev', 'Globe', 'Map', 'MonLog', 'MonFilter', 'Cmd', 'ReviewCanvas', 'Light', 'Tol1In', 'Tol10In', 'Tol100In', 'DacPresetName']) {
       out['ref' + r] = this.ref(r[0].toLowerCase() + r.slice(1));
     }
     return out;
@@ -3832,6 +3826,41 @@ class Component extends DcLite {
   // Repaint whichever GROUND TRACK projection is live (the other canvas is unmounted; its draw
   // no-ops on the zero-size guard, so calling both would be harmless — this just names the intent).
   drawGround() { this.drawChart(this.state.groundProj === 'flat' ? 'map' : 'globe'); }
+  // DATALINK: sets a Timex Datalink watch. The page shows the bytes, what the watch makes of them, and their light.
+  watchPackets() {
+    const at = this.emu ? this.emu.state().now * 1000 : Date.now();
+    return DL.packets(this.state.watch, new Date(at + this.zoneNow(at).offset * 1000));
+  }
+  rvDatalink() {
+    const st = this.state, w = st.watch, list = this.DATALINK_SHOW && st.section === 'datalink' ? this.watchPackets() : [], bytes = list.flat();
+    const set = (patch) => () => this.setState({ watch: { ...this.state.watch, ...patch } }), turn = (k) => () => set({ [k]: !this.state.watch[k] })(), typed = (k) => (e) => set({ [k]: e.target.value })();
+    const { time: t, alarms: [a], sound: s } = decodeWatch(bytes), two = (n) => String(n).padStart(2, '0'), onOff = (b) => (b ? 'on' : 'off'), row = (k, v) => ({ k, v: v || 'not sent', st: v ? '' : 'absent' });
+    const sending = st.flashed != null, minutes = Math.round(bytes.length * 16 * DL.EVERY / 60000);
+    return {
+      ...Object.fromEntries(Object.entries(w).map(([k, v]) => ['dl_' + k, v])), dlH12: !w.h24, dlNoTime: !w.time, dlNoAlarm: !w.alarm, dlNoSounds: !w.sounds,
+      onDlTime: turn('time'), onDlH12: set({ h24: false }), onDlH24: set({ h24: true }), onDlDate: typed('date'), onDlZone: typed('zone'),
+      onDlAlarm: turn('alarm'), onDlAt: (e) => { if (e.target.value) typed('at')(e); }, onDlLabel: typed('label'), onDlAudible: turn('audible'), onDlSounds: turn('sounds'), onDlChime: turn('chime'), onDlBeep: turn('beep'),
+      dlStored: [row('Time', t && `${two(t.hour)}:${two(t.min)}:${two(t.sec)}, ${t.is24h ? '24 h' : '12 h'}`), row('Date', t && `${t.year}-${two(t.month)}-${two(t.day)}`), row('Zone', t && t.name.toUpperCase()),
+        row('Alarm', a && `${two(a.hour)}:${two(a.min)} ${a.message.toUpperCase()}${a.audible ? '' : ', silent'}`), row('Hourly chime', s && onOff(s.hourlyChime)), row('Button beep', s && onOff(s.buttonBeep))],
+      dlSize: many(bytes.length, 'byte'), dlBytes: list.map(DL.line).join('\n'), dlTakes: `Timex's own adapter takes ${num(DL.seconds(list), 0)} s for them.`,
+      dlMax: bytes.length || 1, dlSent: st.flashed || 0, dlFlashSays: sending ? `${st.flashed} of ${many(bytes.length, 'byte')}` : 'Off', dlFlashSt: sending ? 'live' : '',
+      dlFlashName: sending ? 'Stop' : 'Show the flashes', onDlFlash: () => (this._stopFlash ? this.endFlash() : this.startFlash()),
+      dlFlashNote: `The panel flashes fast, for about ${many(minutes, 'minute')}. This is a preview: a watch cannot read it from a screen.`,
+    };
+  }
+  startFlash() {
+    const el = this.els.light, paint = (on) => { const c = el && el.getContext('2d'); if (c) { c.fillStyle = on ? '#fff' : '#000'; c.fillRect(0, 0, el.width, el.height); } };
+    this._stopFlash = DL.flash(this.watchPackets().flat(), { on: paint, sent: (n) => this.setState({ flashed: n }), done: () => this.endFlash() });
+    if (navigator.wakeLock) navigator.wakeLock.request('screen').then((lock) => { if (this._stopFlash) this._awake = lock; else lock.release(); }, () => {});
+    this.setState({ flashed: 0 });
+  }
+  endFlash() {
+    if (!this._stopFlash) return;
+    this._stopFlash(); this._stopFlash = null;
+    if (this._awake) { this._awake.release(); this._awake = null; }
+    this.setState({ flashed: null }, () => this.drawCharts());
+  }
+
   rvArchive() {
     const hi = this.state.bridgeInfo && this.state.bridgeInfo.history, range = this.state.archRange || '24h';
     const lg = !hi && this._archLog, logOn = !!(lg && lg.days > 0), tl = this.telemetryLog;      // archLog is null until the log was read once

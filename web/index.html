@@ -753,11 +753,60 @@
           </div>
         </sc-if>
         <sc-if value="{{sec_datalink}}" hint-placeholder-val="{{false}}">
-          <div ref="{{refDatalink}}"></div>
+          <div class="room" data-screen-label="Datalink">
+            <div class="split">
+              <div class="stack">
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">For the watch</h2></div>
+                  <div class="mod__body">
+                    <div class="group" role="group" aria-label="Time">
+                      <button class="switch" role="switch" aria-checked="{{dl_time}}" onClick="{{onDlTime}}">Set the time</button>
+                      <div class="line">
+                        <div class="seg" role="group" aria-label="Hours"><button class="seg__btn" aria-pressed="{{dlH12}}" disabled="{{dlNoTime}}" onClick="{{onDlH12}}">12 h</button><button class="seg__btn" aria-pressed="{{dl_h24}}" disabled="{{dlNoTime}}" onClick="{{onDlH24}}">24 h</button></div>
+                        <label class="fld">Date<select class="inp" value="{{dl_date}}" disabled="{{dlNoTime}}" onChange="{{onDlDate}}"><option value="%y.%m.%d">Y.M.D</option><option value="%y-%m-%d">Y-M-D</option><option value="%_d.%m.%y">D.M.Y</option><option value="%_d-%m-%y">D-M-Y</option><option value="%_m.%d.%y">M.D.Y</option><option value="%_m-%d-%y">M-D-Y</option></select></label>
+                        <label class="fld">Zone<input class="inp inp--1" type="text" maxlength="3" placeholder="TZ1" value="{{dl_zone}}" disabled="{{dlNoTime}}" onInput="{{onDlZone}}"></label>
+                      </div>
+                    </div>
+                    <div class="group" role="group" aria-label="Alarm">
+                      <button class="switch" role="switch" aria-checked="{{dl_alarm}}" onClick="{{onDlAlarm}}">Set an alarm</button>
+                      <div class="line">
+                        <label class="fld">At<input class="inp" type="time" value="{{dl_at}}" disabled="{{dlNoAlarm}}" onInput="{{onDlAt}}"></label>
+                        <label class="fld">Label<input class="inp inp--1" type="text" maxlength="8" value="{{dl_label}}" disabled="{{dlNoAlarm}}" onInput="{{onDlLabel}}"></label>
+                        <button class="switch" role="switch" aria-checked="{{dl_audible}}" disabled="{{dlNoAlarm}}" onClick="{{onDlAudible}}">It sounds</button>
+                      </div>
+                    </div>
+                    <div class="group" role="group" aria-label="Sounds">
+                      <button class="switch" role="switch" aria-checked="{{dl_sounds}}" onClick="{{onDlSounds}}">Set the sounds</button>
+                      <div class="line">
+                        <button class="switch" role="switch" aria-checked="{{dl_chime}}" disabled="{{dlNoSounds}}" onClick="{{onDlChime}}">Hourly chime</button>
+                        <button class="switch" role="switch" aria-checked="{{dl_beep}}" disabled="{{dlNoSounds}}" onClick="{{onDlBeep}}">Button beep</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mod__foot"><p class="legend">For a Timex Datalink 150. The time is the one on FACE.</p></div>
+                </section>
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">What is sent</h2><span class="mod__stat">{{dlSize}}</span></div>
+                  <div class="mod__body"><pre class="code" tabindex="0" aria-label="The bytes">{{dlBytes}}</pre></div>
+                  <div class="mod__foot"><p class="legend">{{dlTakes}}</p></div>
+                </section>
+              </div>
+              <div class="stack">
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">What the watch stores</h2></div>
+                  <dl class="rows"><sc-for list="{{dlStored}}" as="r" hint-placeholder-count="6"><div class="row"><dt class="row__k">{{r.k}}</dt><dd class="row__v" data-state="{{r.st}}">{{r.v}}</dd></div></sc-for></dl>
+                  <div class="mod__foot"><p class="legend">Read back from the bytes.</p></div>
+                </section>
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Flashes</h2><span class="mod__stat" role="status" data-state="{{dlFlashSt}}">{{dlFlashSays}}</span></div>
+                  <figure class="plot" data-theme="dark"><canvas ref="{{refLight}}" role="img" aria-label="The panel that flashes"></canvas></figure>
+                  <div class="mod__body"><progress class="bar" max="{{dlMax}}" value="{{dlSent}}" aria-label="Sent"></progress><div class="line"><button class="btn btn--primary" onClick="{{onDlFlash}}">{{dlFlashName}}</button></div></div>
+                  <div class="mod__foot"><p class="legend">{{dlFlashNote}}</p></div>
+                </section>
+              </div>
+            </div>
+          </div>
         </sc-if>
-
-        <!-- @@PANELS -->
-
         </div>
       </main>
 

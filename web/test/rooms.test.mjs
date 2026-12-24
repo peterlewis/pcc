@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { inside, startApp, withClock, withSim } from './app.mjs';
 import { all, has, name, one, show, words } from './markup.mjs';
 
-const MOVED = ['display', 'satellites', 'signal', 'position', 'ground', 'archive', 'export', 'timing', 'connect', 'devmodes', 'devbright', 'devconfig', 'devadvanced', 'devupdates'];
+const MOVED = ['display', 'satellites', 'signal', 'position', 'ground', 'archive', 'export', 'timing', 'connect', 'devmodes', 'devbright', 'devconfig', 'devadvanced', 'devupdates', 'datalink'];
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8'), page = read('index.html');
 const kit = new Set([...read('css/pcc-components.css').replace(/\/\*[\s\S]*?\*\/|\{[^{}]*\}/g, ' ').matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
@@ -29,6 +29,7 @@ for (const room of MOVED) test(`${room}: made of the kit's parts`, () => {
 const STATES = ['', 'live', 'sim', 'warn', 'stale', 'absent', 'alert', 'rec'];
 /// Every moved room as the app shows it now.
 function look(app, state) {
+    Object.defineProperty(app, 'DATALINK_SHOW', { get: () => true });      // not on the page yet
     for (const room of MOVED) {
         app.go(room);
         const box = one(show(app), '.page'), at = `${room}, ${state}`;

@@ -247,7 +247,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .brand__1 { font:700 var(--fs-2)/var(--lh-1) var(--mono); color:var(--txt-hi); white-space:nowrap; }
 .brand__2 { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-3); }
 
-.rail { flex:none; display:flex; flex-direction:column; width:var(--w-rail); padding:var(--sp-4) 0; background:var(--panel); border-right:1px solid var(--line); overflow-y:auto; }
+.rail { flex:none; display:flex; flex-direction:column; width:var(--w-rail); padding:var(--sp-4) 0; background:var(--panel); border-right:1px solid var(--line); overflow:hidden auto; }
 .nav { flex:none; position:relative; display:flex; align-items:center; gap:var(--sp-4); padding:var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-5); background:transparent; border:0; color:var(--txt2); font:400 var(--fs-2)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-align:left; cursor:pointer; transition:color var(--t-2); }
 .nav svg { flex:none; width:var(--sp-4); height:var(--sp-4); }
 .nav .lamp { margin-left:auto; }
