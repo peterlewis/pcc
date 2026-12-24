@@ -463,15 +463,33 @@ static double reg_mono_frame=0;                 // running unwrapped 11-bit fram
 static int    reg_have_prev=0; static unsigned reg_prev_raw=0; static double reg_prev_epoch=0;
 static double reg_rate=1000.0;                  // frames/sec estimate, for wrap disambiguation
 static double reg_dsum=0, reg_dsq=0; static long reg_dn=0;   // macOS validation: reg-vs-IOKit delta
-static void reg_reset(void){ reg_n=0; reg_idx=0; reg_have_prev=0; reg_mono_frame=0; reg_rate=1000.0; }
+#define REG_LATE 50          // ms from the line: a message read that late (pccd was held) is no point of it
+#define REG_LOST 30          // so many in a row: the line itself no longer holds, and is learned again
+#define REG_NEAR 600         // s after the newest point: further ahead than that the line cannot say where a frame is
+static int    reg_late=0;
+static void reg_reset(void){ reg_n=0; reg_idx=0; reg_late=0; reg_have_prev=0; reg_mono_frame=0; reg_rate=1000.0; }
+// The line through the points: *at is where frame `x` is on the computer's clock (mono-ns), *per the ns a frame
+// takes (~1e6). Frames are counted from `x` and times from the newest point, so the sums stay small. Counted from
+// the opening of the port and the start of the computer they lost their last digits: a tenth of a millisecond
+// after 30 days, more than ten milliseconds after 100. 0 when the points make no line.
+static int reg_line(double x, double *at, double *per){
+  if (reg_n < 2) return 0;
+  double t0=reg_tarr[(reg_idx+REG_WIN-1)%REG_WIN], Sx=0,Sy=0,Sxx=0,Sxy=0;
+  for (int i=0;i<reg_n;i++){ double f=reg_frame[i]-x,t=reg_tarr[i]-t0; Sx+=f; Sy+=t; Sxx+=f*f; Sxy+=f*t; }
+  double den = (double)reg_n*Sxx - Sx*Sx;
+  if (den <= 0) return 0;
+  *per = ((double)reg_n*Sxy - Sx*Sy)/den; *at = t0 + (Sy - *per*Sx)/reg_n;
+  return 1;
+}
 // Feed one PPS sample; return the reconstructed PPS host-mono-ns, or NAN until REG_MIN history.
 static double reg_pps_mono(unsigned sof_raw, uint32_t dwt_pps, uint32_t dwt_sof,
                            double epoch, double t_arr_mono, double f_dwt){
-  if (!reg_have_prev){ reg_mono_frame = sof_raw; reg_have_prev = 1; }
-  else {
+  double egap = epoch - reg_prev_epoch, at, per;
+  if (!reg_have_prev || egap >= 3600){                        // an hour without a pulse: too long to count the frames across, so the line is learned again
+    reg_n=0; reg_idx=0; reg_late=0; reg_mono_frame = sof_raw; reg_have_prev = 1;
+  } else {
     long dr = (long)((sof_raw - reg_prev_raw) & 0x7FF);       // 0..2047 low-side delta
-    double egap = epoch - reg_prev_epoch;
-    if (egap > 0.5 && egap < 3600){                           // place multi-second holes via epoch
+    if (egap > 0.5){                                          // place multi-second holes via epoch
       double k = (egap*reg_rate - (double)dr)/2048.0;         // wraps the &0x7FF mask hid
       dr += 2048L * (long)(k + (k>=0?0.5:-0.5));
       if (dr < 0) dr = (long)((sof_raw - reg_prev_raw) & 0x7FF);
@@ -479,18 +497,22 @@ static double reg_pps_mono(unsigned sof_raw, uint32_t dwt_pps, uint32_t dwt_sof,
     reg_mono_frame += (double)dr;
   }
   reg_prev_raw = sof_raw; reg_prev_epoch = epoch;
+  double edge = (double)(int32_t)(dwt_pps-dwt_sof)/f_dwt*1e9; // from this SOF to the pulse
+  // When pccd was held for some seconds (a slow disk, a stopped process), it reads the messages of that time all
+  // at once. As points they would bend the line for as long as they stay in it, five minutes, and every pulse
+  // would be placed wrong by up to a third of a second. The line says where this frame is; a message far from
+  // that is not made a point, and the pulse is placed by the line alone.
+  if (reg_n >= REG_MIN && reg_mono_frame-reg_frame[(reg_idx+REG_WIN-1)%REG_WIN] < REG_NEAR*1000.0
+      && reg_line(reg_mono_frame,&at,&per) && fabs(t_arr_mono-at) > REG_LATE*1e6){
+    if (++reg_late < REG_LOST) return at + edge;
+    reg_n=0; reg_idx=0;
+  }
+  reg_late=0;
   reg_frame[reg_idx]=reg_mono_frame; reg_tarr[reg_idx]=t_arr_mono;
   reg_idx=(reg_idx+1)%REG_WIN; if (reg_n<REG_WIN) reg_n++;
-  if (reg_n < REG_MIN) return NAN;
-  double Sx=0,Sy=0,Sxx=0,Sxy=0;
-  for (int i=0;i<reg_n;i++){ double f=reg_frame[i],t=reg_tarr[i]; Sx+=f; Sy+=t; Sxx+=f*f; Sxy+=f*t; }
-  double den = (double)reg_n*Sxx - Sx*Sx;
-  if (den <= 0) return NAN;
-  double b = ((double)reg_n*Sxy - Sx*Sy)/den;                 // ns per frame (~1e6)
-  double a = (Sy - b*Sx)/reg_n;
-  if (b > 0.5e6 && b < 2.0e6) reg_rate = 1e9/b;               // refine frames/sec from the slope
-  double sof_mono = a + b*reg_mono_frame;                     // host mono-ns of this SOF (+const bias)
-  return sof_mono + (double)(int32_t)(dwt_pps-dwt_sof)/f_dwt*1e9;
+  if (reg_n < REG_MIN || !reg_line(reg_mono_frame,&at,&per)) return NAN;
+  if (per > 0.5e6 && per < 2.0e6) reg_rate = 1e9/per;         // refine frames/sec from the slope
+  return at + edge;                                           // host mono-ns of this SOF (+const bias), then on to the pulse
 }
 
 // ---- sample prefilter -----------------------------------------------------------------------------
@@ -549,6 +571,7 @@ static void pf_push(double wall, double off){
   }
   pf_ring[pf_idx]=off; pf_idx=(pf_idx+1)%PF_WIN; if (pf_cnt<PF_WIN) pf_cnt++;
   if (rejected) return;
+  if (pf_an && wall-pf_at[pf_an-1] > 2.5) pf_an=0;        // two pulses or more were left out: after a step of the computer's clock the group would mix both sides of it
   pf_at[pf_an]=wall; pf_ao[pf_an]=off; pf_an++;
   if (pf_an < PF_AGG) return;
   double o[PF_AGG]; memcpy(o,pf_ao,sizeof o);
@@ -1609,6 +1632,45 @@ static int self_test(void){
   for (int i=0;i<pt_n;i++)
     if (fabs(pt_off[i]-100e-6) > 3e-6){ fprintf(stderr,"prefilter FAIL: group %d mean %+.6fs (want ~+0.000100s)\n",i,pt_off[i]); fail=1; }
   pf_sink = NULL; pf_reset(); pf_rejects=0; pf_groups=0;
+  // The computer's clock is stepped, as chrony does when it is far out: 20 pulses 0.3 s out, then right.
+  // A group of 8 is from one side of the step.
+  pf_sink = pf_test_sink; pt_n=0;
+  for (int i=0;i<64;i++) pf_push((double)i, (i<20 ? 0.3 : -0.002) + (double)(i%5-2)*1e-6);
+  for (int i=0;i<pt_n;i++)
+    if (fabs(pt_off[i]-0.3) > 1e-4 && fabs(pt_off[i]+0.002) > 1e-4){ fprintf(stderr,"prefilter FAIL: group %d has pulses from before and after a step of the clock: %+.6fs\n",i,pt_off[i]); fail=1; }
+  if (pt_n<3){ fprintf(stderr,"prefilter FAIL: %d groups around a step of the clock (want 2 before it, and some after)\n",pt_n); fail=1; }
+  pf_sink = NULL; pf_reset(); pf_rejects=0; pf_groups=0;
+  // The regression that places a pulse where there is no frame clock (Linux). A pulse each second, at frame
+  // 1000*k; its message is read 2 ms later. What comes back is the pulse, with those 2 ms.
+  for (int c=0;c<3;c++){
+    double worst=0, base=5e12, jit = c ? 0.2e6 : 0; int from = c==2 ? 300 : 320, nan_after=0;
+    reg_reset();
+    if (c==0){ reg_have_prev=1; reg_prev_raw=0; reg_prev_epoch=1e9-1; reg_mono_frame=8.64e9-1000; base=8.64e15; }   // 100 days after the port was opened
+    for (int k=0;k<420;k++){
+      double sec = k + (c==2 && k>=300 ? 7200 : 0);              // c 2: two hours without a pulse, the port open
+      double pulse = base + sec*1e9, arr = pulse + 2e6 + (double)(k%5-2)*jit;
+      if (c==1 && k>=320 && k<330) arr = base + 330e9 + 2e6;      // c 1: pccd is held for 10 s, and reads ten messages at once
+      double got = reg_pps_mono((unsigned)((long long)(sec*1000) & 0x7FF), 0, 0, 1e9+sec, arr, 80e6);
+      if (k>=from && isnan(got)) nan_after++;
+      if (k>=from && !isnan(got) && fabs(got-pulse-2e6) > worst) worst = fabs(got-pulse-2e6);
+    }
+    static const char *what[] = { "100 days after the port was opened", "after pccd was held for 10 s", "after two hours without a pulse" };
+    static const double most[] = { 100, 0.5e6, 0.5e6 };       // ns; with the jitter of c 1 and 2 the line itself moves by some 0.1 ms
+    if (worst > most[c]){ fprintf(stderr,"regression FAIL: %s a pulse is placed %.0f ns out (at most %.0f)\n",what[c],worst,most[c]); fail=1; }
+    if (c==2 && nan_after!=REG_MIN-1){ fprintf(stderr,"regression FAIL: %s the line is learned again from %d pulses (want %d)\n",what[c],nan_after+1,REG_MIN); fail=1; }
+  }
+  // 40 pulses whose messages come a little sooner in the second half, so the line leans by a hair. Then 50 minutes
+  // without a pulse. That far ahead the line cannot say where a frame is: the next message is a point as always.
+  reg_reset();
+  { double worst=0;
+    for (int k=0;k<60;k++){
+      double sec = k + (k>=40 ? 3000 : 0), pulse = 5e12 + sec*1e9, arr = pulse + 2e6 + (k<20 ? 0.4e6 : k<40 ? -0.4e6 : 0);
+      double got = reg_pps_mono((unsigned)((long long)(sec*1000) & 0x7FF), 0, 0, 1e9+sec, arr, 80e6);
+      if (k>=40 && !isnan(got) && fabs(got-pulse-2e6) > worst) worst = fabs(got-pulse-2e6);
+    }
+    if (worst > 0.5e6){ fprintf(stderr,"regression FAIL: after 50 minutes without a pulse one is placed %.0f ns out (at most 500000)\n",worst); fail=1; }
+  }
+  reg_reset();
   // Flight-recorder readout over a temp day of ten minutes (T + S rows every 60 s): series=sats sends
   // the first S row of each 120 s bucket with its satellite list intact; series=sky still aggregates.
   char hdir[] = "/tmp/pccd-selftest-XXXXXX";
