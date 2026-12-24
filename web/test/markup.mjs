@@ -17,7 +17,7 @@ export function parse(html) {
             if (at.tagName !== close.toUpperCase()) throw new Error(`</${close}> closes <${at.tagName.toLowerCase()}>, line ${html.slice(0, m.index).split('\n').length}`);
             open.pop();
         } else if (tag) {
-            const el = h(tag, Object.fromEntries([...attrs.matchAll(/([\w:-]+)(?:="([^"]*)")?/g)].map((a) => [a[1], plain(a[2] ?? '')])));
+            const el = h(tag, Object.fromEntries([...attrs.matchAll(/([\w:-]+)(?:="([^"]*)")?/g)].map((a) => [a[1].toLowerCase(), plain(a[2] ?? '')])));
             at.appendChild(el);
             if (!self && !VOID.has(tag)) open.push(el);
         } else if (!all.startsWith('<!--')) at.appendChild(h('i', {}, plain(all)).firstChild);
@@ -59,11 +59,13 @@ export function name(el) {
 export { has };
 
 const CONTROLS = ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'A'];
-/// The page of this section.
+/// The modules of this section.
 export function room(app, section) { app.go(section); return one(show(app), '.room'); }
+/// All of its page: on FACE that is the clock too, and the readouts everywhere.
+export function page(app, section) { app.go(section); return one(show(app), '.page'); }
 /// Its control with this name.
 export function control(app, section, label) {
-    const found = all(room(app, section), (el) => CONTROLS.includes(el.tagName) && name(el) === label);
+    const found = all(page(app, section), (el) => CONTROLS.includes(el.tagName) && name(el) === label);
     if (found.length !== 1) throw new Error(`${section} has ${found.length} controls called "${label}"`);
     return found[0];
 }

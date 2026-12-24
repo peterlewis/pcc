@@ -154,256 +154,110 @@
         </sc-if>
         <div class="page">
         <h1 class="only-heard">{{pageName}}</h1>
+        <!-- FACE starts with the clock itself, alone on the page. Its size, its pose and its fold are the code's
+             (sizeDispBar, foldFacePose). Its small buttons on the edge of the upper board can be pressed too. -->
+        <sc-if value="{{sec_display}}" hint-placeholder-val="{{true}}">
+          <div class="face">
+            <div class="face__stage" ref="{{refDispWrap}}">
+              <div class="face__shadow" ref="{{refDispShadow}}"></div>
+              <div class="face__bar" ref="{{refDispBar}}" role="img" aria-label="{{faceSays}}">
+                <div class="pivot" ref="{{refDispFoldWrap}}">
+                  <div class="pivot" ref="{{refDispFoldInner}}">
+                    <div class="board" ref="{{refDispDateHalf}}"><canvas ref="{{refDispDate}}"></canvas></div>
+                  </div>
+                  <div class="hinge" ref="{{refDispLink}}"><span class="pin" ref="{{refDispPinA}}"></span><span class="pin" ref="{{refDispPinB}}"></span></div>
+                </div>
+                <div class="board" ref="{{refDispTimeHalf}}"><canvas ref="{{refDispTime}}"></canvas></div>
+              </div>
+            </div>
+            <div class="half">
+              <div class="stack">
+                <sc-if value="{{faceNow}}" hint-placeholder-val="{{true}}">
+                  <sc-if value="{{connNoteOn}}" hint-placeholder-val="{{true}}"><p class="note" data-state="{{connNoteSt}}">{{connNote}}</p></sc-if>
+                  <sc-if value="{{connReal}}" hint-placeholder-val="{{false}}"><p class="note">Live. What you change here goes to the clock.</p></sc-if>
+                  <sc-if value="{{connectOn}}" hint-placeholder-val="{{true}}">
+                    <div class="line">
+                      <button class="btn btn--primary" disabled="{{realDisabled}}" onClick="{{onConnectReal}}">{{connectName}}</button>
+                      <sc-if value="{{simBtnOn}}" hint-placeholder-val="{{true}}"><button class="btn" onClick="{{onConnect}}">{{simBtnLabel}}</button></sc-if>
+                    </div>
+                  </sc-if>
+                </sc-if>
+              </div>
+              <div class="stack">
+                <p class="note">{{btnNote}}</p>
+                <div class="line line--ends">
+                  <div class="line"><sc-for list="{{faceBtns}}" as="b" hint-placeholder-count="3"><button class="mbtn" aria-label="{{b.says}}" data-held="{{b.held}}" disabled="{{b.off}}" onPointerDown="{{b.down}}" onPointerUp="{{b.up}}" onPointerCancel="{{b.up}}" onKeyDown="{{b.keys}}" onKeyUp="{{b.keys}}" onBlur="{{b.up}}" onClick="{{b.click}}">{{b.k}}</button></sc-for></div>
+                  <div class="seg" role="group" aria-label="Pose of the clock"><sc-for list="{{poses}}" as="p" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{p.on}}" onClick="{{p.pick}}">{{p.name}}</button></sc-for></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </sc-if>
         <!-- The six readouts that the room answers for, in the same six places in every room (rackOf). -->
         <sc-if value="{{rackOn}}" hint-placeholder-val="{{true}}">
           <div class="rack" role="list" aria-label="Readouts" data-fresh="{{rkFresh}}"><sc-for list="{{rack}}" as="c"><div class="rack__cell" role="listitem" data-state="{{c.state}}"><div class="rack__k">{{c.k}}</div><div class="rack__v" data-size="{{c.size}}">{{c.v}}<span class="unit">{{c.u}}</span></div><div class="rack__s">{{c.s}}</div></div></sc-for></div>
         </sc-if>
         <sc-if value="{{sec_display}}" hint-placeholder-val="{{true}}">
-          <div data-screen-label="Display" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:flex;flex-direction:column;gap:14px;min-width:840px;max-width:1560px">
-            <sc-if value="{{standbyOn}}" hint-placeholder-val="{{false}}">
-              <section class="mod">
-                <div style="display:flex;align-items:center;gap:9px;height:27px;padding:0 11px;background:var(--strip);border-bottom:1px solid var(--line)">
-                  <span style="width:7px;height:7px;flex:none;background:var(--line2)"></span>
-                  <span style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.16em;color:var(--txt3)">{{standbyTitle}}</span>
-                </div>
-                <div style="padding:18px 16px;display:flex;flex-direction:column;gap:15px">
-                  <div style="font-family:var(--sans);font-size:var(--fs-lead);color:var(--txt);line-height:1.55;max-width:600px">Showing this computer's system time.</div>
-                  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-                    <button onClick="{{onStandbyConnect}}" style="display:inline-flex;align-items:center;gap:9px;font-family:var(--mono);font-size:var(--fs-data-sm);font-weight:700;letter-spacing:.06em;color:var(--led);background:var(--led-fill);border:1px solid var(--led);border-radius:var(--r-1);padding:12px 20px;cursor:pointer" style-hover="background:rgba(255,59,46,.16)">
-                      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="1.5" width="9" height="11" rx="1.2"></rect><path d="M5 4.5h4M5 7h4M7 9.7v.01"></path></svg>
-                      CONNECT YOUR PRECISION CLOCK
-                    </button>
-                    <button onClick="{{onStandbyExplore}}" style="font-family:var(--mono);font-size:var(--fs-data-sm);letter-spacing:.06em;color:var(--txt);background:var(--well);border:1px solid var(--line2);border-radius:var(--r-1);padding:12px 18px;cursor:pointer" style-hover="border-color:var(--txt3)">EXPLORE WITH A SIMULATION</button>
-                    <span style="flex:1;min-width:20px"></span>
-                    <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);max-width:210px;line-height:1.5;text-align:right">{{standbySerialNote}}</span>
-                  </div>
-                </div>
-              </section>
-            </sc-if>
+          <div class="room" data-screen-label="Face">
             <section class="mod">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:var(--pad-panel-y) var(--pad-panel-x) 0">
-                <span class="lbl">01 · {{faceRoomCap}}</span>
-                <span class="spacer"></span>
-                <div style="display:flex;align-items:center;gap:8px" title="FLAT = one 20-digit line · STACKED = date over time"><span class="lbl lbl--nano">POSE</span><div class="seg"><button onClick="{{onPoseFlat}}" style="{{ssPoseFlat}}">FLAT</button><button onClick="{{onPoseStack}}" style="{{ssPoseStack}}">STACKED</button></div></div>
-                <!-- FULL FACE / SHOWCASE / REPLAY FOLD buttons disabled 2026-07-22 (handlers retained, dormant):
-                     - FULL FACE is broken: the dim mask renders OVER the clock and the flying hero clips
-                       instead of scaling to fit the viewport. Principle when revived: ALWAYS show the WHOLE clock.
-                     - SHOWCASE removed at user request (not wanted on this surface).
-                     - REPLAY FOLD is broken (replay of the opening fold).
-                     Re-enable by restoring the three button elements; handlers onFullFace / onShowcase / onReplay
-                     and the FULL FACE overlay below still exist. -->
-                <sc-if value="{{hwCalShow}}" hint-placeholder-val="{{false}}">
-                  <button onClick="{{onHwCalibrate}}" style="{{hwCalBtnStyle}}">{{hwCalBtnLabel}}</button>
-                </sc-if>
-              </div>
-              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px var(--pad-panel-x) 0">
-                <span class="lbl lbl--micro">DATE ROW SOURCE</span>
-                <div style="{{modeSelWrapStyle}}"><button onClick="{{onModeTime}}" disabled="{{modeSelDisabled}}" style="{{ssModeTime}}">MODES</button><button onClick="{{onModeText}}" disabled="{{modeSelDisabled}}" style="{{ssModeText}}">TEXT</button><button onClick="{{onModeCd}}" disabled="{{modeSelDisabled}}" style="{{ssModeCd}}">COUNTDOWN</button></div>
-                <span class="spacer"></span>
-                <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2)">SEND / SET below selects that source.</span>
-              </div>
-              <div style="padding:18px 14px 8px">
-                <div ref="{{refDispWrap}}" style="position:relative;display:flex;justify-content:center">
-                  <!-- The contact pool from the entry (refFloorShadow) lives here too: the one cue that
-                       says the clock is a thing resting on a surface, not a panel painted on one. -->
-                  <div ref="{{refDispShadow}}" style="position:absolute;left:0;bottom:-14px;height:30px;opacity:.9;background:radial-gradient(closest-side, rgba(0,0,0,.5), transparent 74%);pointer-events:none"></div>
-                  <div ref="{{refDispBar}}" style="position:relative;visibility:hidden">
-                    <!-- Same nested rig as the entry and the dock: outer wrap (time-side pin) carries
-                         the plate + inner wrap; inner wrap (date-side pin) carries the leaf. -->
-                    <div ref="{{refDispFoldWrap}}" style="position:absolute;left:0;top:0;width:0;height:0;z-index:2">
-                      <div ref="{{refDispFoldInner}}" style="position:absolute;left:0;top:0;width:0;height:0">
-                        <div ref="{{refDispDateHalf}}" style="position:absolute;left:0;top:0;width:620px;height:160px;background:var(--inset);border:1px solid var(--clock-bezel);transform:rotate(180deg)">
-                          <canvas ref="{{refDispDate}}" style="position:absolute"></canvas>
-                        </div>
-                      </div>
-                      <div ref="{{refDispLink}}" style="position:absolute;left:574px;top:0;width:91px;height:46px;background:var(--inset);border:1px solid var(--clock-bezel);border-radius:23px">
-                        <span ref="{{refDispPinA}}" style="position:absolute;left:17px;top:17px;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle at 50% 44%,#25282f 0 34%,#3e434d 34% 52%,#15171b 52%);box-shadow:0 0 0 .5px #2b2f38"></span>
-                        <span ref="{{refDispPinB}}" style="position:absolute;left:63px;top:17px;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle at 50% 44%,#25282f 0 34%,#3e434d 34% 52%,#15171b 52%);box-shadow:0 0 0 .5px #2b2f38"></span>
-                      </div>
-                    </div>
-                    <div ref="{{refDispTimeHalf}}" style="position:absolute;left:620px;top:0;width:620px;height:160px;z-index:1;background:var(--inset);border:1px solid var(--clock-bezel)">
-                      <canvas ref="{{refDispTime}}" style="position:absolute"></canvas>
-                    </div>
-                  </div>
+              <div class="mod__head"><h2 class="mod__title">Date row</h2><div class="mod__tools"><div class="seg" role="group" aria-label="What the date row shows"><sc-for list="{{rowShows}}" as="m" hint-placeholder-count="3"><button class="seg__btn" aria-pressed="{{m.on}}" disabled="{{m.off}}" onClick="{{m.pick}}">{{m.name}}</button></sc-for></div></div></div>
+              <div class="mod__body half">
+                <div class="stack" role="group" aria-label="Text">
+                  <h3 class="name">Text</h3>
+                  <div class="line"><input class="inp inp--fill" ref="{{refTextInput}}" defaultValue="{{textVal}}" onKeyDown="{{onTextKey}}" aria-label="Text for the date row" maxLength="48" spellcheck="false" autocomplete="off"><button class="btn btn--primary" disabled="{{rowOff}}" onClick="{{onSendText}}">Send</button><button class="btn" disabled="{{clearOff}}" onClick="{{onClearText}}">Clear</button></div>
+                  <div class="line"><span class="name">Scrolls</span><div class="seg" role="group" aria-label="How fast a long text scrolls"><sc-for list="{{speeds}}" as="s" hint-placeholder-count="3"><button class="seg__btn" aria-pressed="{{s.on}}" onClick="{{s.pick}}">{{s.name}}</button></sc-for></div></div>
                 </div>
-                <!-- On-device MENU. The two switch-cover buttons on the DATE BOARD EDGE are live —
-                     the real controls at their true position, driving the firmware menu (WASM) exactly
-                     as the hardware's buttons drive the real one. This strip is the mouse/keyboard
-                     fallback (a chord needs two fingers the pointer doesn't have). -->
-                <div style="margin-top:12px;display:flex;flex-direction:column;align-items:center;gap:8px">
-                  <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:100%">
-                    <button class="pcc-mbtn" onPointerDown="{{onB1Down}}" onPointerUp="{{onB1Up}}" onPointerCancel="{{onB1Up}}"><span style="font-size:var(--fs-pico);letter-spacing:.1em;color:var(--txt3);display:block;margin-bottom:0">BTN</span>1</button>
-                    <button class="pcc-mbtn" onPointerDown="{{onB2Down}}" onPointerUp="{{onB2Up}}" onPointerCancel="{{onB2Up}}"><span style="font-size:var(--fs-pico);letter-spacing:.1em;color:var(--txt3);display:block;margin-bottom:0">BTN</span>2</button>
-                    <button class="pcc-mbtn pcc-mbtn--chord" onPointerDown="{{onBBothDown}}" onPointerUp="{{onBBothUp}}" onPointerCancel="{{onBBothUp}}"><span style="font-size:var(--fs-pico);letter-spacing:.1em;color:var(--txt3);display:block;margin-bottom:0">BTN</span>1 + 2</button>
-                  </div>
-                  <div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.07em;color:var(--txt3);text-align:center;max-width:560px;line-height:1.65">
-                    HOLD <b style="color:var(--txt2);font-weight:600">1 + 2</b> = MENU / SELECT · TAP <b style="color:var(--txt2);font-weight:600">1</b> / <b style="color:var(--txt2);font-weight:600">2</b> = MOVE · BOARD-EDGE BUTTONS DO THE SAME
-                  </div>
-                  <sc-if value="{{menuBtnNoteOn}}" hint-placeholder-val="{{false}}">
-                    <div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.07em;color:var(--acq);text-align:center;max-width:560px;line-height:1.65">
-                      EMULATOR MENU ONLY. USE THE CLOCK'S OWN BUTTONS FOR ITS MENU.
+                <div class="stack" role="group" aria-label="Countdown">
+                  <h3 class="name">Countdown</h3>
+                  <div class="line"><input class="inp inp--fill" type="datetime-local" ref="{{refCdInput}}" defaultValue="{{cdVal}}" onKeyDown="{{onCdKey}}" aria-label="Count down to"><button class="btn btn--primary" disabled="{{rowOff}}" onClick="{{onSetCd}}" aria-label="Set the countdown">Set</button></div>
+                  <div class="line"><sc-for list="{{cdPresets}}" as="p" hint-placeholder-count="4"><button class="btn" disabled="{{p.off}}" onClick="{{p.set}}">{{p.k}}</button></sc-for></div>
+                </div>
+              </div>
+              <div class="mod__foot"><p class="legend">{{rowNote}}</p></div>
+            </section>
+            <div class="split">
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Data sources</h2></div>
+                <div><sc-for list="{{dsList}}" as="d" hint-placeholder-count="0"><div class="item"><div><div class="item__k">{{d.name}}</div><div class="item__s">{{d.endpoint}}</div></div><span class="val" data-state="{{d.st}}">{{d.val}}</span><div class="line"><button class="btn btn--mini" disabled="{{d.off}}" onClick="{{d.onPush}}" aria-label="Send {{d.name}}">Send</button><button class="btn btn--mini" aria-pressed="{{d.autoOn}}" disabled="{{d.autoOff}}" onClick="{{d.onAuto}}" aria-label="Auto for {{d.name}}">Auto</button><button class="btn btn--mini" aria-pressed="{{d.pollOn}}" onClick="{{d.onTog}}" aria-label="Poll {{d.name}}">Poll</button><button class="btn btn--mini" onClick="{{d.onDel}}" aria-label="Remove {{d.name}}">Remove</button></div></div></sc-for></div>
+                <div class="mod__body">
+                  <p class="note">A web address with a value for the date row, such as a temperature. Its server must let other pages read it (CORS).</p>
+                  <div class="line"><label class="fld">Name<input class="inp" ref="{{refDsName}}" onKeyDown="{{onDsKey}}" autocomplete="off"></label><label class="fld fld--fill">Address<input class="inp inp--fill" ref="{{refDsUrl}}" onKeyDown="{{onDsKey}}" placeholder="https://" spellcheck="false" autocomplete="off"></label></div>
+                  <div class="line"><div class="seg" role="group" aria-label="How the answer is read"><sc-for list="{{dsModes}}" as="m" hint-placeholder-count="3"><button class="seg__btn" aria-pressed="{{m.on}}" onClick="{{m.pick}}">{{m.name}}</button></sc-for></div><sc-if value="{{dsPathOn}}" hint-placeholder-val="{{true}}"><label class="fld fld--fill">{{dsPathName}}<input class="inp inp--fill" ref="{{refDsPath}}" onKeyDown="{{onDsKey}}" placeholder="{{dsPathHint}}" spellcheck="false" autocomplete="off"></label></sc-if></div>
+                  <div class="line"><label class="fld">Format<input class="inp" ref="{{refDsFormat}}" onKeyDown="{{onDsKey}}" value="{v}" spellcheck="false" autocomplete="off"></label><label class="fld">Every<input class="inp inp--1" ref="{{refDsInterval}}" onKeyDown="{{onDsKey}}" type="number" min="5" value="60"><span class="fld__u">s</span></label><button class="btn btn--primary" onClick="{{onDsAdd}}">Add</button></div>
+                </div>
+                <div class="mod__foot"><p class="legend">{v} stands for the value. SEND shows it on the date row, AUTO each new one. With a clock, AUTO is off until you switch it on.</p></div>
+              </section>
+              <div class="stack">
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Place and zone</h2><span class="mod__stat">{{placeSays}}</span></div>
+                  <sc-if value="{{placeOwn}}" hint-placeholder-val="{{true}}">
+                    <div class="rows">
+                      <label class="row"><span class="row__k">Latitude</span><span class="row__v"><input class="inp" ref="{{refEmuLat}}" type="number" min="-90" max="90" step="0.0001" defaultValue="{{emuLatVal}}" aria-invalid="{{latBad}}" onKeyDown="{{onPlaceKey}}"></span></label>
+                      <label class="row"><span class="row__k">Longitude</span><span class="row__v"><input class="inp" ref="{{refEmuLon}}" type="number" min="-180" max="180" step="0.0001" defaultValue="{{emuLonVal}}" aria-invalid="{{lonBad}}" onKeyDown="{{onPlaceKey}}"></span></label>
                     </div>
                   </sc-if>
-                </div>
-                <div style="display:flex;align-items:center;justify-content:flex-end;padding:9px 2px 2px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.14em;color:var(--txt3)">
-                  <span>{{sourceTag}}</span>
-                </div>
-                <sc-if value="{{hwCalibrateOn}}" hint-placeholder-val="{{false}}">
-                  <div style="margin-top:8px;border:1px solid var(--beta);background:var(--beta-fill);padding:10px 12px">
-                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-                      <span style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.1em;color:var(--beta);font-weight:700">HARDWARE CALIBRATION</span>
-                      <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2)">Drag furniture or edit the JSON. Changes apply live.</span>
-                      <span class="spacer"></span>
-                      <button onClick="{{onHwCopy}}" style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.06em;color:var(--txt);background:var(--well);border:1px solid var(--line2);border-radius:var(--r-1);padding:5px 11px;cursor:pointer">COPY JSON</button>
-                      <button onClick="{{onHwReset}}" style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.06em;color:var(--none);background:transparent;border:1px solid var(--none);border-radius:var(--r-1);padding:5px 11px;cursor:pointer">RESET</button>
-                    </div>
-                    <textarea ref="{{refHwJson}}" onInput="{{onHwJsonInput}}" spellCheck="false" style="width:100%;height:210px;resize:vertical;font-family:var(--mono);font-size:var(--fs-label);line-height:1.5;background:var(--well);border:1px solid {{hwJsonBorder}};color:var(--txt);padding:9px;white-space:pre;overflow:auto"></textarea>
-                    <div style="display:flex;justify-content:space-between;gap:10px;margin-top:6px">
-                      <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:{{hwJsonStatusColor}}">{{hwJsonStatus}}</span>
-                      <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.04em;color:var(--txt3)">x = mm along board · y = mm down the pane</span>
-                    </div>
-                    <pre style="margin:6px 0 0;font-family:var(--mono);font-size:var(--fs-label);line-height:1.5;color:var(--txt3);white-space:pre;overflow:auto">{{hwReadout}}</pre>
+                  <div class="mod__body">
+                    <sc-if value="{{placeOwn}}" hint-placeholder-val="{{true}}"><div class="line"><button class="btn btn--primary" onClick="{{onSetLoc}}" aria-label="Set the place">Set</button><button class="btn" onClick="{{onGeolocate}}">Use my location</button></div></sc-if>
+                    <div class="line"><span class="name">Zone</span><div class="seg" role="group" aria-label="Zone"><sc-for list="{{zonePicks}}" as="z" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{z.on}}" disabled="{{z.off}}" onClick="{{z.pick}}">{{z.name}}</button></sc-for></div></div>
                   </div>
+                  <div class="mod__foot"><p class="legend">{{placeNote}}</p></div>
+                </section>
+                <!-- A tool for one job: where the buttons, screws and sockets sit on the boards. Off (hwCalShow). -->
+                <sc-if value="{{hwCalShow}}" hint-placeholder-val="{{false}}">
+                  <section class="mod">
+                    <div class="mod__head"><h2 class="mod__title">Parts on the boards</h2><span class="mod__stat" data-state="{{hwJsonSt}}">{{hwJsonSays}}</span></div>
+                    <div class="mod__body">
+                      <div class="line"><button class="switch" role="switch" aria-checked="{{hwCalibrateOn}}" onClick="{{onHwCalibrate}}">Move them on the clock</button></div>
+                      <textarea class="inp inp--fill" rows="13" ref="{{refHwJson}}" onInput="{{onHwJsonInput}}" spellcheck="false" aria-label="The parts as JSON"></textarea>
+                      <div class="line"><button class="btn" onClick="{{onHwCopy}}">{{hwCopy}}</button><button class="btn btn--danger" onClick="{{onHwReset}}">Reset</button></div>
+                    </div>
+                    <div class="mod__foot"><p class="legend">x: mm along the board. y: 0 to 1 from its top edge. r: mm.</p></div>
+                  </section>
                 </sc-if>
               </div>
-            </section>
-
-            <!-- PRECISION module removed 2026-07-22: the rack's SIGNIFICANT TO cell (value + 3-sigma
-                 sub-line) reports this now, and a value is reported once. The DRILL simulation
-                 toggles went with it — handlers onGpsSignal / onTimelapse / onHoldoverFade and the
-                 digit ladder component are retained if a home is wanted for them. -->
-
-            <!-- OBSERVER — a CONTROL module under Law 2, so it carries NO well: every value it
-                 produces (GRID, ZONE) is already reported in the rack, and a value is reported
-                 once. Controls sit on the raised face; the prose became the legend. -->
-            <section class="mod">
-              <div class="mod__strip">
-                <span>OBSERVER · SIDEREAL / SOLAR / GRID / SKY</span>
-                <span class="mod__stat">{{emuObserverTag}}</span>
-              </div>
-              <div class="mod__field">
-                <div class="ctl">
-                  <button onClick="{{onGeolocate}}" disabled="{{obsCtrlDisabled}}" style="{{obsGeoStyle}}">
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="6" cy="6" r="4.5"></circle><circle cx="6" cy="6" r="1.4" fill="currentColor" stroke="none"></circle><path d="M6 .5v2M6 9.5v2M.5 6h2M9.5 6h2"></path></svg>
-                    USE MY LOCATION
-                  </button>
-                  <span class="ctl__k" style="margin-left:var(--sp-3)">LAT</span>
-                  <input ref="{{refEmuLat}}" type="number" step="0.0001" defaultValue="{{emuLatVal}}" disabled="{{obsCtrlDisabled}}" style="width:92px;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line-well);color:var(--txt);padding:5px 7px">
-                  <span class="ctl__k">LON</span>
-                  <input ref="{{refEmuLon}}" type="number" step="0.0001" defaultValue="{{emuLonVal}}" disabled="{{obsCtrlDisabled}}" style="width:92px;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line-well);color:var(--txt);padding:5px 7px">
-                  <button onClick="{{onSetLoc}}" disabled="{{obsCtrlDisabled}}" style="{{obsSetStyle}}">SET</button>
-                </div>
-                <div class="ctl">
-                  <span class="ctl__k">TIME ZONE</span>
-                  <div class="seg">
-                    <button class="seg__btn" aria-pressed="{{apSrcLocal}}" onClick="{{oSrcLocal}}">LOCAL</button>
-                    <button class="seg__btn" aria-pressed="{{apSrcUtc}}" onClick="{{oSrcUtc}}">UTC</button>
-                  </div>
-                  <span style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.04em;color:var(--txt2)">{{emuTzTag}}</span>
-                </div>
-              </div>
-              <div class="mod__legend">Mk IV: zone from the GPS fix, else UTC. Emulator: browser zone.</div>
-            </section>
-
-            <div style="margin-top:var(--gap-room);padding-top:var(--sp-3);border-top:1px solid var(--line-soft);display:flex;align-items:center;gap:10px">
-              <span class="lbl lbl--micro">ACCESSORIES</span>
-            </div>
-            <div class="pcc-cards" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--gap-grid);grid-auto-rows:auto;align-items:start;margin-top:var(--sp-3)">
-              <section class="mod">
-                <button onClick="{{accTogText}}" class="pcc-acc-sum" style="width:100%;display:flex;align-items:center;gap:10px;height:44px;padding:0 var(--pad-panel-x);background:transparent;border:0;cursor:pointer;text-align:left">
-                  <span class="pcc-acc-chev" style="color:var(--txt3);font-size:var(--fs-nano);width:9px;flex:none">{{accChevText}}</span>
-                  <span class="pcc-acc-title" style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:var(--ls-label);color:var(--txt2)">TEXT</span>
-                  <span class="spacer"></span>
-                  <span style="font-family:var(--mono);font-size:var(--fs-micro);letter-spacing:var(--ls-micro);color:var(--txt3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:56%">{{accStatText}}</span>
-                </button>
-                <div class="pcc-acc-body" data-open="{{accOpenText}}" style="padding:2px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:11px"><div style="display:flex;flex-direction:column;gap:9px">
-                      <div style="display:flex;gap:8px">
-                        <input ref="{{refTextInput}}" defaultValue="{{textVal}}" placeholder="Text for the date row" aria-label="Text for the date row" maxLength="48" spellCheck="false" style="flex:1;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:6px 8px">
-                        <button class="btn btn--primary" onClick="{{onSendText}}" disabled="{{modeSelDisabled}}">SEND</button>
-                        <button class="btn" onClick="{{onClearText}}">CLEAR</button>
-                      </div>
-                      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                        <span class="lbl">MARQUEE</span>
-                        <div class="seg">
-                          <button onClick="{{onSpdSlow}}" style="{{ssSpdSlow}}">SLOW</button>
-                          <button onClick="{{onSpdStd}}" style="{{ssSpdStd}}">STD</button>
-                          <button onClick="{{onSpdFast}}" style="{{ssSpdFast}}">FAST</button>
-                        </div>
-                        <span class="meta">{{marqueeNote}}</span>
-                      </div>
-                    </div></div>
-              </section>
-              <section class="mod">
-                <button onClick="{{accTogCd}}" class="pcc-acc-sum" style="width:100%;display:flex;align-items:center;gap:10px;height:44px;padding:0 var(--pad-panel-x);background:transparent;border:0;cursor:pointer;text-align:left">
-                  <span class="pcc-acc-chev" style="color:var(--txt3);font-size:var(--fs-nano);width:9px;flex:none">{{accChevCd}}</span>
-                  <span class="pcc-acc-title" style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:var(--ls-label);color:var(--txt2)">COUNTDOWN</span>
-                  <span class="spacer"></span>
-                  <span style="font-family:var(--mono);font-size:var(--fs-micro);letter-spacing:var(--ls-micro);color:var(--txt3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:56%">{{accStatCd}}</span>
-                </button>
-                <div class="pcc-acc-body" data-open="{{accOpenCd}}" style="padding:2px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:11px"><div style="display:flex;flex-direction:column;gap:9px">
-                      <div style="display:flex;gap:8px">
-                        <input ref="{{refCdInput}}" type="datetime-local" style="flex:1;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px">
-                        <button class="btn btn--primary" onClick="{{onSetCd}}" disabled="{{modeSelDisabled}}">SET</button>
-                      </div>
-                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                        <span class="lbl">PRESET</span>
-                        <button class="btn btn--mini" onClick="{{onCd1w}}" disabled="{{modeSelDisabled}}">+1 WEEK</button>
-                        <button class="btn btn--mini" onClick="{{onCd1mo}}" disabled="{{modeSelDisabled}}">+1 MONTH</button>
-                        <button class="btn btn--mini" onClick="{{onCd1y}}" disabled="{{modeSelDisabled}}">+1 YEAR</button>
-                        <button class="btn btn--mini" onClick="{{onCdNye}}" disabled="{{modeSelDisabled}}">NEW YEAR</button>
-                      </div>
-                      <div class="meta">TARGET {{cdTargetLabel}}</div>
-                    </div></div>
-              </section>
-              <section class="mod">
-                <button onClick="{{accTogDs}}" class="pcc-acc-sum" style="width:100%;display:flex;align-items:center;gap:10px;height:44px;padding:0 var(--pad-panel-x);background:transparent;border:0;cursor:pointer;text-align:left">
-                  <span class="pcc-acc-chev" style="color:var(--txt3);font-size:var(--fs-nano);width:9px;flex:none">{{accChevDs}}</span>
-                  <span class="pcc-acc-title" style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:var(--ls-label);color:var(--txt2)">DATA SOURCES</span>
-                  <span class="spacer"></span>
-                  <span style="font-family:var(--mono);font-size:var(--fs-micro);letter-spacing:var(--ls-micro);color:var(--txt3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:56%">{{accStatDs}}</span>
-                </button>
-                <div class="pcc-acc-body" data-open="{{accOpenDs}}" style="padding:2px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:10px">
-                  <div style="display:flex;flex-direction:column;gap:6px">
-                    <div style="display:flex;gap:6px"><input ref="{{refDsName}}" placeholder="NAME" style="width:34%;min-width:0;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 7px"><input ref="{{refDsUrl}}" placeholder="https://api… (must allow CORS)" style="flex:1;min-width:0;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 7px"></div>
-                    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-                      <button onClick="{{oDsJson}}" style="display:flex;align-items:center;gap:6px;background:transparent;border:0;padding:0;cursor:pointer;font-family:var(--sans);font-size:var(--fs-label);color:var(--txt)"><span style="{{rbDsJson}}"></span>JSON PATH</button>
-                      <button onClick="{{oDsRegex}}" style="display:flex;align-items:center;gap:6px;background:transparent;border:0;padding:0;cursor:pointer;font-family:var(--sans);font-size:var(--fs-label);color:var(--txt)"><span style="{{rbDsRegex}}"></span>REGEX</button>
-                      <button onClick="{{oDsText}}" style="display:flex;align-items:center;gap:6px;background:transparent;border:0;padding:0;cursor:pointer;font-family:var(--sans);font-size:var(--fs-label);color:var(--txt)"><span style="{{rbDsText}}"></span>TEXT</button>
-                    </div>
-                    <input ref="{{refDsPath}}" placeholder="{{dsPathPlaceholder}}" style="font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 7px">
-                    <div style="display:flex;gap:6px"><input ref="{{refDsFormat}}" value="{v}" style="width:40%;min-width:0;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 7px" title="Display format — {v} is the value"><input ref="{{refDsInterval}}" type="number" min="5" defaultValue="60" style="width:64px;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 7px" title="Poll interval (s)"><button onClick="{{onDsAdd}}" style="flex:1;font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 0;background:transparent;border:1px solid var(--led);color:var(--txt);cursor:pointer" style-hover="background:var(--led-fill)">ADD</button></div>
-                  </div>
-                  <sc-if value="{{dsEmpty}}" hint-placeholder-val="{{false}}"><div style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2);line-height:1.7;padding:4px 0">No sources. Add a REST feed. PUSH sends its value to the date row.</div></sc-if>
-                  <sc-for list="{{dsList}}" as="d">
-                    <div style="display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);padding-top:7px">
-                      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><span style="font-family:var(--mono);font-size:var(--fs-label);color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{d.name}}</span><span style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--led);white-space:nowrap">{{d.val}}</span></div>
-                      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-                        <button class="btn btn--mini" onClick="{{d.onPush}}" disabled="{{d.off}}">PUSH</button>
-                        <button class="btn btn--mini" onClick="{{d.onAuto}}" aria-pressed="{{d.autoOn}}">AUTO</button>
-                        <button class="btn btn--mini" onClick="{{d.onTog}}" aria-pressed="{{d.pollOn}}">POLL</button>
-                        <span class="spacer"></span>
-                        <button onClick="{{d.onDel}}" style="font-family:var(--mono);font-size:var(--fs-label);padding:2px 7px;background:transparent;border:0;color:var(--txt3);cursor:pointer" style-hover="color:var(--led)">✕</button>
-                      </div>
-                    </div>
-                  </sc-for>
-                  <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2);line-height:var(--lh-body);margin-top:auto" title="Sources are kept in this browser as plain text. AUTO leaves your own text, a countdown and a test alone.">AUTO sends each new value. With a clock it is off until you switch it on.</span>
-                </div>
-              </section>
-              <section class="mod">
-                <button onClick="{{accTogWx}}" class="pcc-acc-sum" style="width:100%;display:flex;align-items:center;gap:10px;height:44px;padding:0 var(--pad-panel-x);background:transparent;border:0;cursor:pointer;text-align:left">
-                  <span class="pcc-acc-chev" style="color:var(--txt3);font-size:var(--fs-nano);width:9px;flex:none">{{accChevWx}}</span>
-                  <span class="pcc-acc-title" style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:var(--ls-label);color:var(--txt2)">WEATHER</span>
-                  <span class="badge">COMING SOON</span>
-                  <span class="spacer"></span>
-                </button>
-                <div class="pcc-acc-body" data-open="{{accOpenWx}}" style="padding:2px var(--pad-panel-x) var(--pad-panel-x)">
-                  <div style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt3);line-height:var(--lh-body)">Not implemented yet.</div>
-                </div>
-              </section>
             </div>
           </div>
         </sc-if>
-
         <sc-if value="{{sec_satellites}}" hint-placeholder-val="{{false}}">
           <div class="room" data-screen-label="Satellites">
             <div class="split">
@@ -853,7 +707,7 @@
             <div class="half">
               <section class="mod">
                 <div class="mod__head"><h2 class="mod__title">Tests on the display</h2></div>
-                <div class="mod__body"><div class="cols" role="group" aria-label="Tests on the display"><sc-for list="{{tests}}" as="t" hint-placeholder-count="5"><button class="pick" aria-pressed="{{t.on}}" disabled="{{modeSelDisabled}}" onClick="{{t.set}}">{{t.name}}</button></sc-for></div></div>
+                <div class="mod__body"><div class="cols" role="group" aria-label="Tests on the display"><sc-for list="{{tests}}" as="t" hint-placeholder-count="5"><button class="pick" aria-pressed="{{t.on}}" disabled="{{t.off}}" onClick="{{t.set}}">{{t.name}}</button></sc-for></div></div>
                 <div class="mod__foot"><p class="legend">{{testsNote}}</p></div>
               </section>
               <div class="stack">

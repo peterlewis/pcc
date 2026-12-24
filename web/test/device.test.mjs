@@ -49,7 +49,7 @@ test('BRIGHTNESS: a slider works while it is held', async () => {
     assert.deepEqual(sent(app, () => press(app, 'devbright', 'Hold this brightness')).length, 1);
     const n = app.bridge.sent.length;
     for (const v of ['30', '35', '40']) enter(app, 'devbright', 'Brightness', v);
-    assert.equal(control(app, 'devbright', 'Brightness').getAttribute('value'), '40', 'a new look at the page leaves the thumb where it is');
+    assert.equal(control(app, 'devbright', 'Brightness').value, '40', 'a new look at the page leaves the thumb where it is');
     await tick(260);
     assert.deepEqual(app.bridge.sent.slice(n), ['brightness = 0.400'], 'the clock gets where it came to rest');
     assert.ok(has(control(app, 'devbright', 'Light on the sensor'), 'disabled'), 'the sensor of a clock is read, and not set');

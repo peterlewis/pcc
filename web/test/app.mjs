@@ -134,7 +134,7 @@ export async function withClock(opts = {}) {
 export async function withSim(t) {
     let now = Date.UTC(2026, 11, 24, 12); setTime(now); t.after(() => setTime(null));
     const app = inside(await startApp({ clock: false, left: true, local: { 'pcc.tle.gps-ops': JSON.stringify({ t: now, txt: gpsOrbits(now) }) } }));
-    app.rv().onStandbyExplore();
+    app.setSim(true);
     for (let i = 0; i < 120; i++) { setTime(now += 1000); app.frame(1000); app.onTick(); }
     return app;
 }

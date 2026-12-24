@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readout, second, setTime, startApp } from './app.mjs';
+import { room, words } from './markup.mjs';
 import { gpsOrbits, tick } from './fakes.mjs';
 import { oadev } from '../emu/phase1/adev_ref.mjs';
 
@@ -15,7 +16,7 @@ async function simulation({ orbits = true, ...opts } = {}) {
     setTime(START);
     const local = orbits ? { 'pcc.tle.gps-ops': JSON.stringify({ t: START, txt: gpsOrbits(START) }) } : {};
     const app = await startApp({ clock: false, left: true, local, ...opts });
-    app.rv().onStandbyExplore();
+    app.setSim(true);
     let now = START;
     const go = (n) => { for (let i = 0; i < n; i++) { setTime(now += 1000); app.frame(1000); app.onTick(); } };
     return { app, go, S: app.session.S, sec: () => now / 1000 };
@@ -87,7 +88,7 @@ test('without orbits there are no satellites, and their number is a dash', async
     go(12);
     const rv = app.rv();
     assert.deepEqual([rv.connState, rv.cSats, rv.fSatsUV, ...readout(app, 'Satellites'), readout(app, 'Fix')[1], S.sats.length], ['LOCKED', '— / —', '— / —', '—', 'NOT GIVEN', 'absent', 'SATS NOT GIVEN', 0]);
-    assert.match(rv.emuObserverTag, /NO SAT DATA$/);
+    assert.match(words(room(app, 'satellites')), /No orbits from CelesTrak, so this simulation has no satellites\./);
     assert.equal(rv.fHdop, '—');
     assert.ok(S.fixHist.at(-1).sats === null && S.fixHist.at(-1).type === 3);
 });

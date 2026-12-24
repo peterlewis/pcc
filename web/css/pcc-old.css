@@ -7,11 +7,6 @@
   --pad-panel-x:13px; --pad-panel-y:13px; --gap-grid:13px;
   --line-well:var(--line); --r-0:0px; --r-1:3px; --r-2:5px;
 }
-/* Accessory tier (Move 5): folded panels hide their body; open bodies fade + 4px rise. */
-.pcc-acc-body[data-open="false"] { display:none !important; }
-.pcc-acc-body[data-open="true"] { animation: pcc-disclose var(--t-disclose) var(--ease-ui) both; }
-.pcc-acc-sum:hover .pcc-acc-title { color:var(--txt); }
-.pcc-acc-sum:hover .pcc-acc-chev { color:var(--txt2); }
 
 /* ============================================================================
    THE RACK — Law 1
@@ -27,39 +22,6 @@
   border: 1px solid var(--line);
   border-radius: var(--r-0);
 }
-.rack__cell {
-  padding: 8px 12px 9px;
-  border-right: 1px solid var(--line-soft);
-  min-width: 0;                       /* let long values ellipsis instead of blowing the grid */
-}
-.rack__cell:last-child { border-right: 0; }
-
-.rack__k {                             /* what this cell is accountable for */
-  font-family: var(--mono); font-size: var(--fs-nano);
-  letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--txt3);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.rack__v {                             /* the number. The ONLY place mono 700 at this size appears */
-  font-family: var(--mono); font-size: var(--fs-data-lg); font-weight: 700;
-  color: var(--txt-hi); line-height: 1.15; margin-top: 3px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  transition: color var(--t-tick);
-}
-.rack__s {                             /* provenance / qualifier — the sub-line */
-  font-family: var(--mono); font-size: var(--fs-nano); color: var(--txt3);
-  margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-
-/* Cell state is COLOUR ONLY — never movement, never a second border (hairline economy).
-   absent is the honest one: an em-dash and the reason, never a fabricated zero.
-*/
-.rack__cell[data-state="live"]   .rack__v { color: var(--txt-hi); }
-.rack__cell[data-state="sim"]    .rack__v { color: var(--acq); }
-.rack__cell[data-state="stale"]  .rack__v { color: var(--txt2); }
-.rack__cell[data-state="absent"] .rack__v { color: var(--txt3); }
-.rack__cell[data-state="alert"]  .rack__v { color: var(--none); }
-.rack[data-fresh="stale"] .rack__v { color: var(--txt2); }
-.rack[data-fresh="dead"]  .rack__v { color: var(--txt3); }
 
 
 
@@ -76,25 +38,10 @@
   border: 1px solid var(--line);
   border-radius: var(--r-0);
 }
-.mod__strip {                          /* depth 3 — engraved header */
-  display: flex; align-items: center; gap: 12px;
-  background: var(--strip); border-bottom: 1px solid var(--line);
-  padding: 7px var(--pad-panel-x);
-  font-family: var(--mono); font-size: var(--fs-label);
-  letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--txt2);
-}
 .mod__stat { margin-left: auto; font-size: var(--fs-nano); color: var(--txt3); }
 .mod__stat[data-state="live"]  { color: var(--lock); }
 .mod__stat[data-state="sim"]   { color: var(--acq); }
-.mod__stat[data-state="alert"] { color: var(--none); }   /* a stat that names something in its own case (pccd) */
-.mod__field { padding: var(--pad-panel-y) var(--pad-panel-x); }
-.mod__legend {                         /* silkscreen. Two lines MAX — enforced in build */
-  border-top: 1px solid var(--line-soft);
-  padding: 8px var(--pad-panel-x);
-  font-family: var(--mono); font-size: var(--fs-meta);
-  letter-spacing: var(--ls-micro); text-transform: uppercase;
-  color: var(--txt3); line-height: 1.5;
-}
+.mod__stat[data-state="alert"] { color: var(--none); }
 
 /* ---- the well: depth 0. Device-produced, not editable. --------------------- */
 .well {
@@ -105,13 +52,7 @@
 }
 .kv { display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
   padding: 4px 0; font-family: var(--mono); font-size: var(--fs-data-sm); }
-.kv + .kv { border-top: 1px solid var(--line-soft); }     /* this transport is the one currently carrying the clock */
-
-/* ---- the control face: depth 2. You operate these. ------------------------- */
-.ctl { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.ctl + .ctl { margin-top: 12px; }
-.ctl__k { font-family: var(--mono); font-size: var(--fs-nano); letter-spacing: var(--ls-label);
-  text-transform: uppercase; color: var(--txt3); margin-right: 2px; }
+.kv + .kv { border-top: 1px solid var(--line-soft); }
 
 /* Segmented control. aria-pressed carries the state, so the controller stops
    computing style strings (ssPoseFlat, ssThemeDark, subStyle_*) and pushing them
@@ -159,12 +100,6 @@
   color: var(--txt3); line-height: 1.55; margin-top: 9px;
 }
 
-/* ---- the one prose class. Sans is legal HERE and nowhere else. ------------- */
-.lead {
-  font-family: var(--sans); font-size: var(--fs-body); line-height: var(--lh-body);
-  color: var(--txt2); max-width: 68ch;
-}
-
 /* ---- the structural primitives --------------------------------------------
    The layout shapes the app had already retyped: .row 37x, .panelhead 34x,
    .cbtn 34x + 13x, .spacer 17x, .row--lg 15x. Same rule as the type primitives —
@@ -175,7 +110,6 @@
   display: flex; justify-content: space-between; gap: 16px;
   padding: 5px 12px; border-bottom: 1px solid var(--line);
 }
-.spacer { flex: 1; }
 
 /* ---- the type primitives --------------------------------------------------
    Not new design — these are the four strings the app already retyped hundreds of
@@ -185,12 +119,6 @@
 .lbl {
   font-family: var(--mono); font-size: var(--fs-label);
   letter-spacing: var(--ls-label); color: var(--txt2);
-}
-.lbl--nano {
-  font-size: var(--fs-nano); letter-spacing: .1em; color: var(--txt3);
-}
-.lbl--micro {
-  font-size: var(--fs-micro); letter-spacing: var(--ls-micro); color: var(--txt3);
 }
 .val {
   font-family: var(--mono); font-size: var(--fs-data-sm); color: var(--txt);
@@ -262,29 +190,6 @@
 .btn--go { color: var(--lock); border-color: var(--lock); }
 .btn--go:hover { color: var(--lock); border-color: var(--lock); background: var(--led-fill); }
 
-/* ---- On-device MENU button strip (FACE room) ------------------------------------------------
-   Stand-ins for the two physical Mk IV switches now that the board furniture is hidden. Tactile
-   dark caps with a firm, LED-tinted press; each drives the real firmware menu via the chord
-   protocol (tap = step, hold single = repeat, hold 1+2 = open/select). Big numeral, small label. */
-.pcc-mbtn {
-  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
-  font-family: var(--mono); font-size: var(--fs-data); font-weight: 600; line-height: 1.05;
-  color: var(--txt); background: #14161a; border: 1px solid var(--line2); border-radius: var(--r-1);
-  min-width: 80px; padding: 5px 10px 6px; cursor: pointer;
-  user-select: none; -webkit-user-select: none; touch-action: none;   /* pointer events own the gesture */
-  box-shadow: 0 1px 0 rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.03);
-  transition: background var(--t-ui), border-color var(--t-ui), transform 60ms, box-shadow 60ms;
-}
-.pcc-mbtn:hover { border-color: #3a3f4a; background: #171a1f; }
-.pcc-mbtn:active {
-  background: #1f0d0a; border-color: var(--none); color: #ffd9cc; transform: translateY(1px);
-  box-shadow: inset 0 2px 5px rgba(0,0,0,.6), 0 0 12px -4px var(--none);
-}
-.pcc-mbtn:focus-visible { outline: 2px solid var(--none); outline-offset: 2px; }
-.pcc-mbtn--chord { border-color: #39323f; background: #16151b; }   /* same width as the others (base min-width) */
-.pcc-mbtn--chord:hover { border-color: #4a4052; background: #191820; }
-@media (prefers-reduced-motion: reduce) { .pcc-mbtn { transition: none; } .pcc-mbtn:active { transform: none; } }
-
 /* ---- responsive safety net ---------------------------------------------------------------
    Rooms declare a min-width for their instrument layouts; below it that forced width caused
    horizontal overflow. Relax it so content shrinks to fit, and collapse the fixed 2-column
@@ -325,9 +230,6 @@
      the theme switch (least-used on mobile) to save a row. */
   header { height: auto !important; min-height: 52px; flex-wrap: wrap !important; }
   header > div[style*="border-left"]:last-of-type { display: none !important; }
-
-  /* stack every inline 2-column grid the room layouts build with flex/grid */
-  .pcc-cards { grid-template-columns: 1fr !important; }
   [data-screen-label]:not(.room) { min-width: 0 !important; }
 }
 

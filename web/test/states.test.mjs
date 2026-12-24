@@ -18,7 +18,7 @@ const NONE = { signal: true, lapse: false, limits: 1000, fade: false };         
 
 // A simulation in Tokyo without a signal, in time lapse, with the fade.
 async function simulate(app) {
-    app.rv().onStandbyExplore();
+    app.setSim(true);
     app.frame(8000);
     typed(app, ...TOKYO);
     await until(() => app.emu.tz().zone === 'Asia/Tokyo', 'the zone of Tokyo');
@@ -42,7 +42,7 @@ test('CONNECT ends a simulation, with its place and its switches', async () => {
 
 test('the menu in the header connects during a simulation too', async () => {
     const app = await startApp({ files, left: true });
-    app.rv().onStandbyExplore(); app.frame(1000);
+    app.setSim(true); app.frame(1000);
     app.rv().onHdrConnect();
     await connected(app);
     assert.equal(app.state.sim, false);
@@ -65,7 +65,7 @@ test('DISCONNECT ends a simulation, and nothing of it is left in the next one', 
     await simulate(app);
     app.rv().onDisconnect();
     assert.deepEqual([app.appMode(), app.connInfo().state, place(app), drills(app)], ['standby', 'STANDBY', HOME, NONE]);
-    app.rv().onStandbyExplore();
+    app.setSim(true);
     app.frame(8000);
     assert.deepEqual([place(app), drills(app), app.emu.state().locked], [HOME, NONE, true]);
 });
@@ -74,7 +74,7 @@ test('a place set in Standby comes back after a simulation and after a clock', a
     const app = await startApp({ files, left: true });
     typed(app, ...TOKYO);
     await until(() => app.emu.tz().zone === 'Asia/Tokyo', 'the zone of Tokyo');
-    app.rv().onStandbyExplore();
+    app.setSim(true);
     typed(app, ...PARIS);
     await until(() => app.emu.tz().zone === 'Europe/Paris', 'the zone of Paris');
     app.rv().onDisconnect();
@@ -91,13 +91,13 @@ test('a place set in Standby comes back after a simulation and after a clock', a
 
 test('the browser\'s answer about the location is for the simulation that asked', async () => {
     const app = await startApp({ files, left: true });
-    app.rv().onStandbyExplore();
+    app.setSim(true);
     assert.equal(app.geo.asked.length, 1);
     app.geo.answer(...PARIS);
     assert.deepEqual([place(app).face, place(app).sky], [PARIS, PARIS]);
     app.rv().onDisconnect();
     assert.deepEqual(place(app), HOME);
-    app.rv().onStandbyExplore();
+    app.setSim(true);
     app.rv().onConnectReal();
     await connected(app);
     run(app, 2, { lat: TOKYO[0], lon: TOKYO[1] });
@@ -109,7 +109,7 @@ test('the browser\'s answer about the location is for the simulation that asked'
 test('the last click counts, also while the app connects', async () => {
     const app = await startApp({ files, left: true });
     app.rv().onConnectReal();                    // asks pccd
-    app.rv().onStandbyExplore();                 // the answer is not here yet
+    app.setSim(true);                 // the answer is not here yet
     await tick(300);
     assert.deepEqual([app.appMode(), app.session.S.real, app._connecting], ['simulation', false, false]);
     app.rv().onConnectReal();

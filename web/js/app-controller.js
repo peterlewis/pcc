@@ -80,9 +80,6 @@ class Component extends DcLite {
     // REST data sources (persisted to localStorage). dsMode = the add-form's extract mode.
     dataSources: (() => { try { return JSON.parse(localStorage.getItem('pccweb.dataSources') || '[]'); } catch (e) { return []; } })(),
     dsMode: 'json',
-    // Accessory tier (FACE room): TEXT/COUNTDOWN/DATA SOURCES/WEATHER fold to summary rows; open
-    // state persists per session. The instrument panels above always lead full-width.
-    accessoryOpen: (() => { try { return JSON.parse(localStorage.getItem('pccweb.accOpen') || '{}'); } catch (e) { return {}; } })(),
     // The honest-digits panel's GPS-drop / time-lapse are a SIMULATION-ONLY demo ("drill"); folded away
     // behind a chip by default so the panel leads with the readout, not a party trick. Session-only.
     // SIGNAL PATH explainer knobs (TIMING room). Defaults = the shipped recommended values (PF_REC);
@@ -108,13 +105,15 @@ class Component extends DcLite {
     // both (the old separate map* set existed only because the views were separate tabs).
     groundProj: 'globe',
     monPaused: false, monAutoscroll: true, monFilter: '',
-    hdrBar: false, rebootArm: false,
+    rebootArm: false,
     hdrPop: false,   // header connection/status popover (H2 — collapses the dense readout columns)
     // The three-state model (see [[pcc-web-three-state-model]]). One renderer (clock4 firmware),
     // one data source at a time. STANDBY (default) = the user's system time, no fix, no telemetry —
     // an honest empty baseline that puts "connect your clock" front and centre. SIMULATION (opt-in)
     // = firmware + VIRTUAL GPS, drenched in SIMULATION markers. CONNECTED = a real Mk IV over serial.
     sim: false,   // is the (clearly-labelled) simulation running? default OFF — never greet an owner with fake data
+    btnHeld: null,        // the button under the clock that is held: 1, 2 or 'both'
+    placeBad: null,       // which of the two numbers of a place set by hand is none
     hwCalibrate: false,   // hardware-furniture calibration overlay (drag buttons/screws/sensor)
     tick: 0,
   };
@@ -139,7 +138,6 @@ class Component extends DcLite {
     this.setState({
       theme: savedTheme,
       section: savedSec && this.SECTIONS.includes(savedSec) ? savedSec : 'display',
-      hdrBar: localStorage.getItem('pccweb.hdrbar') === '1',
     }, () => this.paintBar());
     this.reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // Build provenance for the FIRMWARE & DATA panel — written by build.mjs (deploy AND local
@@ -397,7 +395,7 @@ class Component extends DcLite {
     if (this.appMode() === 'connected' && s.mode === 'text' && !s.standby && s.diag === 'off' && nextScroll(s.text, 0) != null) this.command(textLine(s.text));
   }
   // Absolute ms → the "YYYY-MM-DDTHH:mm" local wall-clock string a datetime-local input wants
-  // (and reads back the same way). One place so the input, the TARGET label and onSetCd agree.
+  // (and reads back the same way).
   msToLocalInput(ms) { const d = new Date(ms); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
   // A preset both sets the target AND writes it into the datetime-local field — otherwise the
   // input stays blank and the preset looks like it did nothing (it had set the target silently).
@@ -410,42 +408,6 @@ class Component extends DcLite {
   // The faces of the clock: the intro, the header and FACE. The firmware in the emulator draws them all (driveEmu).
   EMU_FACES = ['entryTime', 'entryDate', 'hdrDate', 'hdrTime', 'dispDate', 'dispTime'];
 
-  // Honest caption for the standalone (no hardware) case — it's the real firmware in WASM driven
-  // by a virtual GPS, NOT host time. Reflects the live acquisition/lock state.
-  emuObserverTag() {
-    if (!this.emu) return '';
-    const s = this.emu.state();
-    // The simulated receiver hears the real satellites, from CelesTrak's orbits. Without orbits it has none, and says why.
-    const S = this.session && this.session.S, sim = this.appMode() === 'simulation' && !this._reviewing;
-    const sats = this.appMode() === 'standby' && !this._reviewing ? ''
-      : sim && !s.satsReal ? (s.satBlocked ? ' · SAT DATA BLOCKED (CELESTRAK)' : ' · NO SAT DATA')
-      : S.viewed == null ? '' : ' · ' + S.viewed + ' SATELLITES IN VIEW';
-    const p = this.placeShown();
-    return (p.lat == null ? '' : p.lat.toFixed(3) + ', ' + p.lon.toFixed(3) + ' · ') + p.name + sats;
-  }
-  // Timezone tell — honest about which time the clock is showing. The real device auto-detects
-  // the zone from the GPS fix; the emulator sources the same offset from the browser's IANA zone.
-  emuTzTag() {
-    if (!this.emu || !this.emu.tz) return '';
-    const t = this.emu.tz();
-    return this.state.utc ? 'UTC · FORCED' : (t.zone + ' · ' + t.label);
-  }
-
-  // SIGNIFICANT DIGITS: turn the firmware's precision ladder into a legible, self-teaching panel —
-  // each sub-second digit is shown only while it stays significant under the holdover uncertainty.
-
-  emuSourceTag() {
-    const mode = this.appMode();
-    if (mode === 'connected') return 'LIVE · MK IV';
-    if (mode === 'standby') return 'SYSTEM TIME · NO CLOCK CONNECTED';
-    // simulation — always say so, never let it read as a real clock
-    if (!this.emu) return 'SIMULATION · MK IV FIRMWARE (WASM) — BOOTING';
-    const s = this.emu.state();
-    const gps = !s.signal ? 'GPS SIGNAL OFF · HOLDOVER'
-      : s.locked ? ('VIRTUAL GPS LOCKED · ' + s.sats + ' SATS')
-      : ('VIRTUAL GPS ACQUIRING · ' + s.sats + ' SATS');
-    return 'SIMULATION · ' + gps;
-  }
 
   // Which of the three states are we in (see [[pcc-web-three-state-model]]). Exactly one data
   // source drives the renderer: a real clock (connected), the virtual GPS (simulation), or nothing
@@ -586,11 +548,19 @@ class Component extends DcLite {
     const moved = Math.max(Math.abs(lat - S.obs.lat), Math.abs(lon - S.obs.lon));
     this.here = { lat, lon, src };
     if (mode === 'standby') this.home = this.here;
+    // What the user has typed stays in a field. Another place takes its room.
+    if (src !== 'manual') for (const [k, v] of [['emuLat', lat], ['emuLon', lon]]) { const el = this.els[k]; if (el && el !== document.activeElement) el.value = v.toFixed(4); }
     S.obs.lat = lat; S.obs.lon = lon; S.obsUserSet = src === 'manual';
     if (this.emu) this.emu.setLocation(lat, lon, src);
     if (moved > 1) this.globeRot = { lat, lon };
     if (mode === 'simulation' && moved) { this.session.disconnect(); this.session.connect(); }   // its sky is computed for one place
-    this.setState({});
+    this.setState({ placeBad: null });
+  }
+  // The place of the two fields on FACE.
+  placeByHand() {
+    const typed = (el) => (el && String(el.value).trim() ? +el.value : NaN), lat = typed(this.els.emuLat), lon = typed(this.els.emuLon);
+    const bad = { lat: !(Math.abs(lat) <= 90), lon: !(Math.abs(lon) <= 180) };
+    if (bad.lat || bad.lon) this.setState({ placeBad: bad }); else this.setPlace(lat, lon, 'manual');
   }
   goHome() { if (!this._reviewing) this.setPlace(this.home.lat, this.home.lon, this.home.src); }
   // Ask the browser. The answer counts only while the app is still in the state that asked.
@@ -676,7 +646,7 @@ class Component extends DcLite {
   // Read the firmware's latched segment buffers and push them onto the six emulator-driven faces.
   // emu: the live emulator, or REVIEW's private one.
   paintEmuFrame(emu = this.emu) {
-    const frame = emu.frame();
+    const frame = this._frame = emu.frame();
     const colon = emu.colonName();
     // boot reveal: multiply brightness by the driver's 0..1 fade so a reboot goes blank then fades in.
     const bright = Math.pow(this.state.brightness, this.state.gamma) * (emu.reveal ? emu.reveal() : 1);
@@ -1054,7 +1024,7 @@ class Component extends DcLite {
 
   async beginFold() {
     if (this.state.phase !== 'entry' || !this.ready) return;
-    if (!this.state.hdrBar) this.go('display'); // the bar lands in the Display panel by default
+    this.go('display');                       // the clock lands on FACE
     // The fold is pure decoration — never gate entering the app on it. If we can't animate,
     // enter instantly (a microtask render, unaffected by rAF/timer throttling).
     if (!this.canAnimate()) { this.jumpToApp(); return; }
@@ -1077,21 +1047,20 @@ class Component extends DcLite {
     await this.settle(run(E.linkWrap, 620, 150), (620 + 150) * tempo);
     if (this.faces.entryDate) this.faces.entryDate.setInverted(true); // the hinge switch — firmware swaps to the pre-rotated LUT
     await this.sleep(190 * tempo);
-    await this.dockBar();
+    if (this.state.phase === 'folding') await this.dockBar();       // else the page went out of sight, and is open already
   }
 
   async dockBar() {
     this.setState({ phase: 'docking', docked: true });
     await this.raf2();
+    if (this.state.phase !== 'docking') return;
     // Size the Display bar to its computed width NOW, before the dock animation measures the
     // target's box below. Otherwise it measures the 620px default and the clock zooms to that,
     // then snaps to the real (smaller) size once the docked face takes over.
     this.sizeDispBar();
     const E = this.els, g = this.entryGeom;
     if (!E.foldStage || !g) { this.jumpToApp(); return; }
-    const target = this.state.hdrBar
-      ? (E.dockSlot ? E.dockSlot.querySelector('[data-dockbar]') : null)
-      : E.dispBar;
+    const target = E.dispBar;
     if (target) target.style.visibility = 'hidden';
     const bar = { x: g.originX - g.Wk, y: g.seamY };
     let tx = 24 - bar.x, ty = 12 - bar.y, s = 40 / g.Hk;
@@ -1105,12 +1074,14 @@ class Component extends DcLite {
     if (E.entryCap) E.entryCap.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' });
     if (E.floorShadow) E.floorShadow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: dur * 0.5, fill: 'forwards', easing: 'ease-out' });
     await this.settle(move, dur);
-    if (target) target.style.visibility = '';
-    this.setState({ phase: 'app', entryVisible: false });
-    this.intoApp();
+    if (this.state.phase === 'docking') this.jumpToApp();
   }
 
-  jumpToApp() { this.setState({ phase: 'app', entryVisible: false, docked: true }); this.intoApp(); }
+  jumpToApp() {
+    if (this.els.dispBar) this.els.dispBar.style.visibility = '';      // dockBar hides it until the clock has landed
+    this.setState({ phase: 'app', entryVisible: false, docked: true });
+    this.intoApp();
+  }
   // The entry's button goes with the entry. Who used it with the keyboard goes on from the room.
   intoApp() { const at = document.activeElement, main = this.els.main; if (main && main.focus && at && this.els.hint === at) main.focus({ preventScroll: true }); }
 
@@ -1232,6 +1203,16 @@ class Component extends DcLite {
     }
   }
 
+  // Pixels for one mm of the clock in a page this wide. Always the whole clock. Flat it is two boards wide. Stacked it
+  // is one, and 1.618 times as large as flat. On a phone, where that is still small, it takes the whole width.
+  faceScale(width, pose) {
+    const { W, H } = this.MM, flat = width / (2 * W);
+    return pose === 'stacked' ? Math.min(width / W, Math.max(1.618 * flat, this.FACE_MIN_H / H)) : flat;
+  }
+  FACE_MIN_H = 56;   // a lower board is too small to be read from a distance: the clock stacks by itself
+  // The width that the clock has: its frame, less its own borders.
+  faceWidth(frame) { return Math.max(120, (frame ? frame.clientWidth : 0) - 4); }
+
   sizeDispBar(retry, forcePose) {
     const E = this.els;
     // Watch the wrap itself, exactly as the header dock is watched. sizeDispBar derives the scale
@@ -1276,20 +1257,16 @@ class Component extends DcLite {
     // will put it, so the finally-pass is a visual no-op instead of an end-of-fold snap. The fold
     // owns the LUT inversion timing itself (the switch belongs at the top of the arc, not here).
     if (this._faceFolding && !forcePose) return; // a pose fold is choreographing the bar — don't fight it
-    const avail = Math.max(120, wrap.clientWidth - 4);
-    const kFlat = avail / (2 * M.W); // fill the available width; on phones this drops below 1 so the wide bar fits
+    const avail = this.faceWidth(wrap), kFlat = this.faceScale(avail, 'flat');
     // AUTO-POSE: on narrow layouts the 20-digit line goes sub-legible while the desk pose is twice
     // the digit height in the same width — prefer STACKED there unless the user chose explicitly.
     if (!forcePose && !this._facePoseUser && this.state.section === 'display') {
-      const wantStack = M.H * kFlat < 56;
+      const wantStack = M.H * kFlat < this.FACE_MIN_H;
       const cur = this.state.facePose;
       if (wantStack && cur !== 'stacked') { this.setState({ facePose: 'stacked' }); return; }
       if (!wantStack && cur === 'stacked' && !((typeof localStorage !== 'undefined') && localStorage.getItem('pccweb.facePose'))) { this.setState({ facePose: 'flat' }); return; }
     }
-    const stacked = (forcePose || this.state.facePose) === 'stacked';
-    // Desk-pose digits earn a bump over the line (that is the pose's point) but stay bounded so a
-    // desktop stack doesn't balloon: min(full width, 1.4× the flat scale).
-    const k = stacked ? Math.min(avail / M.W, 1.4 * kFlat) : kFlat;
+    const stacked = (forcePose || this.state.facePose) === 'stacked', k = this.faceScale(avail, stacked ? 'stacked' : 'flat');
     const Wk = M.W * k, Hk = M.H * k;
     const bar = E.dispBar, dh = E.dispDateHalf, th = E.dispTimeHalf, fw = E.dispFoldWrap;
     for (const el of [dh, th]) { el.style.width = Wk + 'px'; el.style.height = Hk + 'px'; }
@@ -1314,10 +1291,7 @@ class Component extends DcLite {
       E.dispShadow.style.width = pw + 'px';
       E.dispShadow.style.left = 'calc(50% - ' + (pw / 2) + 'px)';
     }
-    // Reveal only now the bar is at its computed size. The markup ships it visibility:hidden
-    // at the 620px MAX default; showing it before this line is what let it flash "far too
-    // large then snap back" on any layout whose computed width is under that default.
-    if (E.dispBar) E.dispBar.style.visibility = 'visible';
+    if (bar) bar.dataset.pose = stacked ? 'stacked' : 'flat';     // it can be seen from here on, not before it has its size
     if (E.dispLink) {
       const L = E.dispLink;
       const pd = 3.2 * k;   // pins scale with the bar (no px floor) — a min clamp made them chunky when small
@@ -1341,34 +1315,6 @@ class Component extends DcLite {
     }
   }
 
-  // While a pose fold runs, dim the room behind the clock so the eye follows the object. The
-  // scrim must live INSIDE the bar's nearest transformed ancestor: that ancestor is the stacking
-  // context the bar's raised z-index lives in (and its containing block), so only there does
-  // scrim z 50 reliably sit under bar z 60. A body-level overlay would paint over the clock.
-  foldScrim(show) {
-    let sc = this._scrimEl;
-    if (show) {
-      clearTimeout(this._scrimT);   // a rapid re-fold must not lose its scrim to the last fold's removal timer
-      if (!sc) {
-        sc = document.createElement('div');
-        sc.setAttribute('data-fold-scrim', '');
-        sc.style.cssText = 'position:absolute;inset:0;background:rgba(8,7,5,.34);opacity:0;' +
-          'pointer-events:none;z-index:50;transition:opacity 360ms ease';
-        this._scrimEl = sc;
-      }
-      let host = null;
-      for (let n = this.els.dispBar; n && n !== document.body; n = n.parentElement) {
-        if (getComputedStyle(n).transform !== 'none') { host = n; break; }
-      }
-      (host || document.body).appendChild(sc);
-      sc.getBoundingClientRect();   // commit the opacity:0 start state — no rAF, which never fires in a hidden tab
-      sc.style.opacity = '1';
-    } else if (sc && sc.parentElement) {
-      sc.style.opacity = '0';
-      this._scrimT = setTimeout(() => { if (sc.parentElement && sc.style.opacity === '0') sc.parentElement.removeChild(sc); }, 300);
-    }
-  }
-
   // The FACE hero's pose fold — the same four beats as the header's, at hero scale: lift out of
   // the slot into the room, the in-plane cartwheel about the seam (LUT switch at the top of the
   // arc, the leaf's 180° cancelling the mounting flip), then settle back into the slot in the new
@@ -1385,7 +1331,8 @@ class Component extends DcLite {
       this.setState({ facePose: pose }); this.sizeDispBar(); return;
     }
     this._faceFolding = true;
-    this.foldScrim(true);
+    const frame = bar.parentElement;
+    frame.dataset.folding = '';                   // the room behind it gets darker
     const ease = 'cubic-bezier(.5,.03,.16,1)', easeMove = 'cubic-bezier(.55,.02,.14,1)';
     const face = () => this.faces.dispDate;
     const link = E.dispLink;
@@ -1400,12 +1347,11 @@ class Component extends DcLite {
       if (toStacked) {
         const Wk = parseFloat(dh.style.width) || 0, Hk = parseFloat(dh.style.height) || 0;
         const kk = Hk / M.H, pin = 6 * kk;
-        const avail = Math.max(120, (bar.parentElement ? bar.parentElement.clientWidth : 2 * Wk) - 4);
-        const kS = Math.min(avail / M.W, 1.4 * kk);       // stacked scale, same law as sizeDispBar
+        const kS = this.faceScale(this.faceWidth(bar.parentElement), 'stacked');
         const s = kS / kk, WS = M.W * kS;
         const O0 = bar.getBoundingClientRect();
         const D = Math.max(60, Wk + 24 - (O0.top - 60));   // clearance above the seam for the rising leaf
-        bar.style.zIndex = '60'; bar.style.transformOrigin = '0 0';
+        bar.style.transformOrigin = '0 0';
         wrap.style.transformOrigin = (Wk + pin) + 'px ' + pin + 'px';    // time-side pin
         inner.style.transformOrigin = (Wk - pin) + 'px ' + pin + 'px';   // date-side pin
         play(bar, [{ transform: 'translateY(0px)' }, { transform: 'translateY(' + D + 'px)' }],
@@ -1429,10 +1375,9 @@ class Component extends DcLite {
         // Reverse: swap to flat statics held folded (pixel-matched to the stacked rest), fly out,
         // unfold — leaf first, wrap with the plate following — then glide home flat.
         const C = dh.getBoundingClientRect();   // the stacked rest's leaf
-        const avail = Math.max(120, (bar.parentElement ? bar.parentElement.clientWidth : 240) - 4);
-        const kF = avail / (2 * M.W);
+        const kF = this.faceScale(this.faceWidth(bar.parentElement), 'flat');
         const Wk = M.W * kF, pin = 6 * kF, D = Wk + 24;
-        bar.style.zIndex = '60'; bar.style.transformOrigin = '0 0';
+        bar.style.transformOrigin = '0 0';
         if (face()) face().setInverted(false);
         // ONE synchronous block, no intermediate paint: flat statics through the ONE writer — halves,
         // canvases, link, PINS and SHADOW all land where the post-fold relayout will put them (the
@@ -1464,11 +1409,10 @@ class Component extends DcLite {
       }
     } finally {
       this._faceFolding = false;
-      this.foldScrim(false);
+      delete frame.dataset.folding;
       this.setState({ facePose: pose });
       this.sizeDispBar();
       for (const a of anims) { try { a.cancel(); } catch (e) {} }
-      bar.style.zIndex = '';
     }
   }
 
@@ -1587,8 +1531,8 @@ class Component extends DcLite {
         // Self-correcting: on any remount into Display the ref order can leave the halves
         // unsized. Detect the mismatch here (frame-driven, framework-agnostic) and re-run once.
         if (s.section === 'display' && s.phase === 'app' && this.els.dispWrap && this.els.dispDateHalf && this.els.dispWrap.clientWidth > 2) {
-          const M = this.MM, k = Math.max(120, this.els.dispWrap.clientWidth - 4) / (2 * M.W); // MUST match sizeDispBar or this drift check thrashes
-          if (Math.abs((parseFloat(this.els.dispDateHalf.style.width) || 0) - M.W * k) > 1) this.sizeDispBar();
+          const w = this.MM.W * this.faceScale(this.faceWidth(this.els.dispWrap), s.facePose);
+          if (Math.abs((parseFloat(this.els.dispDateHalf.style.width) || 0) - w) > 1) this.sizeDispBar();
         }
         this.driveEmu();
         this.allFaces((f) => f.render(now));
@@ -2016,9 +1960,12 @@ class Component extends DcLite {
     this.set2({ mode: 'text', text: t, standby: false, diag: 'off' });
     return t;
   }
+  // SEND, or Enter in its field. The field has the text as it is on the display then.
+  sendText() { const el = this.els.textInput, sent = el && this.showText(el.value); if (sent) el.value = sent; }
   addDataSource() {
     const g = (k) => this.els[k] ? this.els[k].value.trim() : '';
-    const endpoint = g('dsUrl'); if (!endpoint) return;
+    let endpoint = g('dsUrl'); if (!endpoint) { this.askFor('dsUrl'); return; }
+    if (!/^[a-z][\w+.-]*:/i.test(endpoint)) endpoint = 'https://' + endpoint;
     const mode = this.state.dsMode || 'json';
     const src = {
       id: 'ds' + Date.now(), name: g('dsName') || endpoint, endpoint, extractMode: mode,
@@ -2027,7 +1974,7 @@ class Component extends DcLite {
       autoPush: false, enabled: true,
     };
     this.setState({ dataSources: this.state.dataSources.concat([src]) }, () => { this.saveDataSources(); this.startDataSources(); });
-    for (const k of ['dsName', 'dsUrl', 'dsPath', 'dsFormat']) if (this.els[k]) this.els[k].value = '';
+    for (const [k, v] of [['dsName', ''], ['dsUrl', ''], ['dsPath', ''], ['dsFormat', '{v}']]) if (this.els[k]) this.els[k].value = v;
   }
   deleteDataSource(id) {
     this.dsValues.delete(id);
@@ -2368,23 +2315,6 @@ class Component extends DcLite {
   // The satellites in the position and those in view, as the receiver counts them. A dash: it did not say.
   satCount(S = this.session.S) { return [num(S.fix.sats), num(S.viewed)]; }
 
-  // ---------- style helpers ----------
-  seg(on, first) {
-    return 'font-family:var(--mono);font-size:11px;letter-spacing:.07em;padding:4px 11px;cursor:pointer;white-space:nowrap;border:0;' +
-      (first ? '' : 'border-left:1px solid var(--line);') +
-      (on ? 'color:var(--led);background:var(--led-fill);font-weight:700;box-shadow:inset 0 -2px 0 var(--led)' : 'color:var(--txt2);background:transparent');
-  }
-  cb(on) {
-    const base = 'width:26px;height:13px;flex:none;background-color:var(--well);background-repeat:no-repeat;background-size:10px 9px;transition:background-position .12s ease-out;';
-    return on
-      ? base + 'border:1px solid var(--led);background-image:linear-gradient(var(--led),var(--led));background-position:right 1px center;box-shadow:0 0 6px var(--led-glow)'
-      : base + 'border:1px solid var(--line2);background-image:linear-gradient(var(--line2),var(--line2));background-position:1px center';
-  }
-  rb(on) {
-    return on
-      ? 'width:12px;height:12px;flex:none;background:var(--led);border:1px solid var(--led);box-shadow:inset 0 0 0 2px var(--panel), 0 0 6px var(--led-glow)'
-      : 'width:12px;height:12px;flex:none;background:var(--well);border:1px solid var(--line2)';
-  }
   // The firmware's cyclable display modes (modes_enabled[]). key = UI id, mode = config/serial key.
   // Enabling one over serial jumps to it (set_mode_enabled -> requestMode).
   get MODE_DEFS() {
@@ -2521,6 +2451,7 @@ class Component extends DcLite {
   // match the trailing digit (the old `btn === 2` test was always false against a string id, so
   // BOTH buttons stepped forward — the back button was dead).
   onFaceButton(btn) {
+    if (this._reviewing) return;               // the face shows a recording, and the clock goes on behind it
     const back = /2$/.test(String(btn));
     // MENU OPEN → the tap scrolls the menu ring / steps the editor value, exactly like the hardware
     // (the same two buttons do double duty). menuState().layer 0 = clock (closed).
@@ -2548,6 +2479,7 @@ class Component extends DcLite {
   // tested, and rendered by the firmware — was unreachable (the face only single-tapped).
   _chord = { down: {}, active: false, stage: 0, timer: null };
   onFaceButtonDown(btn) {
+    if (this._reviewing) return;
     const n = /2$/.test(String(btn)) ? 2 : 1;
     this._chord.down[n] = Date.now();
     if (this._chord.down[1] && this._chord.down[2] && !this._chord.active && this.emu && this.emu.menuEvent) {
@@ -2578,42 +2510,44 @@ class Component extends DcLite {
     if (downAt) this.onFaceButton(btn);
   }
 
-  // External button strip (index.html, below the clock) → the SAME two-button chord protocol as the
-  // on-face furniture buttons, so the on-device menu stays fully drivable now that the board
-  // furniture is hidden for the clean menu-demo face. `which`: 1 = Button 1, 2 = Button 2,
-  // 'both' = Button 1+2 (the chord that opens/pages the menu). Tap = one step; holding a single
-  // button auto-repeats the step (mirrors the firmware's held-tap value acceleration); holding 1+2
-  // rolls the chord stages and release fires the shown stage — both handled by onFaceButtonDown/Up.
-  // One strip button is tracked at a time (the dedicated 1+2 button performs the chord atomically),
-  // and _extHold.down makes the up handler idempotent since pointerup AND pointercancel both fire.
-  _extHold = { timer: null, repeated: false, down: false };
+  // The three buttons under the clock: 1, 2, and both, which a pointer cannot hold on the clock itself. They do what the
+  // ones on its board do. One that is held steps again and again, and both held roll through the stages of the menu. One
+  // counts at a time (state.btnHeld), and only its own release ends it.
+  _again = null;
   extBtnDown(which, e) {
+    if (this._reviewing || this.state.btnHeld != null) return;
     if (e) { try { e.currentTarget.setPointerCapture(e.pointerId); } catch (x) {} }
-    if (this._extHold.down) return;
-    this._extHold.down = true; this._extHold.repeated = false;
+    this.setState({ btnHeld: which }); this._stepped = false;
     if (which === 'both') { this.onFaceButtonDown('d-btn-1'); this.onFaceButtonDown('d-btn-2'); return; }
-    const id = which === 2 ? 'd-btn-2' : 'd-btn-1';
-    this.onFaceButtonDown(id);
-    const tick = () => {
-      if (this._chord.active) return;            // a chord took over → stop the single-button repeat
-      this._extHold.repeated = true;
-      this.onFaceButton(id);                     // repeat the step while held
-      this._extHold.timer = setTimeout(tick, 140);
+    const id = 'd-btn-' + which, step = () => {
+      if (this._chord.active) return;            // the other one is held on the clock: the menu has them now
+      this._stepped = true; this.onFaceButton(id);
+      this._again = setTimeout(step, 140);
     };
-    this._extHold.timer = setTimeout(tick, 420); // initial hold delay before auto-repeat kicks in
+    this.onFaceButtonDown(id);
+    this._again = setTimeout(step, 420);
   }
-  extBtnUp(which, e) {
-    if (!this._extHold.down) return;             // idempotent: ignore the duplicate up (up + cancel/leave)
-    this._extHold.down = false;
-    if (this._extHold.timer) { clearTimeout(this._extHold.timer); this._extHold.timer = null; }
-    if (which === 'both') { this.onFaceButtonUp('d-btn-1'); this.onFaceButtonUp('d-btn-2'); return; }
-    const id = which === 2 ? 'd-btn-2' : 'd-btn-1';
-    if (this._extHold.repeated) {
-      this._extHold.repeated = false;
-      delete this._chord.down[which === 2 ? 2 : 1];   // hold already fired taps — drop the down without an extra lone tap
-    } else {
-      this.onFaceButtonUp(id);                   // short tap → the normal single step
-    }
+  extBtnUp(which) {
+    if (this.state.btnHeld !== which) return;
+    clearTimeout(this._again); this.setState({ btnHeld: null });
+    if (which === 'both') { this.onFaceButtonUp('d-btn-1'); this.onFaceButtonUp('d-btn-2'); }
+    else if (this._stepped) delete this._chord.down[which];      // it has stepped already
+    else this.onFaceButtonUp('d-btn-' + which);
+  }
+  // With a pointer, with Enter and Space for as long as the key is down, and with the click of a screen reader, which
+  // no press comes before.
+  faceButtons() {
+    return [[1, '1', 'Button 1'], [2, '2', 'Button 2'], ['both', '1 + 2', 'Buttons 1 and 2']].map(([b, k, says]) => ({
+      k, says, held: this.state.btnHeld === b, off: !!this._reviewing,
+      down: (e) => { if (!e.button) this.extBtnDown(b, e); },
+      up: () => this.extBtnUp(b),
+      keys: (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        if (e.type === 'keyup') this.extBtnUp(b); else if (!e.repeat) this.extBtnDown(b);
+      },
+      click: (e) => { if (e.detail === 0) { this.extBtnDown(b); this.extBtnUp(b); } },
+    }));
   }
 
   // Force an immediate face repaint after a menu event (menu FSM updated the firmware buffers, but
@@ -2707,12 +2641,6 @@ class Component extends DcLite {
     this._hwJsonErr = false;
     this.applyHwToFaces(); this.syncHwJson(); this.setState({});
   }
-  btn(primary, disabled) {
-    return 'font-family:var(--sans);font-size:12px;padding:6px 16px;background:transparent;border:1px solid ' +
-      (primary ? 'var(--led)' : 'var(--line2)') + ';color:var(--txt);cursor:' + (disabled ? 'default' : 'pointer') +
-      (disabled ? ';opacity:.4' : '');
-  }
-
   fmtDur(sec) {
     sec = Math.max(0, Math.floor(sec));
     const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -2891,16 +2819,15 @@ class Component extends DcLite {
   }
 
   // The panels below the face. They stay open or closed for the next visit.
-  toggleAccessory(key, then) {
-    const open = { ...(this.state.accessoryOpen || {}) };
-    open[key] = !open[key];
-    this.setState({ accessoryOpen: open }, then);
-    try { localStorage.setItem('pccweb.accOpen', JSON.stringify(open)); } catch (e) {}
-  }
-  // Open one, with the cursor in its field.
-  askFor(key, field) {
-    const focus = () => { const el = this.els[field]; if (el && el.focus) el.focus(); };
-    if ((this.state.accessoryOpen || {})[key]) focus(); else this.toggleAccessory(key, focus);
+  // Put the cursor into the field of what is missing.
+  askFor(field) { const el = this.els[field]; if (el && el.focus) el.focus(); }
+
+  // What the clock shows, in words, for who cannot see the picture.
+  faceSays() {
+    if (this.state.standby) return 'The clock is blank.';
+    const f = this._frame; if (!f) return 'The clock.';
+    const two = (i) => f.time.big.slice(i, i + 2).map((c) => (c === 'DASH' ? '-' : c === 'BLANK' ? '' : c)).join('');
+    return `The clock shows ${[f.dateRow.trim(), [two(0), two(2), two(4)].filter(Boolean).join(':')].filter(Boolean).join(', ')}.`;
   }
 
   // ---- FACE's readouts ----
@@ -2978,119 +2905,75 @@ class Component extends DcLite {
   withAge(sub) { const { rkAge, rkFresh } = this.rackFresh(); return rkAge && rkFresh !== 'live' ? rkAge : sub; }
 
   rvDisplay() {
-    const st = this.state;
-    const S = this.session && this.session.S;
-    const _mode = this.appMode();
-    const acc = st.accessoryOpen || {};
+    const st = this.state, mode = this.appMode(), rv = !!this._reviewing, real = mode === 'connected', off = rv || mode === 'standby';
+    const place = this.placeShown(), own = !real && !rv, bad = st.placeBad || {}, zone = st.tzOverride;
+    const one = this.enabledModeKeys().length < 2 && st.mode === 'time' && st.diag === 'off' && !st.standby;       // a tap changes nothing
+    const pick = (list, now, set, off = false) => list.map(([k, name]) => ({ k, name, on: k === now, off, pick: () => set(k) }));
+    const later = (change) => { const d = new Date(); change(d); return d.getTime(); };
+    const enter = (act, off) => (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!off) act(); } };       // in a field: what the button beside it does
+    const setCd = () => {
+      const v = this.els.cdInput && this.els.cdInput.value, t = v ? new Date(v).getTime() : NaN;
+      if (isNaN(t)) this.askFor('cdInput'); else this.set2({ countdownTo: t, mode: 'countdown', standby: false, diag: 'off' });
+    };
     return {
-      // Accessory tier (Move 5) — disclosure toggles + live glance summaries for the folded panels.
-      accTogText: () => this.toggleAccessory('text'), accOpenText: acc.text ? 'true' : 'false', accChevText: acc.text ? '▾' : '▸',
-      accStatText: st.text ? ('“' + (st.text.length > 16 ? st.text.slice(0, 15) + '…' : st.text) + '” · ' + String(st.marqueeSpeed || 'std').toUpperCase()) : 'NO TEXT',
-      accTogCd: () => this.toggleAccessory('countdown'), accOpenCd: acc.countdown ? 'true' : 'false', accChevCd: acc.countdown ? '▾' : '▸',
-      accStatCd: st.countdownTo > 0 ? (new Date(st.countdownTo).toISOString().slice(0, 16).replace('T', ' ') + ' UTC') : 'NOT SET',
-      accTogDs: () => this.toggleAccessory('datasources'), accOpenDs: acc.datasources ? 'true' : 'false', accChevDs: acc.datasources ? '▾' : '▸',
-      accStatDs: (st.dataSources && st.dataSources.length) ? (st.dataSources.length + ' SOURCE' + (st.dataSources.length === 1 ? '' : 'S')) : 'NONE',
-      accTogWx: () => this.toggleAccessory('weather'), accOpenWx: acc.weather ? 'true' : 'false', accChevWx: acc.weather ? '▾' : '▸',
       ...this.rackFresh(),
-      faceRoomCap: _mode === 'connected' ? 'MK IV FACE — LIVE HARDWARE' : _mode === 'simulation' ? 'MK IV FACE — SIMULATION' : 'MK IV FACE — SYSTEM TIME',
-      // POSE (flat line / stacked desk pose) + FULL FACE — Act III of the presentation grammar.
-      ssPoseFlat: this.seg(st.facePose !== 'stacked', true), ssPoseStack: this.seg(st.facePose === 'stacked', false),
-      onPoseFlat: () => this.foldFacePose(false), onPoseStack: () => this.foldFacePose(true),
-      // Hardware calibration overlay — drag the board furniture on the face, read the mm here.
-      hwCalibrateOn: !!st.hwCalibrate,
-      hwCalShow: false,   // furniture positions are baked to gospel defaults — hide the calibrate entry (flip to re-enable)
-      hwCalBtnLabel: st.hwCalibrate ? '● CALIBRATING — TAP TO FINISH' : 'CALIBRATE HARDWARE',
-      hwCalBtnStyle: 'font-family:var(--mono);font-size:9px;letter-spacing:.08em;border-radius:4px;padding:4px 9px;cursor:pointer;' + (st.hwCalibrate ? 'color:#000;background:var(--beta);border:1px solid var(--beta)' : 'color:var(--beta);background:transparent;border:1px solid var(--beta)'),
-      onHwCalibrate: () => this.toggleHwCalibrate(),
-      hwReadout: (this.hwConfig || []).map((f) => f.id.padEnd(9) + ' x=' + String(f.x).padStart(6) + ' mm   y=' + String(Math.round(f.y * 34.56)).padStart(2) + ' mm').join('\n'),
-      refHwJson: this.ref('hwJson'),
-      onHwJsonInput: () => this.onHwJsonInput(),
-      hwJsonBorder: this._hwJsonErr ? 'var(--none)' : 'var(--line2)',
-      hwJsonStatusColor: this._hwJsonErr ? 'var(--none)' : 'var(--lock)',
-      hwJsonStatus: this._hwJsonErr ? '✗ INVALID JSON · LAST VALID EDIT APPLIED' : '✓ APPLIED LIVE TO THE CLOCK',
-      onHwCopy: () => { try { navigator.clipboard.writeText(JSON.stringify(this.hwConfig, null, 2)); } catch (e) {} },
-      onHwReset: () => this.resetHwConfig(),
-      // External button strip → drive the on-device menu (the board furniture buttons are hidden).
-      // Fourth wall: the menu these buttons drive belongs to the BUILT-IN firmware. With a real
-      // clock connected the face shows the device's data, so say whose menu this is — the exact
-      // ambiguity that once convinced a user their bench clock had a menu its flash predates.
-      menuBtnNoteOn: _mode === 'connected',
-      onB1Down: (e) => this.extBtnDown(1, e), onB1Up: (e) => this.extBtnUp(1, e),
-      onB2Down: (e) => this.extBtnDown(2, e), onB2Up: (e) => this.extBtnUp(2, e),
-      onBBothDown: (e) => this.extBtnDown('both', e), onBBothUp: (e) => this.extBtnUp('both', e),
-      // STANDBY front door: connect-first. A real Mk IV is the point; a simulation is the equal-but-
-      // quieter fallback for anyone without hardware. Shown only while in Standby.
-      standbyOn: _mode === 'standby',
-      onStandbyConnect: () => this.connectRealDevice(),
-      standbyTitle: st.linkLost === 'lost' ? 'RECONNECTING · CLOCK LOST' : st.linkLost ? 'WAITING · NO CLOCK ON USB' : 'STANDBY · NO CLOCK CONNECTED',
-      onStandbyExplore: () => this.setSim(true),
-      standbySerialNote: this.state.bridgeInfo ? 'PCC BRIDGE DETECTED'
-        : (typeof navigator !== 'undefined' && !!navigator.serial) ? 'WEB SERIAL READY'
-        : 'NO WEB SERIAL · RUN pccd (DEVICE › CONNECTION)',
-      sourceTag: (S && S.real) ? 'MK IV · LIVE · CONTROLS COMMAND DEVICE · BUTTONS NOT REPORTED' : this.emuSourceTag(),
-      cbHdrBar: this.cb(st.hdrBar),
-      oHdrBar: () => {
-        const v = !st.hdrBar;
-        localStorage.setItem('pccweb.hdrbar', v ? '1' : '0');
-        this.setState({ hdrBar: v });
-      },
-      ssModeTime: this.seg(st.mode === 'time', true), ssModeText: this.seg(st.mode === 'text', false), ssModeCd: this.seg(st.mode === 'countdown', false),
-      // DATE ROW SOURCE only means something when the firmware is rendering the row (simulation or a
-      // connected clock). In STANDBY the face is plain host time, so the control is inert — grey it
-      // out + block clicks instead of letting a button light up with no effect on the face.
-      modeSelDisabled: this.appMode() === 'standby',
-      modeSelWrapStyle: 'display:flex;border:1px solid var(--line);border-radius:var(--r-1);overflow:hidden' + (this.appMode() === 'standby' ? ';opacity:.4;pointer-events:none' : ''),
-      onModeTime: () => this.set2({ mode: 'time', standby: false, diag: 'off' }),
-      // Without a text or a target there is nothing to show: the button opens the panel that asks for one.
-      onModeText: () => { if (!this.showText(st.text)) this.askFor('text', 'textInput'); },
-      onModeCd: () => { if (st.countdownTo > 0) this.set2({ mode: 'countdown', standby: false, diag: 'off' }); else this.askFor('countdown', 'cdInput'); },
-      modeIsText: st.mode === 'text', modeIsCd: st.mode === 'countdown',
+      // ---- the clock
+      faceNow: !rv, faceSays: this.faceSays(), faceBtns: this.faceButtons(),
+      btnNote: rv ? 'The buttons are off in REVIEW.' : off ? 'Hold 1 + 2 for the menu, and to choose in it. Tap 1 or 2 to move.'
+        : (one ? 'Only one mode is on: DEVICE has more, under DISPLAY MODES. ' : `Tap 1 or 2 for another mode${real ? ', on the clock too' : ''}. `)
+          + (real ? 'The menu (hold 1 + 2) changes nothing on the clock.' : 'Hold 1 + 2 for the menu, and to choose in it.'),
+      poses: pick([['flat', 'Flat'], ['stacked', 'Stacked']], st.facePose === 'stacked' ? 'stacked' : 'flat', (k) => this.foldFacePose(k === 'stacked')),
+      // ---- the date row. Without a text or a target there is nothing to show: the cursor goes into the field for it.
+      rowShows: pick([['time', 'Modes'], ['text', 'Text'], ['countdown', 'Countdown']], st.mode, (k) => {
+        if (k === 'text') { if (!this.showText(st.text)) this.askFor('textInput'); }
+        else if (k === 'countdown' && !(st.countdownTo > 0)) this.askFor('cdInput');
+        else this.set2({ mode: k, standby: false, diag: 'off' });
+      }, off),
+      rowOff: off,
+      rowNote: rv ? 'Off in REVIEW.' : off ? 'For a clock or a simulation.' : 'SEND and SET show it at once. A text of more than 10 characters scrolls while this page is open.',
       textVal: st.text,
-      onSendText: () => { const el = this.els.textInput, sent = el && this.showText(el.value); if (sent) el.value = sent; },   // as it is on the display
-      onClearText: () => {
+      onSendText: () => this.sendText(), onTextKey: enter(() => this.sendText(), off),
+      clearOff: rv, onClearText: () => {
         if (this.els.textInput) this.els.textInput.value = '';
         if (this.state.mode === 'text') this.set2({ mode: 'time', text: '' }); else this.setState({ text: '' });
       },
-      // DATA SOURCES — the saved REST sources merged with their last polled value + per-row actions.
+      speeds: pick([['slow', 'Slow'], ['std', 'Standard'], ['fast', 'Fast']], st.marqueeSpeed, (k) => this.setState({ marqueeSpeed: k })),
+      cdVal: st.countdownTo > 0 ? this.msToLocalInput(st.countdownTo) : '',
+      onSetCd: setCd, onCdKey: enter(setCd, off),
+      cdPresets: [['+1 week', (d) => d.setDate(d.getDate() + 7)], ['+1 month', (d) => d.setMonth(d.getMonth() + 1)], ['+1 year', (d) => d.setFullYear(d.getFullYear() + 1)], ['New year', (d) => { d.setFullYear(d.getFullYear() + 1, 0, 1); d.setHours(0, 0, 0, 0); }]]
+        .map(([k, change]) => ({ k, off, set: () => this.setCdTarget(later(change)) })),
+      // ---- data sources: what each one says now, and what can be done with it
       dsList: st.dataSources.map((s) => {
-        const v = this.dsValues.get(s.id), auto = this.dsAuto(s), off = _mode === 'standby', yes = (b) => (b ? 'true' : 'false');
-        const val = !s.enabled ? 'OFF' : !v ? 'POLLING' : v.value ?? '⚠ ' + (v.error || 'error');
+        const v = this.dsValues.get(s.id), error = !!(v && v.value == null);
         return {
-          k: s.id, name: s.name, endpoint: s.endpoint, val, off, autoOn: yes(auto), pollOn: yes(s.enabled),
+          k: s.id, name: s.name, endpoint: s.endpoint, off,
+          val: !s.enabled ? 'OFF' : !v ? 'READING' : error ? v.error || 'ERROR' : v.value, st: s.enabled && v ? (error ? 'alert' : '') : 'absent',
+          autoOn: this.dsAuto(s), autoOff: rv, pollOn: !!s.enabled,
           onPush: () => this.pushDataSource(s),
           onAuto: () => this.toggleDsAuto(s),
           onTog: () => this.mutateDataSource(s.id, (x) => (x.enabled = !x.enabled, x)),
           onDel: () => this.deleteDataSource(s.id),
         };
       }),
-      dsEmpty: st.dataSources.length === 0,
-      rbDsJson: this.rb(st.dsMode === 'json'), rbDsRegex: this.rb(st.dsMode === 'regex'), rbDsText: this.rb(st.dsMode === 'text'),
-      oDsJson: () => this.setState({ dsMode: 'json' }), oDsRegex: () => this.setState({ dsMode: 'regex' }), oDsText: () => this.setState({ dsMode: 'text' }),
-      dsPathPlaceholder: st.dsMode === 'json' ? 'JSON path · e.g. main.temp' : st.dsMode === 'regex' ? 'regex · 1st capture group' : 'unused for TEXT (first line)',
-      onDsAdd: () => this.addDataSource(),
-      ssSpdSlow: this.seg(st.marqueeSpeed === 'slow', true), ssSpdStd: this.seg(st.marqueeSpeed === 'std', false), ssSpdFast: this.seg(st.marqueeSpeed === 'fast', false),
-      onSpdSlow: () => this.setState({ marqueeSpeed: 'slow' }), onSpdStd: () => this.setState({ marqueeSpeed: 'std' }), onSpdFast: () => this.setState({ marqueeSpeed: 'fast' }),
-      marqueeNote: nextScroll(st.text, 0) != null ? 'SCROLLS · ' + st.text.length + ' CHARACTERS' : 'SCROLLS FROM 11 CHARACTERS',
-      onSetCd: () => { const v = this.els.cdInput && this.els.cdInput.value; const t = v ? new Date(v).getTime() : NaN; if (!isNaN(t)) this.set2({ countdownTo: t, mode: 'countdown', standby: false, diag: 'off' }); },
-      // Countdown targets are events (New Year, a launch, a deadline) — long-term, not minutes away.
-      onCd1w: () => this.setCdTarget(Date.now() + 7 * 864e5),
-      onCd1mo: () => { const d = new Date(); d.setMonth(d.getMonth() + 1); this.setCdTarget(d.getTime()); },
-      onCd1y: () => { const d = new Date(); d.setFullYear(d.getFullYear() + 1); this.setCdTarget(d.getTime()); },
-      onCdNye: () => { const y = new Date().getFullYear(); this.setCdTarget(new Date(y + 1, 0, 1, 0, 0, 0).getTime()); }, // local midnight, next Jan 1
-      cdTargetLabel: st.countdownTo ? this.msToLocalInput(st.countdownTo).replace('T', ' ') : '— NOT SET',
-      // Observer location shim: drives the emulator's virtual GPS (sidereal/solar/grid + real sky).
-      ...((p) => ({ emuLatVal: p.lat == null ? '' : p.lat.toFixed(4), emuLonVal: p.lat == null ? '' : p.lon.toFixed(4) }))(this.placeShown()),
-      emuObserverTag: this.emuObserverTag(),
-      emuTzTag: this.emuTzTag(),
-      // In CONNECTED mode the observer IS the clock's own GPS fix — the app reflects it, it can't
-      // override it. Lock the location controls (device drives location); editable in sim/standby.
-      obsCtrlDisabled: this.appMode() === 'connected' || !!this._reviewing,
-      obsGeoStyle: 'display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--face-led,#ff4530);background:transparent;border:1px solid var(--face-led,#ff4530);border-radius:5px;padding:8px 13px;cursor:' + (this.appMode() === 'connected' ? 'not-allowed;opacity:.4' : 'pointer'),
-      obsSetStyle: 'font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--txt);background:var(--well);border:1px solid var(--line2);padding:6px 12px;margin-left:4px;cursor:' + (this.appMode() === 'connected' ? 'not-allowed;opacity:.4' : 'pointer'),
-      onGeolocate: () => this.geolocate(false),
-      onSetLoc: () => this.setPlace(parseFloat(this.els.emuLat && this.els.emuLat.value), parseFloat(this.els.emuLon && this.els.emuLon.value), 'manual'),
-      apSrcLocal: st.utc ? 'false' : 'true', apSrcUtc: st.utc ? 'true' : 'false',
-      oSrcLocal: () => this.setZone('auto'), oSrcUtc: () => this.setZone('Etc/UTC'),
+      dsModes: pick([['json', 'JSON path'], ['regex', 'Regex'], ['text', 'First line']], st.dsMode, (k) => this.setState({ dsMode: k })),
+      dsPathOn: st.dsMode !== 'text', dsPathName: st.dsMode === 'regex' ? 'Pattern' : 'Path', dsPathHint: st.dsMode === 'regex' ? 'the first group counts' : 'main.temp',
+      onDsAdd: () => this.addDataSource(), onDsKey: enter(() => this.addDataSource()),
+      // ---- the place and its zone. A clock has its own place: the fix.
+      placeSays: place.name, placeOwn: own,
+      emuLatVal: place.lat == null ? '' : place.lat.toFixed(4), emuLonVal: place.lat == null ? '' : place.lon.toFixed(4),
+      latBad: !!bad.lat, lonBad: !!bad.lon,
+      onSetLoc: () => this.placeByHand(), onPlaceKey: enter(() => this.placeByHand()), onGeolocate: () => this.geolocate(false),
+      zonePicks: pick([['auto', 'Auto'], ['Etc/UTC', 'UTC'], ...(zone === 'auto' || zone === 'Etc/UTC' ? [] : [[zone, zone.split('/').pop().replace(/_/g, ' ')]])], zone, (k) => { if (k !== zone) this.setZone(k); }, rv),
+      placeNote: (rv ? 'The place is the recorded fix.' : real ? 'The place is the GPS fix of the clock.' : 'The sun, the stars, the grid square and the sky are for this place.')
+        + (rv ? '' : ' AUTO finds its zone. DEVICE has the other zones, under DISPLAY MODES.'),
+      // ---- where the parts sit on the boards. The positions are measured by hand and in the app, so this tool is not
+      // offered. To have it back: true.
+      hwCalShow: false,
+      hwCalibrateOn: !!st.hwCalibrate, onHwCalibrate: () => this.toggleHwCalibrate(),
+      refHwJson: this.ref('hwJson'), onHwJsonInput: () => this.onHwJsonInput(),
+      hwJsonSays: this._hwJsonErr ? 'NOT VALID, NOT USED' : 'IN USE HERE', hwJsonSt: this._hwJsonErr ? 'alert' : 'live',
+      hwCopy: this.copyName('hw', 'Copy JSON'), onHwCopy: () => this.copy('hw', JSON.stringify(this.hwConfig, null, 2)),
+      onHwReset: () => this.resetHwConfig(),
     };
   }
 
@@ -3194,7 +3077,7 @@ class Component extends DcLite {
       : st.linkLost === 'lost' ? ['The clock is gone from USB. The app connects again when it is back.']
       : st.linkLost ? ['pccd runs, and no clock is on USB. The app connects when there is one.']
       : sim ? ['A simulated clock runs in this page. No data here is from a real one.']
-      : way ? ['No clock is connected. The page shows the time of this computer.']
+      : way ? ['No clock is connected.' + (this._reviewing ? '' : ' The page shows the time of this computer.')]
       : ['This page cannot reach a clock.' + (blocked ? ' The browser keeps it from pccd: open the local copy.' : ' It needs pccd on this computer, or a Chromium browser on https or localhost.'), 'alert'];
     const drive = via !== 'bridge' ? (st.cfgName ? ['READ BY THE BROWSER', 'live'] : ['NOT READ', 'warn'])
       : bi && bi.drive ? [bi.drive, 'live']                            // the path as it is: case matters on Linux
@@ -3337,11 +3220,11 @@ class Component extends DcLite {
 
   // ADVANCED: tests on the display, how often it is drawn, a restart.
   rvAdvanced() {
-    const st = this.state, S = this.session && this.session.S;
-    const pick = (k, name) => ({ k, name, on: st.diag === k, set: () => this.set2(k === 'off' ? { diag: k } : { diag: k, standby: false }) });
+    const st = this.state, S = this.session && this.session.S, rv = !!this._reviewing, off = rv || this.appMode() === 'standby';
+    const pick = (k, name) => ({ k, name, on: st.diag === k, off, set: () => this.set2(k === 'off' ? { diag: k } : { diag: k, standby: false }) });
     return {
       tests: [pick('off', 'OFF'), pick('test', 'DISPLAY TEST'), pick('vbat', 'BATTERY'), pick('satview', 'SAT VIEW'), pick('ttff', 'FIRST FIX TIME')],
-      testsNote: this.appMode() === 'standby' ? 'A test needs a clock, or a simulation.' : 'A test stays on the display until OFF.',
+      testsNote: rv ? 'Off in REVIEW.' : off ? 'A test needs a clock, or a simulation.' : 'A test stays on the display until OFF.',
       mxVal: st.matrixFreq, onMx: (e) => { this.setState({ matrixFreq: e.target.value }); this.command('MATRIX_FREQUENCY = ' + e.target.value); },
       onReboot: () => {
         if (!(this.session && this.session.S.connected && !this.session.S.rebooting)) return;
@@ -3387,6 +3270,7 @@ class Component extends DcLite {
   /// How to read the sky plot, how far back its tracks go when that is less than the span, and where the horizon comes from.
   skyLegend() {
     const st = this.state, says = ['North is up. The rings are 30° and 60° high. Size: signal strength. Filled: used in the fix.'];
+    if (this.appMode() === 'simulation' && !this._reviewing && !this.emu.state().satsReal) return 'No orbits from CelesTrak, so this simulation has no satellites.';
     if (!this.session || st.section !== 'satellites') return says[0];
     const { short } = this.skyHistory();
     if (short != null && (st.skyTrails || st.skyHeatmap)) says.push(`The ${st.skyTrails ? 'trails reach' : 'heat map reaches'} back ${reach(short)}.`);
@@ -4511,7 +4395,7 @@ class Component extends DcLite {
   paintFaceAt(ms) {
     const two = (n) => [Math.floor(n / 10), n % 10], d = new Date(ms + this.zoneNow(ms).offset * 1000);
     const big = [...two(d.getUTCHours()), ...two(d.getUTCMinutes()), ...two(d.getUTCSeconds())], dateRow = d.toISOString().slice(0, 10);
-    const frame = { dateRow, time: { mode: 'cells', big, small: ['DASH', 'DASH', 'DASH'], dp: false, colonsOn: true, colonStep: 0 } };
+    const frame = this._frame = { dateRow, time: { mode: 'cells', big, small: ['DASH', 'DASH', 'DASH'], dp: false, colonsOn: true, colonStep: 0 } };
     const bright = Math.pow(this.state.brightness, this.state.gamma);
     for (const k of this.EMU_FACES) {
       const f = this.faces[k]; if (!f) continue;

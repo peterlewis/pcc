@@ -25,9 +25,13 @@ class Text extends Node {
 }
 class Element extends Node {
     nodeType = 1; style = {}; attributes = []; listeners = {}; ownerDocument = document;
-    constructor(tag) { super(); this.tagName = tag.toUpperCase(); if (tag === 'template') this.content = new Element('fragment'); }
+    constructor(tag) {
+        super(); this.tagName = tag.toUpperCase();
+        if (tag === 'template') this.content = new Element('fragment');
+        if (tag === 'input' || tag === 'textarea') { let v = ''; Object.defineProperty(this, 'value', { get: () => v, set: (x) => { v = x == null ? '' : String(x); } }); }      // always a text
+    }
     getAttribute(n) { return this.attributes.find((a) => a.name === n)?.value ?? null; }
-    setAttribute(n, v) { const a = this.attributes.find((x) => x.name === n); if (a) a.value = String(v); else this.attributes.push({ name: n, value: String(v) }); }
+    setAttribute(n, v) { if (n === 'value' && 'value' in this) this.value = String(v); const a = this.attributes.find((x) => x.name === n); if (a) a.value = String(v); else this.attributes.push({ name: n, value: String(v) }); }
     removeAttribute(n) { this.attributes = this.attributes.filter((a) => a.name !== n); }
     addEventListener(t, fn) { (this.listeners[t] ??= []).push(fn); }
     fire(t, more = {}) { for (const fn of this.listeners[t] || []) fn({ type: t, target: this, ...more }); }

@@ -104,15 +104,15 @@ let html = readFileSync(resolve(web, 'index.html'), 'utf8');
 
   // Ceilings: hand-authored styling that a component already covers.
   const CEIL = [
-    { key: 'inline style="',            max: 120, n: count(/style="/g),
+    { key: 'inline style="',            max: 0, n: count(/style="/g),
       fix: 'use a component class from pcc-components.css' },
     { key: 'background:var(--panel)',   max: 0,   n: count(/background:var\(--panel\)/g),
       fix: 'this is the .mod chassis — use class="mod"' },
     { key: 'border:1px solid var(--line)', max: 0, n: count(/border:1px solid var\(--line\)/g),
       fix: 'this is the .mod / .rack edge — use the component' },
-    { key: 'background:var(--strip)',   max: 1,   n: count(/background:var\(--strip\)/g),
+    { key: 'background:var(--strip)',   max: 0,   n: count(/background:var\(--strip\)/g),
       fix: 'this is the engraved header — use class="mod__strip"' },
-    { key: 'var(--fs-body)  [prose budget]', max: 5, n: count(/var\(--fs-body\)/g),
+    { key: 'var(--fs-body)  [prose budget]', max: 0, n: count(/var\(--fs-body\)/g),
       fix: 'sans prose is legal only in .lead — a readout is a value, a caption is .cap, a silkscreen is .mod__legend' },
   ];
 

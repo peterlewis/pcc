@@ -200,7 +200,7 @@ test('the sky plot draws the measured horizon, or says what it needs', async (t)
     assert.ok(Math.abs(o.heights[12] - 40) <= 2);
     // A simulation has no recordings.
     const sim = await startApp({ clock: false, left: true });
-    sim.rv().onStandbyExplore();
+    sim.setSim(true);
     assert.deepEqual(sim.horizonOf(), { heights: null, note: 'The horizon needs recordings from pccd.' });
 });
 

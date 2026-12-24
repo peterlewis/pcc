@@ -1,0 +1,248 @@
+// FACE: what its page says, and what its controls do when a person uses them. (Its readouts are in face.test.mjs.)
+process.env.TZ = 'Europe/London';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { inside, run, startApp, until, withClock, withSim } from './app.mjs';
+import { all, control, has, name, one, press, pressOn, room, show, words } from './markup.mjs';
+
+const standby = async (more = {}) => inside(await startApp({ clock: false, left: true, ...more }));
+/// The clock's own part of the page, above the readouts.
+const hero = (app) => { app.go('display'); return one(show(app), '.face'); };
+const mod = (app, title) => all(room(app, 'display'), '.mod').find((m) => words(one(m, 'h2')) === title);
+const buttons = (el) => all(el, 'button').filter((b) => !has(b, 'disabled')).map(name);
+const sent = (app, act) => { const n = app.bridge.sent.length; act(); return app.bridge.sent.slice(n); };
+const review = (app) => { app._review = { playT: Date.now() / 1000 - 60, source: 'pccd' }; app._replay = { seek() {}, kind: 'pccd' }; app.enterReview(); };
+const LOST = 'No clock is connected. The page shows the time of this computer.';
+
+test('FACE says once that no clock is connected, with the ways on beside it', async (t) => {
+    const app = await standby(), says = () => words(hero(app)) + ' ' + words(room(app, 'display'));
+    assert.equal(says().split(LOST).length, 2);
+    assert.equal(says().match(/no clock|not connected|system time|standby/gi).length, 1, says());
+    const about = () => buttons(hero(app)).filter((b) => /connect|simulat|try/i.test(b));
+    assert.deepEqual(about(), ['Connect device', 'Simulate']);
+    press(app, 'display', 'Simulate');
+    assert.deepEqual([app.appMode(), about()], ['simulation', ['Connect device', 'Stop the simulation']]);
+    assert.match(words(hero(app)), /A simulated clock runs in this page\. No data here is from a real one\./);
+    press(app, 'display', 'Stop the simulation');
+    assert.equal(app.appMode(), 'standby');
+});
+
+test('with a clock FACE offers no connection, and says where its controls go', async () => {
+    const app = await withClock(), says = words(hero(app));
+    assert.deepEqual(buttons(hero(app)).filter((b) => /connect|simulat|try/i.test(b)), []);
+    assert.match(says, /What you change here goes to the clock/);
+    assert.match(says, /The menu \(hold 1 \+ 2\) changes nothing on the clock\./);
+});
+
+test('the picture of the clock says what it shows', async (t) => {
+    const app = await withSim(t), says = () => all(hero(app), (el) => el.getAttribute('role') === 'img').map((el) => el.getAttribute('aria-label'));
+    app.frame(100);
+    assert.deepEqual(says(), ['The clock shows 2026-12-24, 12:02:00.']);
+    app.state.standby = true;
+    assert.deepEqual(says(), ['The clock is blank.']);
+});
+
+// ---- the clock's two buttons
+const key = (el, type, k, more = {}) => { let kept = 0; el.fire(type, { key: k, repeat: false, preventDefault: () => kept++, ...more }); return kept; };
+const pointer = (el, type) => el.fire(type, { pointerId: 1, button: 0, detail: 1, currentTarget: { setPointerCapture() {} } });
+function count(app) { const n = { 1: 0, 2: 0 }; for (const k of [1, 2]) { const real = app.emu['button' + k]; app.emu['button' + k] = () => { n[k]++; real(); }; } return n; }
+
+test('the clock\'s buttons: one step for a press, a key, or a screen reader\'s click', async (t) => {
+    const app = await withSim(t), n = count(app), b = (label) => control(app, 'display', label);
+    pointer(b('Button 1'), 'pointerdown'); pointer(b('Button 1'), 'pointerup'); pointer(b('Button 1'), 'click');
+    assert.deepEqual(n, { 1: 1, 2: 0 });
+    for (const k of ['Enter', ' ']) {
+        assert.equal(key(b('Button 2'), 'keydown', k), 1, 'the page does not scroll and no click follows');
+        key(b('Button 2'), 'keydown', k, { repeat: true });
+        assert.equal(key(b('Button 2'), 'keyup', k), 1);
+    }
+    assert.deepEqual(n, { 1: 1, 2: 2 });
+    b('Button 1').fire('click', { detail: 0 });
+    assert.deepEqual(n, { 1: 2, 2: 2 });
+    assert.equal(key(b('Button 1'), 'keydown', 'Tab') + key(b('Button 1'), 'keyup', 'Tab'), 0, 'Tab goes on');
+    pointer(b('Button 1'), 'pointercancel');
+    assert.deepEqual(n, { 1: 2, 2: 2 });
+});
+
+test('with one mode on, a tap has nowhere to go, and the page says so', async (t) => {
+    const app = await withSim(t), row = () => { app.frame(100); return app.emu.frame().dateRow; }, tap = () => control(app, 'display', 'Button 1').fire('click', { detail: 0 });
+    const was = row(); tap();
+    assert.equal(row(), was);
+    assert.match(words(hero(app)), /Only one mode is on: DEVICE has more, under DISPLAY MODES\. Hold 1 \+ 2 for the menu/);
+    pressOn(app, 'devmodes', 'MOON PHASE');                  // it goes on, and is shown
+    assert.match(words(hero(app)), /Tap 1 or 2 for another mode\. Hold/);
+    tap();
+    assert.equal(row(), was);
+});
+
+test('both buttons held open the clock\'s menu, with the keys too, and the button shows it', async (t) => {
+    const app = await withSim(t), both = () => control(app, 'display', 'Buttons 1 and 2'), menu = () => app.emu.menuState().layer;
+    key(both(), 'keydown', 'Enter');
+    assert.ok(has(both(), 'data-held') && !has(control(app, 'display', 'Button 1'), 'data-held'));
+    key(both(), 'keyup', 'Enter');
+    assert.deepEqual([menu(), has(both(), 'data-held')], [1, false]);
+    const at = app.emu.menuState().section;
+    control(app, 'display', 'Button 1').fire('click', { detail: 0 });
+    assert.notEqual(app.emu.menuState().section, at, 'a tap moves in the menu');
+    key(both(), 'keydown', ' ');
+    both().fire('blur');                                     // the focus goes away while the key is down
+    assert.deepEqual([app._chord.active, app._chord.timer, has(both(), 'data-held')], [false, null, false]);
+});
+
+test('in REVIEW the buttons and the date row are off, and nothing goes to the clock', async () => {
+    const app = await withClock();
+    app.setState({ dataSources: [{ id: 'a', name: 'Temp', endpoint: 'https://feed.test/t', displayFormat: '{v}', pollSec: 3600, enabled: false }] });
+    app.dsValues.set('a', { value: '21' }); app.els.textInput = { value: 'HELLO' }; app.els.cdInput = { value: '2030-01-01T09:00' };
+    review(app);
+    assert.deepEqual(['Button 1', 'Button 2', 'Buttons 1 and 2', 'Modes', 'Text', 'Countdown', 'Send', 'Clear', 'Set the countdown', 'Send Temp', 'Auto for Temp'].filter((b) => !has(control(app, 'display', b), 'disabled')), []);
+    assert.match(words(hero(app)), /off in REVIEW/);
+    assert.deepEqual(sent(app, () => { for (const field of ['Text for the date row', 'Count down to']) control(app, 'display', field).fire('keydown', { key: 'Enter', preventDefault() {} }); }), [], 'Enter in a field neither');
+    assert.deepEqual(sent(app, () => { for (const b of ['d-btn-1', 'd-btn-2']) { app.onFaceButtonDown(b); app.onFaceButtonUp(b); } }), [], 'the two on the edge of the board');
+    app.exitReview();
+    assert.ok(!has(control(app, 'display', 'Button 1'), 'disabled'));
+});
+
+// ---- the date row
+test('DATE ROW: Modes, Text and Countdown are one of three, and nothing without a clock', async (t) => {
+    const app = await standby(), three = ['Modes', 'Text', 'Countdown'], at = () => three.filter((b) => control(app, 'display', b).getAttribute('aria-pressed') === 'true');
+    assert.deepEqual([...three, 'Send', 'Set the countdown', '+1 week'].filter((b) => !has(control(app, 'display', b), 'disabled')), []);
+    app.setSim(true);
+    assert.deepEqual(at(), ['Modes']);
+    let focus = ''; app.els.textInput = { value: '', focus: () => { focus = 'text'; } }; app.els.cdInput = { value: '', focus: () => { focus = 'countdown'; } };
+    press(app, 'display', 'Text');
+    assert.deepEqual([at(), focus], [['Modes'], 'text'], 'without a text the cursor goes into its field');
+    press(app, 'display', 'Countdown');
+    assert.deepEqual([at(), focus], [['Modes'], 'countdown']);
+    app.els.textInput.value = 'HELLO';
+    let kept = 0; control(app, 'display', 'Text for the date row').fire('keydown', { key: 'Enter', preventDefault: () => kept++ });
+    assert.deepEqual([at(), app.state.text], [['Text'], 'HELLO'], 'Enter sends it too');
+    press(app, 'display', 'New year');
+    assert.deepEqual([at(), control(app, 'display', 'Count down to').value], [['Countdown'], '2027-01-01T00:00'], 'the field has the target');
+    press(app, 'display', 'Clear');
+    assert.deepEqual([app.state.text, at()], ['', ['Countdown']]);
+});
+
+test('the speed of a long text is one of three', async (t) => {
+    const app = await withSim(t), speeds = ['Slow', 'Standard', 'Fast'], at = () => speeds.filter((b) => control(app, 'display', b).getAttribute('aria-pressed') === 'true');
+    assert.deepEqual(at(), ['Standard']);
+    press(app, 'display', 'Fast');
+    assert.deepEqual([at(), app.state.marqueeSpeed], [['Fast'], 'fast']);
+});
+
+// ---- data sources
+test('DATA SOURCES: a source is added in fields with names, and its buttons are named after it', async (t) => {
+    const app = await standby({ web: { 'https://feed.test/t': () => ({ main: { temp: 21 } }) } });
+    app.setSim(true);
+    for (const [label, ref, value] of [['Name', 'dsName', 'Temp'], ['Address', 'dsUrl', 'https://feed.test/t'], ['Path', 'dsPath', 'main.temp'], ['Format', 'dsFormat', '{v}C'], ['Every s', 'dsInterval', '60']]) {
+        control(app, 'display', label);
+        app.els[ref] = { value };
+    }
+    press(app, 'display', 'Add');
+    await until(() => app.dsValues.get(app.state.dataSources[0]?.id)?.value === '21C', 'the first value');
+    const row = () => one(mod(app, 'Data sources'), '.item');
+    assert.match(words(row()), /^Temp https:\/\/feed\.test\/t 21C /);
+    assert.deepEqual(buttons(row()), ['Send Temp', 'Auto for Temp', 'Poll Temp', 'Remove Temp']);
+    press(app, 'display', 'Send Temp');
+    assert.deepEqual([app.state.mode, app.state.text], ['text', '21C']);
+    press(app, 'display', 'Poll Temp');
+    assert.deepEqual([control(app, 'display', 'Poll Temp').getAttribute('aria-pressed'), words(one(row(), '.val'))], ['false', 'OFF']);
+    press(app, 'display', 'Remove Temp');
+    assert.deepEqual([app.state.dataSources, all(mod(app, 'Data sources'), '.item').length], [[], 0]);
+});
+
+test('DATA SOURCES: how the answer is read is one of three, and the first line needs no path', async () => {
+    const app = await standby();
+    assert.equal(control(app, 'display', 'JSON path').getAttribute('aria-pressed'), 'true');
+    press(app, 'display', 'Regex');
+    control(app, 'display', 'Pattern');
+    press(app, 'display', 'First line');
+    assert.deepEqual(all(mod(app, 'Data sources'), 'input').map(name), ['Name', 'Address', 'Format', 'Every s']);
+});
+
+test('DATA SOURCES: without an address nothing is added, and the cursor goes there', async () => {
+    const app = await standby(); let focus = 0;
+    app.els.dsUrl = { value: ' ', focus: () => focus++ };
+    press(app, 'display', 'Add');
+    assert.deepEqual([app.state.dataSources, focus], [[], 1]);
+});
+
+test('a data source that fails says why', async () => {
+    const source = { id: 'a', name: 'TEMP', endpoint: 'https://feed.test/none', extractMode: 'json', jsonKeyPath: 't', displayFormat: '{v}', pollSec: 3600, enabled: true };
+    const app = await standby({ local: { 'pccweb.dataSources': JSON.stringify([source]) } });
+    await until(() => app.dsValues.get('a')?.error, 'the first answer');
+    const says = one(mod(app, 'Data sources'), '.val');
+    assert.deepEqual([words(says), says.getAttribute('data-state')], ['HTTP 404', 'alert']);
+});
+
+// ---- place and zone
+const PLACE = ['Latitude', 'Longitude', 'Set the place', 'Use my location'];
+test('PLACE AND ZONE: the place can be set where it is the app\'s to choose', async (t) => {
+    const app = await standby(), there = () => all(mod(app, 'Place and zone'), (el) => PLACE.includes(name(el)) && has(el, 'aria-label') | /^(INPUT|BUTTON)$/.test(el.tagName)).map(name).filter((n) => PLACE.includes(n));
+    const stat = () => words(one(mod(app, 'Place and zone'), '.mod__stat'));
+    assert.deepEqual([there(), stat()], [PLACE, 'DEFAULT']);
+    assert.deepEqual(['Latitude', 'Longitude'].map((l) => control(app, 'display', l).value), ['51.4779', '-0.0015']);
+    app.els.emuLat = { value: '-33.86' }; app.els.emuLon = { value: '151.21' };
+    press(app, 'display', 'Set the place');
+    assert.deepEqual([app.here.lat, app.here.lon, stat()], [-33.86, 151.21, 'SET BY HAND']);
+    app.setSim(true);
+    assert.deepEqual(there(), PLACE);
+    const real = await withClock();
+    assert.deepEqual([all(mod(real, 'Place and zone'), 'input').length, words(one(mod(real, 'Place and zone'), '.mod__stat'))], [0, 'CLOCK GPS']);
+    review(real);
+    assert.equal(all(mod(real, 'Place and zone'), 'input').length, 0);
+    real.exitReview();
+});
+
+test('PLACE AND ZONE: a place that is none says so', async () => {
+    const app = await standby(), bad = () => ['Latitude', 'Longitude'].filter((l) => control(app, 'display', l).getAttribute('aria-invalid') === 'true');
+    app.els.emuLat = { value: '91' }; app.els.emuLon = { value: '' };
+    press(app, 'display', 'Set the place');
+    assert.deepEqual([bad(), app.here.src], [['Latitude', 'Longitude'], 'default']);
+    app.els.emuLat.value = '45';
+    press(app, 'display', 'Set the place');
+    assert.deepEqual(bad(), ['Longitude']);
+    app.els.emuLon.value = '7';
+    press(app, 'display', 'Set the place');
+    assert.deepEqual([bad(), app.here.src], [[], 'manual']);
+});
+
+test('PLACE AND ZONE: the zone is Auto, UTC, or the one that DEVICE has set', async () => {
+    const app = await withClock();
+    const zones = () => all(mod(app, 'Place and zone'), '.seg__btn').map((b) => [name(b), b.getAttribute('aria-pressed')]);
+    assert.deepEqual(zones(), [['Auto', 'true'], ['UTC', 'false']]);
+    assert.deepEqual(sent(app, () => press(app, 'display', 'UTC')), ['zone_override = Etc/UTC']);
+    assert.deepEqual(zones(), [['Auto', 'false'], ['UTC', 'true']]);
+    app.setZone('America/New_York');
+    assert.deepEqual(zones(), [['Auto', 'false'], ['UTC', 'false'], ['New York', 'true']]);
+    assert.deepEqual(sent(app, () => press(app, 'display', 'New York')), [], 'it is set already');
+    assert.deepEqual(sent(app, () => press(app, 'display', 'Auto')), ['zone_override = auto']);
+    review(app);
+    assert.deepEqual(['Auto', 'UTC'].filter((b) => !has(control(app, 'display', b), 'disabled')), []);
+    app.exitReview();
+});
+
+// ---- the way in
+test('a page that goes out of sight while the clock unfolds is open at once, and stays open', async () => {
+    for (const when of ['folding', 'docking']) {
+        const app = await standby(), phases = [], set = app.setState, still = { finished: Promise.resolve() };
+        app.setState = function (patch, then) { if (patch.phase) phases.push(patch.phase); return set.call(this, patch, then); };
+        app.canAnimate = () => true; app.sizeDispBar = () => {}; app.props.foldTempo = 40;
+        app.els.dispBar = { style: {}, dataset: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 10 }) };
+        app.els.foldStage = { style: {}, animate: () => still }; app.entryGeom = { originX: 100, seamY: 50, Wk: 100, Hk: 10 };
+        app.setState({ phase: 'entry' });
+        const opening = app.beginFold();
+        await until(() => app.state.phase === when, when);
+        document.visibilityState = 'hidden'; app.onVis(); document.visibilityState = 'visible';
+        await opening;
+        assert.deepEqual([phases, app.els.dispBar.style.visibility || ''], [when === 'folding' ? ['entry', 'folding', 'app'] : ['entry', 'folding', 'docking', 'app'], ''], when);
+    }
+});
+
+// ---- the clock's size and its two poses
+test('the clock is flat where its digits can be read, else stacked, and stacked it is 1.618 times as large', async () => {
+    const app = await standby(), { W, H } = app.MM;
+    assert.equal(app.faceScale(2 * W * 2, 'flat'), 2);
+    assert.ok(Math.abs(app.faceScale(2 * W * 2, 'stacked') / 2 - 1.618) < 0.001);
+    assert.equal(app.faceScale(360, 'stacked'), 360 / W, 'a phone: the whole width');
+    for (const px of [120, 296, 360, 610, 987, 1597]) assert.ok(app.faceScale(px, 'stacked') * W <= px && app.faceScale(px, 'flat') * 2 * W <= px, 'always the whole clock');
+});

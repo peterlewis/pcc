@@ -59,7 +59,7 @@ test('the counters are of the clock: lines in a second, satellites in view', asy
     play(app, T0, 20, { more: sky });
     const v = app.rv(), sent = second(T0).length + sky.length;
     assert.equal(v.monRate, sent + ' lines/s');
-    assert.match(v.emuObserverTag, / · 3 SATELLITES IN VIEW$/);
+    assert.equal(v.cSats, '9 / 3', 'used, and in view');
     await app.leaveClock();
     assert.equal(app.rv().monRate, '0 lines/s');
 });

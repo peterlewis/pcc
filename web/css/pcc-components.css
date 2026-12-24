@@ -10,7 +10,7 @@
      alert   wrong, or it erases something */
 
 /* ---- the page ------------------------------------------------------------------------------------------------ */
-.app { position:fixed; inset:0; overflow:hidden; container:app / inline-size; background:var(--bg); color:var(--txt); font:400 var(--fs-2)/var(--lh-1) var(--sans); }
+.app { position:fixed; inset:0; overflow:clip; container:app / inline-size; background:var(--bg); color:var(--txt); font:400 var(--fs-2)/var(--lh-1) var(--sans); }
 .app__frame { position:absolute; inset:0; display:flex; flex-direction:column; }
 .app__body { flex:1; display:flex; min-height:0; }
 .desk { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
@@ -121,8 +121,9 @@
 .item { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:var(--sp-1) var(--sp-4); margin-bottom:-1px; padding:var(--sp-3) var(--sp-4); border-bottom:1px solid var(--line-soft); }
 .item__k { font:400 var(--fs-2)/var(--lh-1) var(--mono); color:var(--txt-hi); }
 .item__s { font:400 var(--fs-2)/var(--lh-1) var(--sans); color:var(--txt2); }
+.item__k, .item__s { overflow-wrap:anywhere; }
 .item__n { font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); text-align:right; color:var(--txt3); }
-@container room (max-width: 480px) { .item { grid-template-columns:minmax(0,1fr) auto; } .item__n { grid-column:1; grid-row:2; text-align:left; } }
+@container room (max-width: 480px) { .item { grid-template-columns:minmax(0,1fr) auto; } .item__n { grid-column:1; grid-row:2; text-align:left; } .item > .line { grid-column:1 / -1; } }
 
 /* ---- controls: all 30 px high, 26 px in a head ------------------------------------------------------------------ */
 .btn { display:inline-flex; align-items:center; justify-content:center; gap:var(--sp-3); padding:var(--sp-2) var(--sp-4); background:transparent; border:1px solid var(--line2); border-radius:var(--r-1); color:var(--txt); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; text-decoration:none; white-space:nowrap; cursor:pointer; transition:color var(--t-2), border-color var(--t-2), background var(--t-2); }
@@ -159,7 +160,7 @@
 
 /* A field has its name in its label. You type into a recess, so its lower edge is the firm one. */
 .fld { display:inline-flex; align-items:center; gap:var(--sp-3); min-width:0; font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; color:var(--txt2); }
-.fld--fill { display:flex; flex:1; }
+.fld--fill { display:flex; flex:1 1 var(--w-field-3); }
 .fld__u { margin-right:var(--sp-3); letter-spacing:var(--ls-1); text-transform:none; color:var(--txt3); }
 .inp { width:var(--w-field-2); max-width:100%; min-width:0; padding:var(--sp-2) var(--sp-3); background:var(--well); border:1px solid var(--line2); border-bottom-color:var(--txt3); border-radius:var(--r-1); color:var(--txt-hi); font:400 var(--fs-2)/var(--lh-1) var(--mono); letter-spacing:0; text-transform:none; }
 .inp--1 { width:var(--w-field-1); }
@@ -301,12 +302,6 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .log__row [data-state="tx"] { color:var(--led); }
 .log__row [data-state="alert"] { color:var(--none); }
 
-/* A module that opens and closes (FACE's accessories). */
-.fold { display:flex; align-items:center; gap:var(--sp-3); padding:0; background:none; border:0; color:inherit; font:inherit; letter-spacing:inherit; text-transform:inherit; cursor:pointer; }
-.fold::before { content:""; width:var(--sp-2); height:var(--sp-2); border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(-45deg); transition:transform var(--t-2) var(--ease); }
-.fold[aria-expanded="true"]::before { transform:rotate(45deg); }
-.fold:hover { color:var(--txt-hi); }
-
 /* What a button is about to change, before it does: the setting, its value now, the new one. */
 .chg { max-height:var(--h-plot-2); overflow:auto; }
 .chg__row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 var(--sp-4); align-items:baseline; padding:var(--sp-2) var(--sp-4); }
@@ -326,6 +321,15 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .dock__stage:not([data-pose]) { visibility:hidden; }
 @container app (max-width: 610px) { .dock__fold { display:none; } .dock { padding-left:var(--sp-4); } }
 
+/* FACE: the clock alone on the page, with its shadow. While it folds, the room behind it is darker. */
+.face { display:grid; gap:var(--sp-4); min-width:0; }
+.face__stage { position:relative; display:flex; justify-content:center; padding:var(--sp-5) 0 var(--sp-6); }
+.face__stage::before { content:""; position:absolute; left:50%; top:50%; z-index:1; box-shadow:0 0 0 100vmax var(--shade); opacity:0; pointer-events:none; transition:opacity var(--t-3); }
+.face__stage[data-folding]::before { opacity:1; }
+.face__shadow { position:absolute; bottom:var(--sp-5); height:var(--sp-6); background:radial-gradient(closest-side, var(--shade), transparent 74%); }
+.face__bar { flex:none; position:relative; z-index:2; }
+.face__bar:not([data-pose]) { visibility:hidden; }
+
 /* The entry screen: the clock alone, before it opens. */
 .entry { position:absolute; inset:0; z-index:40; }
 .entry__bg { position:absolute; inset:0; background:radial-gradient(115% 85% at 50% 40%, var(--bg) 52%, color-mix(in oklab, var(--bg) 85%, black)); }
@@ -340,4 +344,5 @@ button.head__part:focus-visible { outline-offset:-2px; }
 /* The clock's two buttons, and both together. */
 .mbtn { display:grid; min-width:var(--w-field-1); padding:var(--sp-2) var(--sp-4); background:var(--strip); border:1px solid var(--line2); border-radius:var(--r-1); color:var(--txt-hi); font:700 var(--fs-3)/var(--lh-2) var(--mono); text-align:center; cursor:pointer; user-select:none; touch-action:none; transition:border-color var(--t-2); }
 .mbtn:hover { border-color:var(--txt3); }
-.mbtn:active, .mbtn[aria-pressed="true"] { border-color:var(--led); color:var(--led); background:var(--led-fill); }
+.mbtn[disabled] { color:var(--txt3); border-color:var(--line); cursor:not-allowed; }
+.mbtn:active:not([disabled]), .mbtn[data-held] { border-color:var(--led); color:var(--led); background:var(--led-fill); }

@@ -32,7 +32,7 @@ test('a clock whose settings nobody read: a dash, and the reason', async () => {
         Sig: ['—', 'NO FIX', 'absent'], Row: ['—', 'SETTINGS NOT READ', 'absent'], Brt: ['—', 'NOT REPORTED', 'absent'],
         Zone: ['—', 'SETTINGS NOT READ', 'absent'], Grid: ['—', 'NO FIX', 'absent'],
     });
-    assert.match(app.rv().emuObserverTag, /^NO FIX/, 'and no coordinates of another place');
+    assert.deepEqual([app.rv().placeSays, app.placeShown().lat], ['NO FIX', undefined], 'and no coordinates of another place');
     run(app, 3, { from: t, ...PARIS });
     assert.deepEqual(cells(app, 'Sig', 'Grid'), { Sig: ['1ms', 'PULSE LOCK', 'live'], Grid: ['JN18eu', 'CLOCK GPS', 'live'] });
 });
@@ -105,7 +105,7 @@ const colons = (app, face, seconds) => Array.from({ length: seconds * 10 }, () =
 test('without a pulse the colon is dark, as on the clock', async (t) => {
     t.after(() => setTime(null)); setTime(1798027200000);      // an even second: five whole beats in ten seconds
     const app = await startApp({ clock: false, left: true }), face = watch(app);
-    app.rv().onStandbyExplore();
+    app.setSim(true);
     assert.equal(Math.max(...colons(app, face, 3)), 0, 'before the first pulse');
     const beats = (a) => a.filter((v, i) => v > 0.9 && a[i - 1] < v && a[i + 1] <= v).length;   // the peaks
     colons(app, face, 5);
@@ -147,7 +147,7 @@ test('Standby shows this computer, the simulation its own clock', async () => {
         Sig: ['—', 'NO CLOCK', 'absent'], Row: ['ISO 8601', 'SYSTEM TIME', 'stale'], Brt: ['60%', 'THIS SCREEN', 'stale'],
         Zone: ['UTC+00', 'LONDON', 'stale'], Grid: ['IO91xl', 'DEFAULT', 'stale'], Src: ['SYSTEM', 'THIS COMPUTER', 'stale'],
     });
-    app.rv().onStandbyExplore();
+    app.setSim(true);
     app.frame(8000);
     app.showMode('moon'); app.frame(1000);
     const v = cells(app, 'Sig', 'Row', 'Brt', 'Zone', 'Grid', 'Src');

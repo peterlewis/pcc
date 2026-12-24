@@ -172,8 +172,7 @@ than
               <div class="mod__body">
                 <div class="line"><button class="btn">Read drive</button><button class="btn btn--primary">Connect</button><button class="btn btn--go">Update</button><button class="btn btn--warn">Reboot</button><button class="btn btn--danger">Clear log</button></div>
                 <div class="line"><button class="btn" aria-pressed="true">Pressed</button><button class="btn" disabled>Disabled</button><button class="btn btn--mini">Mini</button><button class="btn btn--mini" disabled>Mini</button></div>
-                <div class="line"><div class="seg" role="group" aria-label="Pose"><button class="seg__btn" aria-pressed="true">Flat</button><button class="seg__btn" aria-pressed="false">Stacked</button><button class="seg__btn" aria-pressed="false" disabled>Disabled</button></div></div>
-                <div class="line"><button class="mbtn">1</button><button class="mbtn">2</button><button class="mbtn" aria-pressed="true">1 + 2</button></div>
+                <div class="line line--ends"><div class="line"><button class="mbtn" aria-label="Button 1">1</button><button class="mbtn" aria-label="Buttons 1 and 2, held" data-held>1 + 2</button><button class="mbtn" aria-label="Button 2, off" disabled>2</button></div><div class="seg" role="group" aria-label="Pose"><button class="seg__btn" aria-pressed="true">Flat</button><button class="seg__btn" aria-pressed="false">Stacked</button><button class="seg__btn" aria-pressed="false" disabled>Disabled</button></div></div>
               </div>
             </section>
             <section class="mod">
@@ -214,6 +213,11 @@ colon_mode       = heartbeat</textarea></div>
           <section class="mod" id="clock">
             <div class="mod__head"><h2 class="mod__title">Clock</h2><span class="mod__stat">Dark in both themes</span></div>
             <div class="mod__body half">
+              <div class="k-stage wide">
+                <div class="face"><div class="face__stage"><div class="face__shadow" style="left:0;right:0"></div><div class="face__bar" data-pose="flat" role="img" aria-label="The clock on FACE" style="width:233px;height:34px">
+                  <div class="board" style="left:0;top:0;width:110px;height:34px"></div><div class="board" style="left:123px;top:0;width:110px;height:34px"></div>
+                </div></div></div>
+              </div>
               <div class="k-stage">
                 <div class="dock"><div class="dock__stage" data-pose="flat" style="width:233px;height:34px">
                   <div class="board" style="left:0;top:0;width:110px;height:34px"></div><div class="board" style="left:123px;top:0;width:110px;height:34px"></div>
@@ -225,13 +229,6 @@ colon_mode       = heartbeat</textarea></div>
                 <button class="entry__open" style="left:50%;top:89px">OPEN<kbd class="entry__key">⏎</kbd></button><div class="entry__foot"><span>PRECISION CLOCK COMPANION</span><span>MK IV FIRMWARE</span></div></div>
               </div>
             </div>
-          </section>
-          <section class="mod">
-            <div class="mod__head"><h2 class="mod__title"><button class="fold" aria-expanded="true">A module that closes</button></h2><span class="mod__stat">Not set</span></div>
-            <div class="mod__body"><div class="line line--ends"><span class="note">Its head stays.</span><button class="btn">Set</button></div></div>
-          </section>
-          <section class="mod">
-            <div class="mod__head"><h2 class="mod__title"><button class="fold" aria-expanded="false">Closed</button></h2></div>
           </section>
           <div class="split">
             <div class="drawer">

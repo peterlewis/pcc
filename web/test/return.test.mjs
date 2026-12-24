@@ -99,7 +99,7 @@ test('SIMULATE while the app waits for the clock: a simulation with the settings
     const app = await start();
     pressOn(app, 'devbright', 'SOLID'); sent(app);
     app.bridge.plugged = false; app.bridge.drop();
-    app.rv().onStandbyExplore();
+    app.setSim(true);
     app.frame(1000);
     assert.deepEqual([app.appMode(), app.state.linkLost, app.cfgEd === app.appCfg, app.state.colon, app.emu.colonName()], ['simulation', null, true, 'heartbeat', 'heartbeat']);
     pressOn(app, 'devbright', 'TOGGLE');
@@ -115,7 +115,7 @@ test('SIMULATE while the app waits for the clock: a simulation with the settings
 });
 
 test('DISCONNECT and SIMULATE stop an attempt that is on its way', async () => {
-    for (const click of ['onDisconnect', 'onStandbyExplore']) {
+    for (const click of ['onDisconnect', 'onConnect']) {              // onConnect: SIMULATE
         const app = await start();
         app.bridge.drop();
         let open = null;                             // pccd takes its time to answer
@@ -130,7 +130,7 @@ test('DISCONNECT and SIMULATE stop an attempt that is on its way', async () => {
         app.frame(500);
         assert.deepEqual([app.appMode(), app.state.linkLost, app.session.S.real, app.bridge.sockets.filter((s) => s.open).length],
             [click === 'onDisconnect' ? 'standby' : 'simulation', null, false, 0], click);
-        assert.equal(app.session.S.connected, click === 'onStandbyExplore');
+        assert.equal(app.session.S.connected, click === 'onConnect');
         assert.equal(app.realdev.detectBridge, real);
         await tick(1500);
         assert.equal(app.appMode(), click === 'onDisconnect' ? 'standby' : 'simulation', click + ': nothing comes later');
@@ -144,7 +144,7 @@ test('the drive is read for a clock that is there, and for nothing else', async 
     assert.equal(app.rv().readCfgDisabled, false);
     app.rv().onDisconnect(); await tick(20);
     for (const mode of ['standby', 'simulation']) {
-        if (mode === 'simulation') { app.rv().onStandbyExplore(); app.frame(500); }
+        if (mode === 'simulation') { app.setSim(true); app.frame(500); }
         assert.equal(app.appMode(), mode);
         assert.equal(app.rv().readCfgDisabled, true, mode);
         await app.readClockDrive('pick');
