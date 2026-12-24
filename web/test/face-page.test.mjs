@@ -254,6 +254,36 @@ test('a page that goes out of sight while the clock unfolds is open at once, and
     }
 });
 
+// The clock on FACE is stacked in a narrow window, and where the person left it so. The entry clock stands stacked
+// too: it goes to its place as it is. It does not open first, to be shut in one step when it lands.
+test('the entry clock lands in the pose of the clock on FACE: stacked as it stands, or opened flat', async () => {
+    const geom = { originX: 500, seamY: 400, Wk: 400, Hk: 40 };                 // the entry clock: 400 by 80, its top left at 500, 360
+    const cases = [
+        { why: 'left stacked', local: { 'pccweb.facePose': 'stacked' }, pose: 'stacked' },
+        { why: 'left flat', local: { 'pccweb.facePose': 'flat' }, pose: 'flat' },
+        { why: 'a phone', local: {}, wrap: 360, pose: 'stacked' },
+        { why: 'a wide window', local: {}, wrap: 2400, pose: 'flat' },
+    ];
+    for (const c of cases) {
+        const app = await standby({ local: c.local }), still = { finished: Promise.resolve() }, moves = [];
+        const part = (name) => ({ style: {}, animate: (frames) => { moves.push(name + ' ' + frames.at(-1).transform); return still; } });
+        app.canAnimate = () => true; app.sizeDispBar = () => {}; app.props.foldTempo = 40;
+        Object.assign(app.els, { dateHalf: part('date'), linkWrap: part('link'), foldStage: part('stage') });
+        if (c.wrap) app.els.dispWrap = { clientWidth: c.wrap };
+        // The place of the clock on FACE: half the size of the entry clock, at 300, 100.
+        app.els.dispBar = { style: {}, dataset: {}, getBoundingClientRect: () => (c.pose === 'stacked' ? { left: 300, top: 100, width: 200, height: 40 } : { left: 300, top: 100, width: 400, height: 20 }) };
+        let turned = 0; app.faces = { entryDate: new Proxy({}, { get: (_, call) => (v) => { if (call === 'setInverted' && v) turned++; } }) };
+        app.entryGeom = geom;
+        app.setState({ phase: 'entry' });
+        await app.beginFold();
+        const want = c.pose === 'stacked'
+            ? { moves: ['stage translate(-200px,-260px) scale(0.5)'], about: '0px -40px', turned: 0 }
+            : { moves: ['date rotate(-90deg)', 'link rotate(-90deg)', 'stage translate(200px,-300px) scale(0.5)'], about: '-400px 0px', turned: 1 };
+        assert.deepEqual({ moves, about: app.els.foldStage.style.transformOrigin, turned }, want, c.why);
+        assert.deepEqual([app.state.facePose, app.state.phase], [c.pose, 'app'], c.why);
+    }
+});
+
 // ---- the front of the clock
 // mitxela's smoked acrylic front is an extra: a clock has it or is bare. The page draws it unless it is told not to.
 test('the clock is drawn with its acrylic front, and FACE can take it off: every face follows and the choice is kept', async () => {

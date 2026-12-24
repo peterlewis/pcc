@@ -1019,14 +1019,18 @@ class Component extends DcLite {
     // The fold is pure decoration — never gate entering the app on it. If we can't animate,
     // enter instantly (a microtask render, unaffected by rAF/timer throttling).
     if (!this.canAnimate()) { this.jumpToApp(); return; }
-    this.setState({ phase: 'folding' });
-    const E = this.els;
+    // The entry clock lands in the pose of the clock on FACE. It stands stacked: onto a stacked clock it goes as it
+    // is. It does not open first, to be shut in one step when it lands.
+    const E = this.els, wide = E.dispWrap ? E.dispWrap.clientWidth : 0;
+    const stacked = (wide > 1 ? this.facePoseIn(this.faceWidth(E.dispWrap)) : this.state.facePose) === 'stacked';
+    this.setState({ phase: 'folding', facePose: stacked ? 'stacked' : 'flat' });
     const tempo = 1 / (this.props.foldTempo || 1);
     const ease = 'cubic-bezier(.5,.03,.16,1)';
     if (E.hint) E.hint.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' });
     const run = (el, dur, delay) => el && el.animate(
       [{ transform: 'rotate(0deg)' }, { transform: 'rotate(-90deg)' }],
       { duration: dur * tempo, delay: (delay || 0) * tempo, easing: ease, fill: 'forwards' });
+    if (stacked) { await this.sleep(190 * tempo); if (this.state.phase === 'folding') await this.dockBar(true); return; }
     await this.settle(run(E.dateHalf, 540, 70), (540 + 70) * tempo);
     if (E.floorShadow && this.entryGeom) {
       const g2 = this.entryGeom;
@@ -1041,7 +1045,8 @@ class Component extends DcLite {
     if (this.state.phase === 'folding') await this.dockBar();       // else the page went out of sight, and is open already
   }
 
-  async dockBar() {
+  /// The entry clock goes to the place of the clock on FACE. `stacked`: it was not opened.
+  async dockBar(stacked) {
     this.setState({ phase: 'docking', docked: true });
     await this.raf2();
     if (this.state.phase !== 'docking') return;
@@ -1053,10 +1058,12 @@ class Component extends DcLite {
     if (!E.foldStage || !g) { this.jumpToApp(); return; }
     const target = E.dispBar;
     if (target) target.style.visibility = 'hidden';
-    const bar = { x: g.originX - g.Wk, y: g.seamY };
-    let tx = 24 - bar.x, ty = 12 - bar.y, s = 40 / g.Hk;
-    if (target) { const r = target.getBoundingClientRect(); tx = r.left - bar.x; ty = r.top - bar.y; s = r.height / g.Hk; }
-    E.foldStage.style.transformOrigin = (-g.Wk) + 'px 0px';
+    // The entry clock as it stands now. Opened, it is two boards wide and begins one board to the left of the hinge.
+    // Stacked, it is two boards high and begins one board above the seam.
+    const bar = stacked ? { x: g.originX, y: g.seamY - g.Hk, h: 2 * g.Hk } : { x: g.originX - g.Wk, y: g.seamY, h: g.Hk };
+    let tx = 24 - bar.x, ty = 12 - bar.y, s = 40 / bar.h;
+    if (target) { const r = target.getBoundingClientRect(); tx = r.left - bar.x; ty = r.top - bar.y; s = r.height / bar.h; }
+    E.foldStage.style.transformOrigin = (bar.x - g.originX) + 'px ' + (bar.y - g.seamY) + 'px';
     const dur = 680 / (this.props.foldTempo || 1);
     const move = E.foldStage.animate(
       [{ transform: 'translate(0px,0px) scale(1)' }, { transform: 'translate(' + tx + 'px,' + ty + 'px) scale(' + s + ')' }],
@@ -1198,6 +1205,15 @@ class Component extends DcLite {
     return pose === 'stacked' ? Math.min(width / W, Math.max(1.618 * flat, this.FACE_MIN_H / H)) : flat;
   }
   FACE_MIN_H = 56;   // a lower board is too small to be read from a distance: the clock stacks by itself
+  /// The pose of the clock on FACE in a frame `avail` px wide: what the person chose on this visit, else stacked
+  /// where the digits of a flat clock are too small to read.
+  facePoseIn(avail) {
+    const cur = this.state.facePose;
+    if (this._facePoseUser) return cur;
+    if (this.MM.H * this.faceScale(avail, 'flat') < this.FACE_MIN_H) return 'stacked';
+    const saved = typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.facePose');
+    return cur === 'stacked' && !saved ? 'flat' : cur;
+  }
   // The width that the clock has: its frame, less its own borders.
   faceWidth(frame) { return Math.max(120, (frame ? frame.clientWidth : 0) - 4); }
 
@@ -1245,14 +1261,12 @@ class Component extends DcLite {
     // will put it, so the finally-pass is a visual no-op instead of an end-of-fold snap. The fold
     // owns the LUT inversion timing itself (the switch belongs at the top of the arc, not here).
     if (this._faceFolding && !forcePose) return; // a pose fold is choreographing the bar — don't fight it
-    const avail = this.faceWidth(wrap), kFlat = this.faceScale(avail, 'flat');
+    const avail = this.faceWidth(wrap);
     // AUTO-POSE: on narrow layouts the 20-digit line goes sub-legible while the desk pose is twice
     // the digit height in the same width — prefer STACKED there unless the user chose explicitly.
-    if (!forcePose && !this._facePoseUser && this.state.section === 'display') {
-      const wantStack = M.H * kFlat < this.FACE_MIN_H;
-      const cur = this.state.facePose;
-      if (wantStack && cur !== 'stacked') { this.setState({ facePose: 'stacked' }); return; }
-      if (!wantStack && cur === 'stacked' && !((typeof localStorage !== 'undefined') && localStorage.getItem('pccweb.facePose'))) { this.setState({ facePose: 'flat' }); return; }
+    if (!forcePose && this.state.section === 'display') {
+      const pose = this.facePoseIn(avail);
+      if (pose !== this.state.facePose) { this.setState({ facePose: pose }); return; }
     }
     const stacked = (forcePose || this.state.facePose) === 'stacked', k = this.faceScale(avail, stacked ? 'stacked' : 'flat');
     const Wk = M.W * k, Hk = M.H * k;
