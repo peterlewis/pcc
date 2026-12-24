@@ -29,7 +29,9 @@ export function fakeCanvas(w = 400, h = 400) {
     const ctx = new Proxy(state, {
         set: (t, k, v) => { t[k] = v; return true; },
         get: (t, k) => (k in t ? t[k] : (...a) => {
-            calls.push([k, ...a]);
+            const call = [k, ...a];
+            Object.defineProperty(call, 'ink', { value: { fill: t.fillStyle, stroke: t.strokeStyle } });      // the colours at the time
+            calls.push(call);
             return /Gradient$/.test(k) ? { addColorStop() {} } : k === 'measureText' ? { width: 6 * String(a[0]).length } : undefined;
         }),
     });

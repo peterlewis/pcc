@@ -1,7 +1,7 @@
 // sim.js — simulated GNSS/PPS session engine for the PCC Web design prototype.
 // Business logic only: orbits, astronomy, NMEA, $PMTXTS, session state. No DOM.
 // Numbers are plausible-realistic; sources of truth for formats: EMULATOR_SPEC.md, PPS_TIMESTAMP.md.
-import { noPulses } from './ppsts.js?v=17';
+import { noPulses } from './ppsts.js?v=18';
 import { driftFit } from './readings.js?v=2';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -344,7 +344,7 @@ export function createSession(opts = {}) {
       if (S.posHist.length > 3600) S.posHist.shift();
       S.fixAgeT = nowMs;
     }
-    S.dopHist.push({ t: tAbs, h: hdop, p: pdop, v: vdop });
+    S.dopHist.push(locked ? { t: tAbs, h: hdop, p: pdop, v: vdop } : { t: tAbs, h: null, p: null, v: null });
     if (S.dopHist.length > 3600) S.dopHist.shift();
     S.fixHist.push({ t: tAbs, type: S.fix.type, sats: used.length });
     if (S.fixHist.length > 3600) S.fixHist.shift();

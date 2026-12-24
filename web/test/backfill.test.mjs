@@ -77,7 +77,7 @@ test('recorded drift and temperature are the values that live lines give', () =>
     const P = noPulses(), row = (t, ppm, temp) => ({ t, ppm, temp });
     addRecorded(P, { phase: [], timing: [row(1000, null, null), row(1064, null, 23), row(1128, 18.4, 24), row(1192, 18.9, 25)] });
     assert.deepEqual(P.samples, [{ t: 1128, temp: 24, ppm: 18.4 }, { t: 1192, temp: 25, ppm: 18.9 }]);
-    assert.deepEqual(P.tempHist, [{ t: 1064, temp: 23 }, { t: 1128, temp: 24 }, { t: 1192, temp: 25 }]);
+    assert.deepEqual(P.tempHist, [{ t: 1064, temp: 23, step: 64 }, { t: 1128, temp: 24, step: 64 }, { t: 1192, temp: 25, step: 64 }], 'each knows how far the next one is: the chart shows a gap as a gap');
     assert.deepEqual([P.ppm, P.temp, P.lastEdge], [18.9, 25, 1192], 'the last ones are the present ones until the clock sends its own');
     P.samples.push({ t: 1300, temp: 26, ppm: 19 }); P.ppm = 19;
     addRecorded(P, { phase: [], timing: [row(1192, 18.9, 25), row(1256, 18.9, 25), row(1320, 19, 26)] });

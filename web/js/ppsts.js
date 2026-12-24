@@ -130,7 +130,7 @@ export function addRecorded(P, { phase = [], timing = [] }) {
     P.phaseRef = list.at(-1)?.us ?? P.phaseRef;
     P.lastEdge = Math.max(P.lastEdge, list.at(-1)?.t ?? timing.at(-1)?.t ?? 0);
     P.samples = fill(P.samples, timing.filter((r) => r.ppm != null).map((r) => ({ t: r.t, temp: r.temp, ppm: r.ppm })), 64, 1500);
-    P.tempHist = fill(P.tempHist, timing.filter((r) => r.temp != null).map((r) => ({ t: r.t, temp: r.temp })), 10, 360);
+    P.tempHist = fill(P.tempHist, timing.filter((r) => r.temp != null).map((r) => ({ t: r.t, temp: r.temp, step: 64 })), 10, 360);
     P.ppm ??= P.samples.at(-1)?.ppm ?? null;
     P.temp ??= P.tempHist.at(-1)?.temp ?? null;
 }

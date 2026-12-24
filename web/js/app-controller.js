@@ -7,7 +7,7 @@ import * as ASTRO from './astro-fw.js?v=90';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=8';
 import { prepReview, drawReview, tAtX } from './review.js?v=3';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=10';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=11';
 import { subSatellitePoint } from './satpass.js?v=3';
 import { parsePMSTAR, parsePMADEV } from './pmext.mjs?v=2';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
@@ -18,6 +18,7 @@ import { driftFit, fixKind, fixName, lasted, lockState, num, pulses, tiny } from
 import { SettingsEditor, valueText } from './settings-editor.js?v=4';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
+import { horizon } from './horizon.js?v=1';
 
 // config.txt is the single source of truth: the clock-behaviour defaults (enabled modes, colon,
 // astro dwell, …) are DERIVED from the canonical golden config, not hand-written here. See
@@ -29,6 +30,15 @@ const CONFIG_DEFAULTS = configToState(DEFAULT_CONFIG);
 // it reads. pccd's history names each satellite by its GSV talker (GP7, GB13), mapped to the sim's constId.
 const ORBIT_KM = { G: 20200, R: 19100, E: 23222, C: 21528, J: 35786 };
 const TALKER_CONST = { GP: 'G', GL: 'R', GA: 'E', GB: 'C', BD: 'C', GQ: 'J' };
+/// The satellites in the rows of pccd's series=sats: `cn0` is null without a signal. Those without a place in the sky are left out.
+function* recordedSats(rows) {
+  for (const r of rows) for (const e of typeof r.sats === 'string' ? r.sats.split(';') : []) {
+    const [id, az, el, cn0] = e.split(':'), system = TALKER_CONST[id.slice(0, 2)];
+    if (system && +el > 0 && Number.isFinite(+az)) yield { t: r.t, key: system + id.slice(2).padStart(2, '0'), az: +az, el: +el, cn0: +cn0 > 0 ? +cn0 : null };
+  }
+}
+/// `map` holds a list for each key: this adds one.
+const pushTo = (map, key, value) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
 // How many satellites of each system are in view: 'G8 R5 E6 C4'. QZSS (J) only where there is one.
 const inViewBySystem = (sats, gap) => ['G', 'R', 'E', 'C', 'J'].map((id) => [id, sats.filter((x) => x.visible && x.constId === id).length])
   .filter(([id, n]) => n || id !== 'J').map(([id, n]) => id + n).join(gap);
@@ -133,7 +143,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=106'), import('./charts.js?v=115'), import('./realdev.js?v=130'), import('./emu-driver.js?v=49'), import('./ppsts.js?v=17'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=107'), import('./charts.js?v=116'), import('./realdev.js?v=131'), import('./emu-driver.js?v=49'), import('./ppsts.js?v=18'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession({ preroll: 1560 });
@@ -149,7 +159,7 @@ class Component extends DcLite {
         return this.realdev.detectBridge().then((j) => {
         const next = j || null, prev = this.state.bridgeInfo;
         // A different pccd (updated, restarted, or gone) may answer the per-satellite / position series differently.
-        if ((next && next.version) !== (prev && prev.version)) { this._archTrail = null; this._archTrailNone = false; this._archHist = null; this._archPosNone = false; }
+        if ((next && next.version) !== (prev && prev.version)) { this._archTrail = null; this._archTrailNone = false; this._archHist = null; this._archPosNone = false; this._horizon = null; }
         if (JSON.stringify(next) !== JSON.stringify(prev || null)) this.setState({ bridgeInfo: next });
         // A recorder came or went: the archive changes source (pccd's record, else the browser log).
         if (!!(next && next.history) !== !!(prev && prev.history)) this._arch = null;
@@ -1831,12 +1841,12 @@ class Component extends DcLite {
         sats: S.sats, trails, now: nowS,
         sun: this.SIM.sunPos(nowMs, S.obs.lat, S.obs.lon),
         moon: this.SIM.moonPos(nowMs, S.obs.lat, S.obs.lon),
-      }, { heatmap: st.skyHeatmap, horizon: st.skyHorizon, trails: st.skyTrails, labels: st.skyLabels, trailAge: cut, heatLong, lineAge, accNote });
+      }, { heatmap: st.skyHeatmap, horizon: st.skyHorizon ? this.horizonOf() : null, trails: st.skyTrails, labels: st.skyLabels, trailAge: cut, heatLong, lineAge, accNote });
     }
     if (name === 'cn0elev') return CH.drawCn0Elev(el, T, S.sats, st.sigMedian);
     if (name === 'cn0time') {
       const fil = st.sigFilter;
-      const top = S.sats.filter((x) => x.visible && (fil === 'all' || x.constId === fil)).sort((a, b) => b.cn0 - a.cn0).slice(0, 8);
+      const top = S.sats.filter((x) => x.visible && (fil === 'all' || x.constId === fil)).sort((a, b) => (b.cn0 ?? 0) - (a.cn0 ?? 0)).slice(0, 8);
       // One live WINDOW across the strip charts (SIGNAL + POSITION) — a dropout here lines up
       // with the DOP spike and position jump at the same instant on the POSITION tab.
       const H = this._hist || this.histSeries();
@@ -2126,7 +2136,7 @@ class Component extends DcLite {
     this.setState({ dataSources: this.state.dataSources.map((s) => s.id === id ? fn({ ...s }) : s) }, () => { this.saveDataSources(); this.startDataSources(); });
   }
 
-  setPosWindow(s) { this.setState({ posWindow: s }, () => { this.onTickStats(); this.drawCharts(); }); }
+  setPosWindow(s) { this.setState({ posWindow: s }, () => { this.onTickStats(); this.setState({}, () => this.drawCharts()); }); }      // the numbers for that window, then the page
 
   // ---- recorded SIGNAL / POSITION histories ----------------------------------------------------------
   // pccd records every satellite's C/N0 once a minute (S rows) and the fix every 10 s (P rows, 0.8+), so
@@ -2146,35 +2156,30 @@ class Component extends DcLite {
     if (!c.merged || now - c.mergedAt >= 5000) { c.merged = this.joinLiveHist(c); c.mergedAt = now; }
     return c.merged;
   }
-  fetchArchHist(winSec) {
+  async fetchArchHist(winSec) {
     this._archHistBusy = true;
-    const to = Math.floor(Date.now() / 1000), from = to - winSec;
-    Promise.all([
-      this.realdev.fetchBridgeHistory({ series: 'sats', from, to, points: Math.min(1440, Math.max(60, Math.ceil(winSec / 60))) }),
-      this._archPosNone ? Promise.resolve([]) : this.realdev.fetchBridgeHistory({ series: 'pos', from, to, points: Math.min(4000, Math.max(120, Math.ceil(winSec / 10))) }),
-    ]).then(([sats, pos]) => {
-      this._archHistBusy = false;
+    const to = Math.floor(Date.now() / 1000), minutes = Math.min(1440, Math.max(60, Math.ceil(winSec / 60))), posPoints = Math.min(4000, Math.max(120, Math.ceil(winSec / 10)));
+    const get = (series, points) => this.realdev.fetchBridgeHistory({ series, from: to - winSec, to, points });
+    try {
+      const sats = await get('sats', minutes), sky = await get('sky', minutes); let pos = this._archPosNone ? [] : await get('pos', posPoints);
       if (sats.length && !('sats' in sats[0])) { this._archTrailNone = true; return; }   // pccd < 0.7 answers with the timing series
       if (pos.length && !('lat' in pos[0])) { this._archPosNone = true; pos = []; }        // pccd < 0.8: no P rows yet
-      const cn0 = new Map();
-      for (const r of sats) {
-        if (typeof r.sats !== 'string') continue;
-        for (const e of r.sats.split(';')) {
-          const [id, , el, c] = e.split(':');
-          const constId = TALKER_CONST[id.slice(0, 2)], v = +c;
-          if (!constId || !(+el > 0) || !(v > 0)) continue;   // below the horizon, or no C/N0 (not tracked)
-          const key = constId + id.slice(2).padStart(2, '0');
-          let h = cn0.get(key); if (!h) { h = []; cn0.set(key, h); }
-          h.push({ t: r.t, v });
-        }
-      }
-      const dopHist = [], fixHist = [];
-      for (const r of pos) { dopHist.push({ t: r.t, h: r.hdop, p: r.pdop, v: r.vdop }); fixHist.push({ t: r.t, type: r.fix, sats: r.used }); }
+      // A point's `step`: how many seconds until the next one is due. 0 is pccd's "not known" for a DOP.
+      const cn0 = new Map(), step = Math.max(10, winSec / posPoints);
+      for (const { t, key, cn0: v } of recordedSats(sats)) if (v != null) pushTo(cn0, key, { t, v, step: 60 });
+      const dopHist = pos.map((r) => ({ t: r.t, h: r.hdop || null, p: r.pdop || null, v: r.vdop || null, step }));
+      const fixHist = pos.map((r) => ({ t: r.t, type: r.fix, sats: r.used, step }));
+      // A row of `pos` needs a fix. The row that `sky` has for each minute, to half a minute, says when there was none.
+      let i = 0;
+      const near = (t) => { while (i < pos.length && pos[i].t < t - 1.5 * step) i++; return i < pos.length && pos[i].t <= t + 1.5 * step; };
+      fixHist.push(...sky.filter((r) => r.fix === 0 && !near(r.t)).map((r) => ({ t: r.t, type: 0, sats: 0, step: 60 })));
+      fixHist.sort((a, b) => a.t - b.t);
       this._archHist = { win: winSec, at: Date.now(), cn0, pos, dopHist, fixHist, posHist: null, obsKey: null, merged: null, mergedAt: 0 };
       this.onTickStats();
       this.drawChart('cn0time'); this.drawChart('posScatter'); this.drawChart('dop'); this.drawChart('cont');
       this.setState({});
-    }).catch(() => { this._archHistBusy = false; this._archHistRetryAt = Date.now() + 60000; });
+    } catch (e) { this._archHistRetryAt = Date.now() + 60000; }
+    finally { this._archHistBusy = false; }
   }
   archEnu(pos, obs) {
     const cosLat = Math.cos(obs.lat * Math.PI / 180);
@@ -2212,12 +2217,37 @@ class Component extends DcLite {
     return { ...out, notePos: depth(oldPos), noteCn0: depth(oldCn0) };
   }
 
+  // ---- SKY's HORIZON: what the clock cannot receive where it stands, from a week of pccd's recordings ----
+  horizonOf() {
+    const S = this.session.S, h = this._horizon;
+    if (!(this.state.bridgeInfo && this.state.bridgeInfo.history) || !(S.real || (this._reviewing && this._replay.kind === 'pccd'))) return { heights: null, note: 'HORIZON · NEEDS RECORDINGS FROM pccd' };
+    if (!h || Date.now() - h.at > 6 * 3600e3) this.horizonNow();
+    if (!h) return { heights: null, note: 'HORIZON · READING THE RECORDINGS' };
+    return { heights: h.heights, note: h.heights ? 'HORIZON · LAST ' + (h.days > 1 ? h.days + ' DAYS' : 'DAY') : 'HORIZON · NEEDS A DAY OF RECORDINGS' };
+  }
+  // A row every five minutes, one day after another: pccd has other work too.
+  async horizonNow() {
+    if (this._horizonBusy) return;
+    this._horizonBusy = true;
+    try {
+      const to = Math.floor(Date.now() / 1000), all = []; let days = 0;
+      for (let d = 7; d > 0; d--) {
+        const rows = await this.realdev.fetchBridgeHistory({ series: 'sats', from: to - d * 86400, to: to - (d - 1) * 86400, points: 288 });
+        if (rows.length) days++;
+        for (const { az, el, cn0 } of recordedSats(rows)) all.push({ az, el, heard: cn0 != null });
+      }
+      this._horizon = { at: Date.now(), days, heights: horizon(all) };
+    } catch (e) { this._horizon = { days: 0, heights: null, ...this._horizon, at: Date.now() - 6 * 3600e3 + 60e3 }; }      // again in a minute
+    this._horizonBusy = false;
+    this.drawChart('sky');
+  }
+
   // ---------- stats ----------
   posStats() {
     const S = this.session && this.session.S;
     const win = this.state.posWindow, nowS = Math.floor(this.viewNowMs() / 1000);
     const pts = S ? (this._hist || this.histSeries()).posHist.filter((p) => nowS - p.t <= win) : [];
-    if (!pts.length) return { pts, me: 0, mn: 0, cep: 0, drms: 0, sigE: 0, sigN: 0, n: 0 };
+    if (!pts.length) return { pts, span: win, me: 0, mn: 0, cep: null, drms: null, sigE: null, sigN: null, n: 0 };
     let me = 0, mn = 0;
     for (const p of pts) { me += p.e; mn += p.n; }
     me /= pts.length; mn /= pts.length;
@@ -2226,7 +2256,8 @@ class Component extends DcLite {
     for (const p of pts) { const de = p.e - me, dn = p.n - mn; ve += de * de; vn += dn * dn; rads.push(Math.hypot(de, dn)); }
     ve /= pts.length; vn /= pts.length;
     rads.sort((a, b) => a - b);
-    return { pts, me, mn, sigE: Math.sqrt(ve), sigN: Math.sqrt(vn), cep: rads[Math.floor(rads.length / 2)] || 0, drms: 2 * Math.sqrt(ve + vn), n: pts.length };
+    if (pts.length < 10) return { pts, span: win, me, mn, cep: null, drms: null, sigE: null, sigN: null, n: pts.length };      // too few to say how far they spread
+    return { pts, span: win, me, mn, sigE: Math.sqrt(ve), sigN: Math.sqrt(vn), cep: rads[Math.floor(rads.length / 2)] || 0, drms: 2 * Math.sqrt(ve + vn), n: pts.length };
   }
 
   // Where the clock stands with its pulses, and what those of the last quarter of an hour did. The values that come
@@ -3682,13 +3713,12 @@ class Component extends DcLite {
   }
 
   rvPosition() {
-    const st = this.state, P = this._pos || { cep: 0, drms: 0, sigE: 0, sigN: 0, me: 0, mn: 0, n: 0 };
+    const st = this.state, P = this._pos || { cep: null, drms: null, sigE: null, sigN: null, me: 0, mn: 0, n: 0 };
     const S = this.session && this.session.S;
     const mlat = S ? S.obs.lat + P.mn / 111320 : 0;
     const mlon = S ? S.obs.lon + P.me / (111320 * Math.cos((S.obs.lat || 0) * Math.PI / 180)) : 0;
     return {
-      pCep: P.cep.toFixed(2) + ' m', pDrms: P.drms.toFixed(2) + ' m',
-      pSigE: P.sigE.toFixed(2) + ' m', pSigN: P.sigN.toFixed(2) + ' m',
+      pCep: num(P.cep, 2, ' m'), pDrms: num(P.drms, 2, ' m'), pSigE: num(P.sigE, 2, ' m'), pSigN: num(P.sigN, 2, ' m'),
       pMeanLat: S && P.n ? this.ll(mlat, true) : '—',
       pMeanLon: S && P.n ? this.ll(mlon, false) : '—',
       pN: String(P.n),
@@ -4087,17 +4117,7 @@ class Component extends DcLite {
       this._archTrailBusy = false;
       if (rows.length && !('sats' in rows[0])) { this._archTrailNone = true; return; }   // pccd < 0.7 answers with the timing series
       const trails = new Map();
-      for (const r of rows) {
-        if (typeof r.sats !== 'string') continue;
-        for (const e of r.sats.split(';')) {
-          const [id, az, el, cn0] = e.split(':');
-          const constId = TALKER_CONST[id.slice(0, 2)], a = +az, h = +el;
-          if (!constId || !(h > 0) || !Number.isFinite(a)) continue;   // below the horizon, or no position yet (0:0)
-          const key = constId + id.slice(2).padStart(2, '0');
-          let tr = trails.get(key); if (!tr) { tr = []; trails.set(key, tr); }
-          tr.push({ t: r.t, az: a, el: h, cn0: +cn0 > 0 ? +cn0 : null });
-        }
-      }
+      for (const { key, ...point } of recordedSats(rows)) pushTo(trails, key, point);
       if ((end != null) !== !!this._reviewing) return;   // REVIEW began or ended while this was in flight
       this._archTrail = { win: winSec, end, at: Date.now(), trails, gtrails: null, obsKey: null, merged: null, mergedAt: 0 };
       this.drawChart('sky'); this.drawChart('globe'); this.drawChart('map');

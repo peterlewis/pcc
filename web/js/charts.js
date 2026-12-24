@@ -2,6 +2,9 @@
 // Discipline: hairline graticules, square markers, mono labels, no gradients, no glow.
 
 import { pulses } from './readings.js?v=2';
+import { onGlobe } from './land.js?v=1';
+
+export { loadLand } from './land.js?v=1';
 
 const TAU = Math.PI * 2;
 
@@ -42,6 +45,32 @@ const F10 = '10px "B612 Mono", monospace';
 function clear(ctx, w, h, tok) { ctx.clearRect(0, 0, w, h); ctx.fillStyle = tok.inset; ctx.fillRect(0, 0, w, h); }
 
 function sq(ctx, x, y, s) { ctx.fillRect(x - s / 2, y - s / 2, s, s); }
+
+// The scale mark for a frame of that half height: the largest of 1, 2 and 5 times a power of ten that is not above it.
+const roundMark = (half) => { const p = 10 ** Math.floor(Math.log10(half)); return [5, 2, 1].map((k) => k * p).find((v) => v <= half); };
+const inLast = (sec) => 'IN THE LAST ' + (sec >= 7200 ? Math.round(sec / 3600) + ' H' : Math.round(sec / 60) + ' MIN');
+/// The points from `from` on, and the last one before them: a line comes into the frame from there.
+const since = (pts, from) => { const i = pts.findIndex((p) => p.t >= from); return i < 0 ? [] : pts.slice(Math.max(0, i - 1)); };
+
+// A line through points in the order of their time. The pen is lifted where a value is missing and across a gap, more
+// than 3 times the usual `step` in seconds. A recorded point has its own `step`: the live ones after it come faster.
+function trace(ctx, pts, X, Y, key, step) {
+  let last = null, alone = null;
+  const dot = () => { if (alone) ctx.lineTo(X(alone.t) + 1, Y(alone[key])); };      // a value between two gaps
+  ctx.beginPath();
+  for (const p of pts) {
+    if (p[key] == null || !Number.isFinite(p[key])) { last = null; continue; }
+    if (last && p.t - last.t <= 3 * (last.step || step)) { ctx.lineTo(X(p.t), Y(p[key])); alone = null; }
+    else { dot(); ctx.moveTo(X(p.t), Y(p[key])); alone = p; }
+    last = p;
+  }
+  dot(); ctx.stroke();
+}
+/// The usual step of rows that all come from one record.
+function usualStep(rows) {
+  const steps = rows.slice(1).map((r, i) => r.t - rows[i].t).sort((a, b) => a - b);
+  return Math.max(1, steps[steps.length >> 1] || 0);
+}
 
 // The colour of a track by the first letter of its satellite's name: the satellite itself may have set.
 const SYSTEM_TOK = { G: 'gps', R: 'glo', E: 'gal', C: 'bds', J: 'txt2' };
@@ -106,17 +135,16 @@ export function drawSky(canvas, tok, data, opts) {
     ctx.restore();   // resets clip, globalCompositeOperation, fillStyle; globalAlpha never touched
   }
 
-  // horizon obstruction mask (fixed plausible profile)
-  if (opts.horizon) {
+  // below the measured horizon (horizon.js), direction by direction
+  if (opts.horizon && opts.horizon.heights) {
     ctx.beginPath();
-    for (let az = 0; az <= 360; az += 5) {
-      const m = 4 + 10 * Math.exp(-Math.pow((az - 210) / 40, 2)) + 7 * Math.exp(-Math.pow((az - 75) / 28, 2));
-      const [x, y] = pt(az, m);
-      az === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-    }
-    for (let az = 360; az >= 0; az -= 10) { const [x, y] = pt(az, 0); ctx.lineTo(x, y); }
-    ctx.closePath();
-    ctx.fillStyle = tok.line2; ctx.globalAlpha = 0.28; ctx.fill(); ctx.globalAlpha = 1;
+    opts.horizon.heights.forEach((el, i, all) => {
+      if (!(el > 0)) return;
+      const wide = TAU / all.length, from = i * wide - TAU / 4, r = (90 - el) / 90 * R;
+      ctx.moveTo(cx + R * Math.cos(from), cy + R * Math.sin(from));
+      ctx.arc(cx, cy, R, from, from + wide); ctx.arc(cx, cy, r, from + wide, from, true); ctx.closePath();
+    });
+    ctx.fillStyle = tok.line2; ctx.globalAlpha = 0.45; ctx.fill(); ctx.globalAlpha = 1;
   }
 
   // graticule
@@ -204,6 +232,10 @@ export function drawSky(canvas, tok, data, opts) {
     ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     ctx.fillText(opts.accNote, 8, h - 8);
   }
+  if (opts.horizon) {
+    ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(opts.horizon.note, w - 8, h - 8);
+  }
 }
 
 // ---------------------------------------------------------------- generic XY frame
@@ -264,9 +296,10 @@ const cn0Ticks = (ctx, tok, fr) => yTicks(ctx, tok, fr, CN0_TICKS.map((v) => ({ 
 export function drawCn0Elev(canvas, tok, sats, showMedian) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
+  sats = sats.filter((s) => s.el > 0 && s.cn0 != null);
+  if (!sats.length) { archAbsent(ctx, w, h, tok, 'NO SIGNAL'); return; }
   const fr = frame(ctx, w, h, tok, { ml: 34 });
   const X = (el) => fr.X(el / 90), Y = (c) => fr.Y(cn0Part(c));
-  sats = sats.filter((s) => s.el > 0 && s.cn0 != null);
   cn0Ticks(ctx, tok, fr);
   ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   for (const e of [0, 30, 60, 90]) ctx.fillText(e + '°', X(e), fr.m.t + fr.ih + 4);
@@ -306,39 +339,33 @@ function depthNote(ctx, tok, fr, h, note) {
 export function drawCn0Time(canvas, tok, series, spanSec, now, note) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
+  if (!series.some((tr) => tr.pts.some((p) => p.t >= now - spanSec))) { archAbsent(ctx, w, h, tok, 'NO SIGNAL ' + inLast(spanSec)); return; }
   const fr = frame(ctx, w, h, tok, { ml: 34 });
   cn0Ticks(ctx, tok, fr);
   xTimeTicks(ctx, tok, fr, h, spanSec);
   ctx.save();
   ctx.beginPath(); ctx.rect(fr.m.l, fr.m.t, fr.iw, fr.ih); ctx.clip();
-  for (const tr of series) {
-    ctx.strokeStyle = tok[tr.tok]; ctx.lineWidth = 1; ctx.beginPath();
-    let started = false;
-    for (const p of tr.pts) {
-      const f = 1 - (now - p.t) / spanSec;
-      if (f < 0) continue;
-      const x = fr.X(f), y = fr.Y(cn0Part(p.v));
-      started ? ctx.lineTo(x, y) : ctx.moveTo(x, y); started = true;
-    }
-    ctx.stroke();
-  }
+  const from = now - spanSec, X = (t) => fr.X((t - from) / spanSec), Y = (v) => fr.Y(cn0Part(v));
+  for (const tr of series) { ctx.strokeStyle = tok[tr.tok]; ctx.lineWidth = 1; trace(ctx, since(tr.pts, from), X, Y, 'v', 5); }
   ctx.restore();
   depthNote(ctx, tok, fr, h, note);
 }
 
 // ---------------------------------------------------------------- position scatter + CEP/2DRMS
+// `stats`: { n, cep, drms, me, mn, span, note }. cep and drms are null while there are too few fixes to say.
 export function drawPosScatter(canvas, tok, pts, stats, now) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
+  if (!pts.length) { archAbsent(ctx, w, h, tok, 'NO FIX ' + inLast(stats.span)); return; }
   const cx = w / 2, cy = h / 2;
-  const maxR = Math.max(stats.drms * 1.35, 2.2);
+  const maxR = Math.max((stats.drms || 0) * 1.35, 2.2);
   const scale = (Math.min(w, h) / 2 - 26) / maxR;
-  // grid: 1 m rings
+  // a few rings, at round distances from the mean
   ctx.strokeStyle = tok.line; ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left';
-  const stepM = maxR > 6 ? 2 : 1;
+  const stepM = roundMark(maxR / 2);
   for (let r = stepM; r * scale < Math.min(w, h) / 2 - 8; r += stepM) {
     ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.arc(cx, cy, r * scale, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
-    ctx.fillText(r + 'm', cx + r * scale + 3, cy - 3);
+    ctx.fillText(+r.toFixed(2) + ' m', cx + r * scale + 3, cy - 3);
   }
   ctx.strokeStyle = tok.line;
   ctx.beginPath(); ctx.moveTo(cx, 10); ctx.lineTo(cx, h - 10); ctx.moveTo(10, cy); ctx.lineTo(w - 10, cy); ctx.stroke();
@@ -352,19 +379,20 @@ export function drawPosScatter(canvas, tok, pts, stats, now) {
     sq(ctx, cx + (p.e - stats.me) * scale, cy - (p.n - stats.mn) * scale, 2.4);
   }
   ctx.globalAlpha = 1;
-  // rings
-  ctx.strokeStyle = tok.lock; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(cx, cy, stats.cep * scale, 0, TAU); ctx.stroke();
-  ctx.setLineDash([4, 3]);
-  ctx.strokeStyle = tok.acq;
-  ctx.beginPath(); ctx.arc(cx, cy, stats.drms * scale, 0, TAU); ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.font = F9;
-  ctx.fillStyle = tok.lock; ctx.textAlign = 'left';
-  ctx.fillText('CEP ' + stats.cep.toFixed(2) + 'm', cx + stats.cep * scale * 0.71 + 4, cy - stats.cep * scale * 0.71 - 4);
-  ctx.fillStyle = tok.acq;
-  ctx.fillText('2DRMS ' + stats.drms.toFixed(2) + 'm', cx - stats.drms * scale * 0.71 - 4, cy + stats.drms * scale * 0.71 + 10);
-  ctx.textAlign = 'center';
+  if (stats.cep != null) {
+    ctx.strokeStyle = tok.lock; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, stats.cep * scale, 0, TAU); ctx.stroke();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = tok.acq;
+    ctx.beginPath(); ctx.arc(cx, cy, stats.drms * scale, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = F9;
+    ctx.fillStyle = tok.lock; ctx.textAlign = 'left';
+    ctx.fillText('CEP ' + stats.cep.toFixed(2) + ' m', cx + stats.cep * scale * 0.71 + 4, cy - stats.cep * scale * 0.71 - 4);
+    ctx.fillStyle = tok.acq;
+    ctx.fillText('2DRMS ' + stats.drms.toFixed(2) + ' m', cx - stats.drms * scale * 0.71 - 4, cy + stats.drms * scale * 0.71 + 10);
+    ctx.textAlign = 'center';
+  }
   // mean marker — red center dot + cross (design's fix marker)
   ctx.strokeStyle = tok.led; ctx.lineWidth = 1; ctx.beginPath();
   ctx.moveTo(cx - 5, cy); ctx.lineTo(cx + 5, cy); ctx.moveTo(cx, cy - 5); ctx.lineTo(cx, cy + 5); ctx.stroke();
@@ -373,29 +401,23 @@ export function drawPosScatter(canvas, tok, pts, stats, now) {
 }
 
 // ---------------------------------------------------------------- DOP history
+// The scale is logarithmic: DOP multiplies the error, it is near 1 most of the time and can go to 20 and more.
 export function drawDop(canvas, tok, hist, spanSec, now, note) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
+  const from = now - spanSec, shown = since(hist, from), values = shown.flatMap((p) => [p.h, p.p, p.v]).filter((v) => v > 0);
+  if (!values.length) { archAbsent(ctx, w, h, tok, 'NO FIX ' + inLast(spanSec)); return; }
   const fr = frame(ctx, w, h, tok, { ml: 30 });
-  const Y = (v) => fr.Y(Math.min(1, v / 4));
-  yTicks(ctx, tok, fr, [1, 2, 3].map((v) => ({ v, f: v / 4 })), (v) => v.toFixed(0));
+  const most = values.reduce((a, b) => Math.max(a, b)), hi = [4, 10, 20, 50, 100].find((v) => v >= most) || most, lo = values.reduce((a, b) => Math.min(a, b), 0.5);
+  const part = (v) => Math.log(v / lo) / Math.log(hi / lo), X = (t) => fr.X((t - from) / spanSec);
+  yTicks(ctx, tok, fr, (hi === 4 ? [1, 2, 3] : [1, 2, 5, 10, 20, 50]).filter((v) => v < hi).map((v) => ({ v, f: part(v) })), (v) => v);
   xTimeTicks(ctx, tok, fr, h, spanSec);
   ctx.save(); ctx.beginPath(); ctx.rect(fr.m.l, fr.m.t, fr.iw, fr.ih); ctx.clip();
-  const traces = [
-    { k: 'p', dash: [4, 3], col: tok.txt2 },   // PDOP — grey dashed
-    { k: 'v', dash: [1.5, 2.5], col: tok.gps }, // VDOP — blue dotted
-    { k: 'h', dash: [], col: tok.lock },        // HDOP — green solid (primary)
-  ];
-  for (const tr of traces) {
-    ctx.strokeStyle = tr.col; ctx.setLineDash(tr.dash); ctx.lineWidth = 1; ctx.beginPath();
-    let started = false;
-    for (const p of hist) {
-      const f = 1 - (now - p.t) / spanSec;
-      if (f < 0) continue;
-      started ? ctx.lineTo(fr.X(f), Y(p[tr.k])) : ctx.moveTo(fr.X(f), Y(p[tr.k])); started = true;
-    }
-    ctx.stroke();
-  }
+  for (const [key, dash, ink] of [
+    ['p', [4, 3], tok.txt2],      // PDOP — grey dashed
+    ['v', [1.5, 2.5], tok.gps],   // VDOP — blue dotted
+    ['h', [], tok.lock],          // HDOP — green solid (primary)
+  ]) { ctx.strokeStyle = ink; ctx.setLineDash(dash); ctx.lineWidth = 1; trace(ctx, shown, X, (v) => fr.Y(part(v)), key, 1); }
   ctx.setLineDash([]); ctx.restore();
   depthNote(ctx, tok, fr, h, note);
 }
@@ -404,36 +426,37 @@ export function drawDop(canvas, tok, hist, spanSec, now, note) {
 export function drawContinuity(canvas, tok, hist, spanSec, now, firstFix, note) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  const fr = frame(ctx, w, h, tok, { ml: 30, mb: 18 });
+  const from = now - spanSec, shown = since(hist, from);
+  if (!shown.length) { archAbsent(ctx, w, h, tok, 'NOTHING RECORDED ' + inLast(spanSec)); return; }
+  const fr = frame(ctx, w, h, tok, { ml: 30, mb: 18 }), X = (t) => fr.X((t - from) / spanSec);
   const bandH = 12;
-  // fix-type band
-  for (const p of hist) {
-    const f = 1 - (now - p.t) / spanSec;
-    if (f < 0) continue;
-    ctx.fillStyle = p.type === 3 || p.type == null ? tok.lock : p.type >= 1 ? tok.acq : tok.none;      // null: a fix, 2D or 3D not known
-    ctx.globalAlpha = 0.9;
-    ctx.fillRect(fr.X(f), fr.m.t + 3, Math.max(1, fr.iw / spanSec + 0.5), bandH);
+  // The fix: one bar for as long as it stays the same. A row counts until the next one, or for its own step before a gap.
+  const ink = ({ type }) => (type === 0 || type === 1 ? tok.none : type === 2 ? tok.acq : tok.lock);     // null: a fix, 2D or 3D not known
+  const bars = [];
+  shown.forEach((p, i) => {
+    const step = p.step || 1, next = shown[i + 1], bar = bars.at(-1), to = next && next.t - p.t <= 3 * step ? next.t : p.t + step;
+    if (bar && bar.ink === ink(p) && bar.to >= p.t) bar.to = to; else bars.push({ ink: ink(p), from: p.t, to });
+  });
+  ctx.globalAlpha = 0.9;
+  for (const bar of bars) {
+    const x = X(Math.max(from, bar.from)), end = X(Math.min(now, bar.to));
+    if (bar.to > from) { ctx.fillStyle = bar.ink; ctx.fillRect(x, fr.m.t + 3, Math.max(1, end - x), bandH); }
   }
   ctx.globalAlpha = 1;
   ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillText('FIX', fr.m.l - 26, fr.m.t + 3 + bandH / 2);
   // sats-used steps
   const yBase = fr.m.t + bandH + 8, yh = fr.ih - bandH - 12;
-  const Y = (s) => yBase + yh * (1 - Math.min(1, s / 24));
+  const mark = Math.max(8, 4 * Math.ceil(shown.reduce((a, p) => Math.max(a, p.sats || 0), 0) / 12)), marks = [mark, 2 * mark, 3 * mark];
+  const Y = (s) => yBase + yh * (1 - s / (3 * mark));
   ctx.strokeStyle = tok.line; ctx.globalAlpha = 0.6;
-  for (const g of [8, 16, 24]) { ctx.beginPath(); ctx.moveTo(fr.m.l + 1, Y(g)); ctx.lineTo(fr.m.l + fr.iw - 1, Y(g)); ctx.stroke(); }
+  for (const g of marks) { ctx.beginPath(); ctx.moveTo(fr.m.l + 1, Y(g)); ctx.lineTo(fr.m.l + fr.iw - 1, Y(g)); ctx.stroke(); }
   ctx.globalAlpha = 1;
   ctx.fillStyle = tok.txt3; ctx.textAlign = 'right';
-  for (const g of [8, 16, 24]) ctx.fillText(g, fr.m.l - 4, Y(g));
-  ctx.strokeStyle = tok.txt; ctx.lineWidth = 1; ctx.beginPath();
-  let started = false;
-  for (const p of hist) {
-    const f = 1 - (now - p.t) / spanSec;
-    if (f < 0) continue;
-    const x = fr.X(f), y = Y(p.sats);
-    started ? ctx.lineTo(x, y) : ctx.moveTo(x, y); started = true;
-  }
-  ctx.stroke();
+  for (const g of marks) ctx.fillText(g, fr.m.l - 4, Y(g));
+  ctx.save(); ctx.beginPath(); ctx.rect(fr.m.l, fr.m.t, fr.iw, fr.ih); ctx.clip();
+  ctx.strokeStyle = tok.txt; ctx.lineWidth = 1; trace(ctx, shown, X, Y, 'sats', 1);
+  ctx.restore();
   // The first fix of this connection, when the app saw it come (else null).
   const fT = firstFix == null ? -1 : 1 - (now - firstFix) / spanSec;
   if (fT > 0 && fT < 1) {
@@ -449,10 +472,6 @@ export function drawContinuity(canvas, tok, hist, spanSec, now, firstFix, note) 
 }
 
 // ---------------------------------------------------------------- PPS phase strip
-/// The largest of 1, 2 and 5 times a power of ten that is not above `half`: the mark on a scale of that half height.
-const roundMark = (half) => { const p = 10 ** Math.floor(Math.log10(half)); return [5, 2, 1].map((k) => k * p).find((v) => v <= half); };
-const inLast = (spanSec) => 'IN THE LAST ' + Math.round(spanSec / 60) + ' MIN';
-
 // How far each pulse came from the middle of them all. The scale fits the pulses; an outlier is cut off at its edge.
 export function drawPhase(canvas, tok, list, spanSec, now, holdSince) {
   const { ctx, w, h } = c2d(canvas);
@@ -529,9 +548,7 @@ export function drawStair(canvas, tok, samples, spanSec, now, tempHist, lastEdge
   }
   if (temps.length) {
     const Y = pane(temps.map((p) => p.temp), 1, at(0.68), at(0.94), 0, '°');
-    ctx.strokeStyle = tok.acq; ctx.lineWidth = 1; ctx.beginPath();
-    temps.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(p.temp)) : ctx.moveTo(X(p.t), Y(p.temp))));
-    ctx.stroke();
+    ctx.strokeStyle = tok.acq; ctx.lineWidth = 1; trace(ctx, temps, X, Y, 'temp', 10);
   }
   ctx.font = F9; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
   ctx.fillStyle = tok.txt3; ctx.fillText('ppm', fr.m.l + 4, fr.m.t + 3);
@@ -656,33 +673,6 @@ export function drawPpmTemp(canvas, tok, samples, fit) {
 }
 
 // ---------------------------------------------------------------- globe (orthographic, cartographic)
-export async function loadLand() {
-  try {
-    const r = await fetch('./data/land-110m.json'); // vendored world-atlas (static/offline)
-    const T = await r.json();
-    const sc = T.transform.scale, tr = T.transform.translate;
-    const arcs = T.arcs.map((a) => {
-      let x = 0, y = 0;
-      return a.map(([dx, dy]) => { x += dx; y += dy; return [x * sc[0] + tr[0], y * sc[1] + tr[1]]; });
-    });
-    const polys = [];
-    for (const g of T.objects.land.geometries) {
-      const sets = g.type === 'Polygon' ? [g.arcs] : g.arcs;
-      for (const poly of sets) for (const ring of poly) {
-        let pts = [];
-        for (const ai of ring) {
-          const rev = ai < 0;
-          const arc = arcs[rev ? ~ai : ai];
-          const seg = rev ? [...arc].reverse() : arc;
-          pts = pts.length ? pts.concat(seg.slice(1)) : pts.concat(seg);
-        }
-        if (pts.length > 3) polys.push(pts);
-      }
-    }
-    return polys;
-  } catch (e) { return null; }
-}
-
 function ll2xyz(lat, lon) {
   const la = lat * Math.PI / 180, lo = lon * Math.PI / 180;
   return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)];
@@ -701,7 +691,7 @@ export function drawGlobe(canvas, tok, g) {
     const z1 = z0;
     const x2 = x1 * Math.cos(rp) + z1 * Math.sin(rp);
     const z2 = -x1 * Math.sin(rp) + z1 * Math.cos(rp);
-    return { x: cx + R * y1, y: cy - R * z2, vis: x2 > 0, depth: x2 };
+    return { x: cx + R * y1, y: cy - R * z2, vis: x2 > 0, at: [y1, z2, x2] };
   };
 
   // deep-space stars behind the globe — seeded (LCG) so they hold still frame-to-frame
@@ -743,10 +733,10 @@ export function drawGlobe(canvas, tok, g) {
   // land
   if (g.land) {
     ctx.fillStyle = '#183a52'; ctx.strokeStyle = 'rgba(140,190,220,0.22)'; ctx.lineWidth = 0.8;
-    for (const poly of g.land) {
-      ctx.beginPath(); let s = false;
-      for (const [lon, lat] of poly) { const p = proj(lat, lon); if (p.vis) { s ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); s = true; } else s = false; }
-      ctx.fill(); ctx.stroke();
+    const draw = (lines) => { ctx.beginPath(); for (const l of lines) l.forEach(([x, y], i) => (i ? ctx.lineTo(cx + R * x, cy - R * y) : ctx.moveTo(cx + R * x, cy - R * y))); };
+    for (const { rings } of g.land) {
+      const { fill, coast } = onGlobe(rings, (lon, lat) => proj(lat, lon).at);
+      draw(fill); ctx.fill('evenodd'); draw(coast); ctx.stroke();
     }
   }
 
@@ -927,14 +917,11 @@ export function drawMap(canvas, tok, g) {
     ctx.globalAlpha = 1;
   }
 
-  // land — muted fill + faint stroke (web's flat [lon,lat] polygons, same data as the globe)
+  // land — muted fill + faint stroke
   if (g.land) {
     ctx.fillStyle = tok.panel; ctx.strokeStyle = tok.line2; ctx.lineWidth = 1;
-    for (const poly of g.land) {
-      ctx.beginPath(); let s = false;
-      for (const [lon, lat] of poly) { const p = P(lon, lat); s ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); s = true; }
-      ctx.fill(); ctx.stroke();
-    }
+    const draw = (lines) => { ctx.beginPath(); for (const l of lines) l.forEach(([lon, lat], i) => { const p = P(lon, lat); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }); };
+    for (const { map } of g.land) { draw(map.fill); ctx.fill('evenodd'); draw(map.coast); ctx.stroke(); }
   }
 
   // day/night — the terminator is the great circle 90° from the sub-solar point; per longitude its
@@ -1143,24 +1130,6 @@ function archAbsent(ctx, w, h, tok, msg) {
   ctx.font = F10; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(msg, w / 2, h / 2);
 }
-// A polyline over time-ordered rows that lifts the pen across a gap (a span the record holds nothing
-// for), instead of drawing a chord over it. A gap is a step over 3x the median spacing. Rows whose
-// value is missing are skipped.
-function archLine(ctx, rows, X, Y, key) {
-  const dts = []; for (let i = 1; i < rows.length; i++) dts.push(rows[i].t - rows[i - 1].t);
-  dts.sort((a, b) => a - b);
-  const gap = dts.length ? 3 * Math.max(1, dts[dts.length >> 1]) : Infinity;
-  ctx.beginPath();
-  let pen = false, prevT = null;
-  for (const r of rows) {
-    const v = r[key];
-    if (v == null || !Number.isFinite(v)) { pen = false; continue; }
-    if (prevT != null && r.t - prevT > gap) pen = false;
-    pen ? ctx.lineTo(X(r.t), Y(v)) : ctx.moveTo(X(r.t), Y(v));
-    pen = true; prevT = r.t;
-  }
-  ctx.stroke();
-}
 function archXLabels(ctx, tok, fr, h, t0, t1) {
   const f = (t) => { const d = new Date(t * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
   const day = (t) => { const d = new Date(t * 1000); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0'); };
@@ -1182,12 +1151,17 @@ export function drawArchiveOffset(canvas, tok, rows) {
   const pad = Math.max((hi - lo) * 0.15, 1); lo -= pad; hi += pad;
   const X = (t) => fr.X((t - t0) / (t1 - t0)), Y = (v) => fr.Y((v - lo) / (hi - lo));
   yTicks(ctx, tok, fr, [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1].map((v) => ({ v, f: (v - lo) / (hi - lo) })), (v) => (Math.abs(v) >= 1000 ? (v / 1000).toFixed(1) + 'ms' : Math.round(v) + 'µs'));
-  ctx.fillStyle = 'rgba(255,59,46,0.16)';                        // min..max band per bucket
-  ctx.beginPath();
-  rows.forEach((r, i) => { const x = X(r.t); i ? ctx.lineTo(x, Y(r.off_max)) : ctx.moveTo(x, Y(r.off_max)); });
-  for (let i = rows.length - 1; i >= 0; i--) ctx.lineTo(X(rows[i].t), Y(rows[i].off_min));
-  ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = tok.led; ctx.lineWidth = 1.25; archLine(ctx, rows, X, Y, 'off_mean');
+  ctx.fillStyle = 'rgba(255,59,46,0.16)';                        // from the least to the most in each row, up to the next gap
+  const step = usualStep(rows);
+  for (let i = 0, j; i < rows.length; i = j) {
+    for (j = i + 1; j < rows.length && rows[j].t - rows[j - 1].t <= 3 * step;) j++;
+    const part = rows.slice(i, j);
+    ctx.beginPath();
+    part.forEach((r, k) => (k ? ctx.lineTo(X(r.t), Y(r.off_max)) : ctx.moveTo(X(r.t), Y(r.off_max))));
+    for (const r of part.reverse()) ctx.lineTo(X(r.t), Y(r.off_min));
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.strokeStyle = tok.led; ctx.lineWidth = 1.25; trace(ctx, rows, X, Y, 'off_mean', step);
   if (lo < 0 && hi > 0) { ctx.strokeStyle = tok.line; ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.moveTo(fr.m.l, Y(0)); ctx.lineTo(fr.m.l + fr.iw, Y(0)); ctx.stroke(); ctx.globalAlpha = 1; }
   archXLabels(ctx, tok, fr, h, t0, t1);
 }
@@ -1205,7 +1179,7 @@ export function drawArchiveAux(canvas, tok, rows) {
     const lo = Math.min(...v), hi = Math.max(...v), pad = Math.max((hi - lo) * 0.15, 0.05), at = (f) => lo - pad + (hi - lo + 2 * pad) * f;
     const Y = (x) => fr.Y((x - at(0)) / (at(1) - at(0)));
     label(at, Y);
-    ctx.strokeStyle = color; ctx.lineWidth = width; archLine(ctx, rows, X, Y, key);
+    ctx.strokeStyle = color; ctx.lineWidth = width; trace(ctx, rows, X, Y, key, usualStep(rows));
   };
   draw('ppm', tok.led, 1.25, (at) => yTicks(ctx, tok, fr, [0.12, 0.88].map((f) => ({ v: at(f), f })), (x) => x.toFixed(2)));
   draw('temp', tok.acq, 1, (at, Y) => {
@@ -1228,9 +1202,9 @@ export function drawArchiveSky(canvas, tok, rows) {
   ctx.font = F9; ctx.fillStyle = tok.acq; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillText(umax + ' SAT', fr.m.l + fr.iw + 4, Yu(umax));
   // MAX is pccd's (per-bucket strongest sat); the browser log's minute rows keep only the mean.
-  ctx.strokeStyle = tok.txt3; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); archLine(ctx, rows, X, Yc, 'cn0_max'); ctx.setLineDash([]);
-  ctx.strokeStyle = tok.led; ctx.lineWidth = 1.25; archLine(ctx, rows, X, Yc, 'cn0_mean');
-  ctx.strokeStyle = tok.acq; archLine(ctx, rows, X, Yu, 'used');
+  ctx.strokeStyle = tok.txt3; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); trace(ctx, rows, X, Yc, 'cn0_max', usualStep(rows)); ctx.setLineDash([]);
+  ctx.strokeStyle = tok.led; ctx.lineWidth = 1.25; trace(ctx, rows, X, Yc, 'cn0_mean', usualStep(rows));
+  ctx.strokeStyle = tok.acq; trace(ctx, rows, X, Yu, 'used', usualStep(rows));
   archXLabels(ctx, tok, fr, h, t0, t1);
 }
 

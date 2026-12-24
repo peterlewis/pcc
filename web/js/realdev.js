@@ -15,7 +15,7 @@
 import { Clock, BridgeClock } from './serial.js?v=28';
 import { ClockSession } from './clock-session.js?v=1';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=4';
-import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=17';
+import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=18';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
 // subSatellitePoint reconstructs a sat's ground point from observer-relative
 // az/el (all GSV gives us) — the exact inverse of the sim's forward azel(). The
@@ -318,7 +318,8 @@ export function createRealDevice(session, opts = {}) {
                         if (S.posHist.length > 3600) S.posHist.shift();
                     }
                     if (Array.isArray(S.dopHist)) {
-                        S.dopHist.push({ t: tSec, h: S.fix.hdop, p: S.fix.pdop, v: S.fix.vdop });
+                        const { hdop, pdop, vdop } = S.fix.valid ? S.fix : {};      // without a fix the receiver sends 99.99 or its last ones
+                        S.dopHist.push({ t: tSec, h: hdop ?? null, p: pdop ?? null, v: vdop ?? null });
                         if (S.dopHist.length > 3600) S.dopHist.shift();
                     }
                     if (Array.isArray(S.fixHist)) {
