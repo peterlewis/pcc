@@ -149,7 +149,7 @@ test('a pass counts once, although the satellite flickers at the horizon', async
 
 test('QZSS is in the list under its own letter', async () => {
     const r = await receiver();
-    r.feed([...gsv('GQ', [[3, 60, 170, 38]]), gsa(5, [3]), LAST]);
+    r.feed(second(T0)).feed([...gsv('GQ', [[3, 60, 170, 38]]), gsa(5, [3]), LAST]);
     assert.deepEqual([r.by('J03').used, r.by('J03').cn0, Math.round(r.by('J03').geo.lat)], [true, 38, 26]);     // 36 000 km up, 60° high in the south: over 26° N (a GPS satellite there: 29° N)
 });
 

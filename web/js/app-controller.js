@@ -5,7 +5,7 @@
 import { DcLite } from './dc-lite.js?v=94';
 import * as ASTRO from './astro-fw.js?v=90';
 import * as DS from './datasources.js?v=90';
-import { TelemetryLog } from './telemetrylog.js?v=8';
+import { TelemetryLog } from './telemetrylog.js?v=9';
 import { prepReview, drawReview, tAtX } from './review.js?v=3';
 import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=11';
 import { subSatellitePoint } from './satpass.js?v=4';
@@ -13,7 +13,7 @@ import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=3';
 import { SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=3';
 import { ownZone, zoneAt } from './zones.js?v=1';
-import { driftFit, fixKind, fixName, lasted, lockState, num, pulses, tiny } from './readings.js?v=2';
+import { driftFit, filled, fixKind, fixName, lasted, lockState, num, pulses, tiny } from './readings.js?v=3';
 import { SettingsEditor, valueText } from './settings-editor.js?v=4';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
@@ -38,6 +38,8 @@ function* recordedSats(rows) {
 }
 /// `map` holds a list for each key: this adds one.
 const pushTo = (map, key, value) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
+/// The live lists of a map, each with the recorded one of the same satellite in its gaps.
+const filledEach = (live, recorded) => new Map([...new Set([...recorded.keys(), ...live.keys()])].map((key) => [key, filled(live.get(key) || [], recorded.get(key) || [])]));
 // How many satellites of each system are in view: 'G8 R5 E6 C4'. QZSS (J) only where there is one.
 const inViewBySystem = (sats, gap) => ['G', 'R', 'E', 'C', 'J'].map((id) => [id, sats.filter((x) => x.visible && x.constId === id).length])
   .filter(([id, n]) => n || id !== 'J').map(([id, n]) => id + n).join(gap);
@@ -1743,6 +1745,7 @@ class Component extends DcLite {
     if ((el.clientWidth | 0) < 2 || (el.clientHeight | 0) < 2) { this.observeCanvas(el, name); return; }
     const T = this.tok(), S = this.session.S, CH = this.CH, st = this.state;
     const nowMs = this.viewNowMs(), nowS = Math.floor(nowMs / 1000);   // the playhead while REVIEWING
+    const known = this.placeShown().lat != null;                       // a clock without a fix: its place is not
     if (name === 'gammaCurve') return CH.drawGamma(el, T, st.gamma, st.brightness);
     if (name === 'dacCurve') return CH.drawDacCurve(el, T, st.dacCurve, this._dacDrag, {
       presets: Object.values(this.DAC_PRESETS).map((p) => p.map(([adc, dac]) => ({ adc, dac }))),
@@ -1785,8 +1788,8 @@ class Component extends DcLite {
       }
       return CH.drawSky(el, T, {
         sats: S.sats, trails, now: nowS,
-        sun: this.SIM.sunPos(nowMs, S.obs.lat, S.obs.lon),
-        moon: this.SIM.moonPos(nowMs, S.obs.lat, S.obs.lon),
+        sun: known ? this.SIM.sunPos(nowMs, S.obs.lat, S.obs.lon) : null,
+        moon: known ? this.SIM.moonPos(nowMs, S.obs.lat, S.obs.lon) : null,
       }, { heatmap: st.skyHeatmap, horizon: st.skyHorizon ? this.horizonOf() : null, trails: st.skyTrails, labels: st.skyLabels, trailAge: cut, heatLong, lineAge, accNote });
     }
     if (name === 'cn0elev') return CH.drawCn0Elev(el, T, S.sats, st.sigMedian);
@@ -1829,7 +1832,7 @@ class Component extends DcLite {
       return CH.drawGlobe(el, T, {
         rot: this.globeRot, land: this.land, sats: S.sats, gtrails: gcut(S.gtrails),
         sun: this.SIM.sunPos(nowMs, S.obs.lat, S.obs.lon),
-        moon: this.SIM.moonPos(nowMs, S.obs.lat, S.obs.lon), obs: S.obs,
+        moon: this.SIM.moonPos(nowMs, S.obs.lat, S.obs.lon), obs: known ? S.obs : null,
         opts: { terminator: st.globeTerm, trails: st.globeTrails, labels: st.globeLabels, graticule: st.globeGrat, trailAge: st.skyTrailAge },
         dark: st.theme === 'dark',
       });
@@ -1838,7 +1841,7 @@ class Component extends DcLite {
       return CH.drawMap(el, T, {
         land: this.land, sats: S.sats, gtrails: gcut(S.gtrails),
         sun: this.SIM.sunPos(nowMs, S.obs.lat, S.obs.lon),
-        moon: this.SIM.moonPos(nowMs, S.obs.lat, S.obs.lon), obs: S.obs,
+        moon: this.SIM.moonPos(nowMs, S.obs.lat, S.obs.lon), obs: known ? S.obs : null,
         // GROUND TRACK is one tab with two projections — one layer-toggle set drives both.
         opts: { terminator: st.globeTerm, trails: st.globeTrails, labels: st.globeLabels, graticule: st.globeGrat, trailAge: st.skyTrailAge },
         dark: st.theme === 'dark',
@@ -2109,6 +2112,7 @@ class Component extends DcLite {
       // A point's `step`: how many seconds until the next one is due. 0 is pccd's "not known" for a DOP.
       const cn0 = new Map(), step = Math.max(10, winSec / posPoints);
       for (const { t, key, cn0: v } of recordedSats(sats)) if (v != null) pushTo(cn0, key, { t, v, step: 60 });
+      for (const r of pos) r.step = step;
       const dopHist = pos.map((r) => ({ t: r.t, h: r.hdop || null, p: r.pdop || null, v: r.vdop || null, step }));
       const fixHist = pos.map((r) => ({ t: r.t, type: r.fix, sats: r.used, step }));
       // A row of `pos` needs a fix. The row that `sky` has for each minute, to half a minute, says when there was none.
@@ -2125,14 +2129,11 @@ class Component extends DcLite {
   }
   archEnu(pos, obs) {
     const cosLat = Math.cos(obs.lat * Math.PI / 180);
-    return pos.map((r) => ({ t: r.t, e: (r.lon - obs.lon) * 111320 * cosLat, n: (r.lat - obs.lat) * 111320, lat: r.lat, lon: r.lon, alt: r.alt }));
+    return pos.map((r) => ({ t: r.t, step: r.step, e: (r.lon - obs.lon) * 111320 * cosLat, n: (r.lat - obs.lat) * 111320, lat: r.lat, lon: r.lon, alt: r.alt }));
   }
   joinLiveHist(c) {
     const S = this.session.S;
-    const join = (rec, live) => (live.length ? rec.filter((p) => p.t < live[0].t).concat(live) : rec);
-    const cn0Hist = new Map(c.cn0);
-    for (const [k, h] of S.cn0Hist) { if (!h.length) continue; const r = cn0Hist.get(k); cn0Hist.set(k, r ? r.filter((p) => p.t < h[0].t).concat(h) : h); }
-    return { cn0Hist, posHist: join(c.posHist || [], S.posHist), dopHist: join(c.dopHist, S.dopHist), fixHist: join(c.fixHist, S.fixHist) };
+    return { cn0Hist: filledEach(S.cn0Hist, c.cn0), posHist: filled(S.posHist, c.posHist || []), dopHist: filled(S.dopHist, c.dopHist), fixHist: filled(S.fixHist, c.fixHist) };
   }
   // The SIGNAL / POSITION histories for the live WINDOW: recorded + live when a recorder stands behind
   // this connection, else the live buffers. `note` states the depth when it falls short of the window,
@@ -2190,16 +2191,18 @@ class Component extends DcLite {
     const win = this.state.posWindow, nowS = Math.floor(this.viewNowMs() / 1000);
     const pts = S ? (this._hist || this.histSeries()).posHist.filter((p) => nowS - p.t <= win) : [];
     if (!pts.length) return { pts, span: win, me: 0, mn: 0, cep: null, drms: null, sigE: null, sigN: null, n: 0 };
-    let me = 0, mn = 0;
-    for (const p of pts) { me += p.e; mn += p.n; }
-    me /= pts.length; mn /= pts.length;
-    let ve = 0, vn = 0;
-    const rads = [];
-    for (const p of pts) { const de = p.e - me, dn = p.n - mn; ve += de * de; vn += dn * dn; rads.push(Math.hypot(de, dn)); }
-    ve /= pts.length; vn /= pts.length;
-    rads.sort((a, b) => a - b);
+    // A live fix counts for its second, a recorded one for the seconds until the next: so each part of the window
+    // counts as long as it lasted, whether or not the page was open.
+    let all = 0, me = 0, mn = 0, ve = 0, vn = 0;
+    const secs = (p) => p.step || 1, rads = [];
+    for (const p of pts) { all += secs(p); me += secs(p) * p.e; mn += secs(p) * p.n; }
+    me /= all; mn /= all;
+    for (const p of pts) { const de = p.e - me, dn = p.n - mn; ve += secs(p) * de * de; vn += secs(p) * dn * dn; rads.push([Math.hypot(de, dn), secs(p)]); }
+    ve /= all; vn /= all;
+    rads.sort((a, b) => a[0] - b[0]);
+    let half = all / 2; const cep = rads.find(([, s]) => (half -= s) <= 0)[0];
     if (pts.length < 10) return { pts, span: win, me, mn, cep: null, drms: null, sigE: null, sigN: null, n: pts.length };      // too few to say how far they spread
-    return { pts, span: win, me, mn, sigE: Math.sqrt(ve), sigN: Math.sqrt(vn), cep: rads[Math.floor(rads.length / 2)] || 0, drms: 2 * Math.sqrt(ve + vn), n: pts.length };
+    return { pts, span: win, me, mn, sigE: Math.sqrt(ve), sigN: Math.sqrt(vn), cep, drms: 2 * Math.sqrt(ve + vn), n: pts.length };
   }
 
   // Where the clock stands with its pulses, and what those of the last quarter of an hour did. The values that come
@@ -3539,10 +3542,10 @@ class Component extends DcLite {
       return out;
     }
     const at = this.viewNowMs();   // the playhead while REVIEWING
-    const sun = this.SIM.sunPos(at, S.obs.lat, S.obs.lon);
-    const moon = this.SIM.moonPos(at, S.obs.lat, S.obs.lon);
-    const times = this.SIM.sunTimes(at, S.obs.lat, S.obs.lon);
-    const vis = S.sats.filter((x) => x.visible), place = this.placeShown();
+    const place = this.placeShown(), known = place.lat != null;
+    const sun = this.SIM.sunPos(at, S.obs.lat, S.obs.lon), moon = this.SIM.moonPos(at, S.obs.lat, S.obs.lon);
+    const times = known && this.SIM.sunTimes(at, S.obs.lat, S.obs.lon), deg = (v) => (known ? num(v, 1, '°') : '—');
+    const vis = S.sats.filter((x) => x.visible);
     const cnt = (id) => vis.filter((x) => x.constId === id).length;
     Object.assign(out, {
       fLat: S.fix.valid ? this.ll(S.fix.lat, true) : '—',
@@ -3551,9 +3554,8 @@ class Component extends DcLite {
       fHdop: S.fix.valid ? num(S.fix.hdop, 2) : '—',
       fFix: S.fix.valid ? fixName(S.fix) : (S.connected ? 'NO FIX' : 'NO DEVICE'),
       fSatsUV: this.satCount().join(' / '),
-      fGrid: place.lat == null ? '—' : ASTRO.maidenhead(place.lat, place.lon),
-      cSunAlt: sun.el.toFixed(1) + '°', cSunAz: sun.az.toFixed(1) + '°',
-      cMoonAlt: moon.el.toFixed(1) + '°', cMoonAz: moon.az.toFixed(1) + '°',
+      fGrid: !known ? '—' : ASTRO.maidenhead(place.lat, place.lon),
+      cSunAlt: deg(sun.el), cSunAz: deg(sun.az), cMoonAlt: deg(moon.el), cMoonAz: deg(moon.az),
       cMoonPhase: moon.phaseName, cMoonIllum: Math.round(moon.illum * 100) + '%',
       cRise: times ? this.hhmm(times.rise) + ' UTC' : '—',
       cSet: times ? this.hhmm(times.set) + ' UTC' : '—',
@@ -3941,7 +3943,7 @@ class Component extends DcLite {
     const t = bucket(700, (b, r) => { acc(b, 'ppm', mid(r.ppmMin, r.ppmMax)); acc(b, 'temp', mid(r.tempMin, r.tempMax)); },
       (b) => (b.n.ppm && b.n.temp ? { t: b.t, ppm: mean(b, 'ppm'), temp: mean(b, 'temp') } : null));
     const s = bucket(400, (b, r) => { acc(b, 'cn0', r.cn0); acc(b, 'used', r.sats); },
-      (b) => (b.n.cn0 || b.n.used ? { t: b.t, cn0_mean: mean(b, 'cn0') ?? 0, used: Math.round(mean(b, 'used') ?? 0) } : null));
+      (b) => (b.n.cn0 || b.n.used ? { t: b.t, cn0_mean: mean(b, 'cn0'), used: b.n.used ? Math.round(mean(b, 'used')) : null } : null));
     return { t, s };
   }
   // ---- extended satellite trails --------------------------------------------------------------------
@@ -3978,19 +3980,20 @@ class Component extends DcLite {
     if (!fits) return null;
     // Ground points need the clock's position, which pccd's rows don't carry: take the observer the live
     // fix set, and redo them when it moves (right after connect it can still be the default).
-    const obsKey = S.obs.lat.toFixed(3) + ',' + S.obs.lon.toFixed(3);
-    if (c.obsKey !== obsKey) { c.gtrails = this.archGround(c.trails, S.obs); c.obsKey = obsKey; c.merged = null; }
+    const known = this.placeShown().lat != null, obsKey = known && S.obs.lat.toFixed(3) + ',' + S.obs.lon.toFixed(3);
+    if (c.obsKey !== obsKey) { c.gtrails = known ? this.archGround(c.trails, S.obs) : new Map(); c.obsKey = obsKey; c.merged = null; }
     if (!c.merged || now - c.mergedAt >= 5000) { c.merged = this.joinLiveTrails(c); c.mergedAt = now; }
     return c.merged;
   }
   fetchArchTrails(winSec, end = null) {
     this._archTrailBusy = true;
     const to = end != null ? end : Math.floor(Date.now() / 1000);
-    this.realdev.fetchBridgeHistory({ series: 'sats', from: to - winSec, to, points: Math.min(720, Math.ceil(winSec / 60)) }).then((rows) => {
+    const points = Math.min(720, Math.ceil(winSec / 60)), step = winSec / points;
+    this.realdev.fetchBridgeHistory({ series: 'sats', from: to - winSec, to, points }).then((rows) => {
       this._archTrailBusy = false;
       if (rows.length && !('sats' in rows[0])) { this._archTrailNone = true; return; }   // pccd < 0.7 answers with the timing series
       const trails = new Map();
-      for (const { key, ...point } of recordedSats(rows)) pushTo(trails, key, point);
+      for (const { key, ...point } of recordedSats(rows)) pushTo(trails, key, { ...point, step });
       if ((end != null) !== !!this._reviewing) return;   // REVIEW began or ended while this was in flight
       this._archTrail = { win: winSec, end, at: Date.now(), trails, gtrails: null, obsKey: null, merged: null, mergedAt: 0 };
       this.drawChart('sky'); this.drawChart('globe'); this.drawChart('map');
@@ -4002,26 +4005,17 @@ class Component extends DcLite {
       const g = [];
       for (const p of tr) {
         const sp = subSatellitePoint({ azDeg: p.az, elDeg: p.el, constellation: { altitudeKm: ORBIT_KM[key[0]] }, observerLat: obs.lat, observerLon: obs.lon });
-        if (sp) g.push({ lat: sp.lat, lon: sp.lon, t: p.t });
+        if (sp) g.push({ lat: sp.lat, lon: sp.lon, t: p.t, step: p.step });
       }
       if (g.length) gtrails.set(key, g);
     }
     return gtrails;
   }
-  // Recorded points older than the live buffer's first, then the live points: the live buffer is denser
-  // (30 s) and runs up to the current second, where the recorder can be a minute behind.
+  // The live points, and the recorded ones where those have a gap: the live ones are denser (30 s) and go up to
+  // the present second, where the recorder can be a minute behind.
   joinLiveTrails(c) {
     const S = this.session.S;
-    const join = (rec, live) => {
-      const out = new Map(rec);
-      for (const [k, tr] of live) {
-        if (!tr.length) continue;
-        const r = out.get(k);
-        out.set(k, r ? r.filter((p) => p.t < tr[0].t).concat(tr) : tr);
-      }
-      return out;
-    };
-    return { trails: join(c.trails, S.trails), gtrails: join(c.gtrails, S.gtrails) };
+    return { trails: filledEach(S.trails, c.trails), gtrails: filledEach(S.gtrails, c.gtrails) };
   }
   setTrailAge(s) {
     this._simTrail = null;

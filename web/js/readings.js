@@ -17,6 +17,15 @@ export const lasted = (s) => (s < 600 ? [num(s, s % 1 ? 1 : 0), 's'] : s < 36000
 /// one (times in seconds). The clock's own flag for a pulse is set by the first one and stays set.
 export const lockState = ({ lastEdge, now }) => (!lastEdge ? 'none' : now - lastEdge <= 3 ? 'locked' : 'holdover');
 
+/// Two records of one thing as one list: the points of `own` and, where it has none, those of `rows`. Both are in the
+/// order of time. A row that is less than `apart` seconds from a point of `own` is left out: half of the row's `step`,
+/// as it stands for the time around it.
+export function filled(own, rows, apart = (r) => r.step / 2) {
+  let i = 0;
+  const far = rows.filter((r) => { while (i < own.length && own[i].t < r.t) i++; return !(own[i]?.t - r.t < apart(r)) && !(r.t - own[i - 1]?.t < apart(r)); });
+  return [...own, ...far].sort((a, b) => a.t - b.t);
+}
+
 const middle = (v) => { const s = [...v].sort((a, b) => a - b), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
 
 /// What the pulses of a list ({ us }) did, in microseconds, or null for fewer than two: `mid` their middle, `sigma`

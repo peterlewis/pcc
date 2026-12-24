@@ -137,8 +137,9 @@ export function createRealDevice(session, opts = {}) {
     function showSky(t, report) {
         S.sats = sky.list(t).map((s) => {
             // GSV has no sub-point: it is worked out from the direction, the system's usual height and the observer
-            // (S.obs, which GGA keeps right). Without a direction it is NaN, and the globe leaves the satellite out.
-            const sp = s.el > 0 ? subSatellitePoint({ azDeg: s.az, elDeg: s.el, constellation: s.system, observerLat: S.obs.lat, observerLon: S.obs.lon }) : null;
+            // (S.obs, which GGA keeps right). Without a direction, or before the first fix, it is NaN, and the globe
+            // leaves the satellite out.
+            const sp = s.el > 0 && (obsSeeded || S.obsUserSet) ? subSatellitePoint({ azDeg: s.az, elDeg: s.el, constellation: s.system, observerLat: S.obs.lat, observerLon: S.obs.lon }) : null;
             const sat = {
                 key: s.key, ...TAGS[s.system.prefix], prn: s.prn, az: s.az, el: s.el, cn0: s.snr, used: s.used,
                 visible: s.el == null ? s.snr != null : s.el > 0,
@@ -157,7 +158,7 @@ export function createRealDevice(session, opts = {}) {
         const add = (map, point, keep) => { let h = map.get(key); if (!h) map.set(key, h = []); h.push(point); if (h.length > keep) h.shift(); };
         const due = (last) => { if (t - (last.get(key) || 0) < 30000) return false; last.set(key, t); return true; };
         if (el > 0) {
-            if (due(gtrailLast)) add(S.gtrails, { lat: sat.geo.lat, lon: sat.geo.lon, t: ts }, 180);
+            if (Number.isFinite(sat.geo.lat) && due(gtrailLast)) add(S.gtrails, { lat: sat.geo.lat, lon: sat.geo.lon, t: ts }, 180);
             if (due(trailLast)) add(S.trails, { t: ts, az, el, cn0 }, 180);       // 90 min
         }
         let pass = inView.get(key);

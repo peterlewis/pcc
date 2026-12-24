@@ -35,7 +35,7 @@ const DEFAULT_RETENTION = 365 * 86400;
 // for the full retention.
 const RAW_RETENTION = 86400;
 
-import { lockState } from './readings.js?v=2';
+import { lockState } from './readings.js?v=3';
 
 export class TelemetryLog extends EventTarget {
   constructor() {

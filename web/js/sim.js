@@ -1,7 +1,7 @@
 // sim.js: the session, which every room reads (`S`), how a simulation fills it, and what can be downloaded of it.
 // The sun, the moon and the grid square are here too. No DOM.
 import { noPulses } from './ppsts.js?v=18';
-import { driftFit } from './readings.js?v=2';
+import { driftFit } from './readings.js?v=3';
 import { createRealDevice } from './realdev.js?v=131';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;

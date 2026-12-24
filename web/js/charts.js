@@ -1,7 +1,7 @@
 // charts.js — flat instrument-grade canvas charts for PCC Web.
 // Discipline: hairline graticules, square markers, mono labels, no gradients, no glow.
 
-import { pulses } from './readings.js?v=2';
+import { pulses } from './readings.js?v=3';
 import { onGlobe } from './land.js?v=1';
 
 export { loadLand } from './land.js?v=1';
@@ -883,8 +883,8 @@ export function drawGlobe(canvas, tok, g) {
   }
 
   // observer
-  const o = proj(g.obs.lat, g.obs.lon);
-  if (o.vis) {
+  const o = g.obs && proj(g.obs.lat, g.obs.lon);
+  if (o && o.vis) {
     ctx.strokeStyle = tok.lock; ctx.lineWidth = 1.4;
     ctx.beginPath(); ctx.arc(o.x, o.y, 5, 0, TAU); ctx.stroke();
     ctx.fillStyle = tok.lock; ctx.beginPath(); ctx.arc(o.x, o.y, 1.7, 0, TAU); ctx.fill();

@@ -7,6 +7,8 @@
 // See web/PPS_TIMESTAMP.md for the full contract. Must stay in sync with the firmware
 // (mk4-time/Core/Src/main.c: capturePPS() / emitPPSTimestamp()).
 
+import { filled } from './readings.js?v=3';
+
 export const LSE_HZ = 32768;       // RTC low-speed crystal (firmware)
 export const CAL_PERIOD = 63;      // s, firmware CAL_PERIOD — divisor for the calerr→ppm conversion
 export const TC_TREF = 25;         // °C, temperature-centring reference for temp-comp (MUST match firmware TC_TREF)
@@ -119,12 +121,7 @@ export const noPulses = () => ({
 /// What pccd's recorder kept goes into `P` where it has nothing of its own: before the first line of this connection, and
 /// into the gaps. `phase` and `timing` are the rows of GET /history, in the order of time.
 export function addRecorded(P, { phase = [], timing = [] }) {
-    /// `own` and the rows that are `apart` seconds or more from each of its own: the last `keep` of them.
-    const fill = (own, rows, apart, keep) => {
-        let i = 0;
-        const far = rows.filter((r) => { while (i < own.length && own[i].t < r.t) i++; return !(own[i]?.t - r.t < apart) && !(r.t - own[i - 1]?.t < apart); });
-        return [...own, ...far].sort((a, b) => a.t - b.t).slice(-keep);
-    };
+    const fill = (own, rows, apart, keep) => filled(own, rows, () => apart).slice(-keep);
     const list = P.list = fill(P.list, phase.filter((r) => r.residual_ns != null).map((r) => ({ t: r.t, us: r.residual_ns / 1000 })), 1, 1800);
     for (let i = list.length - 2; i >= 0; i--) list[i].us = foldPhase1ms(list[i].us, list[i + 1].us);     // the newest one leads
     P.phaseRef = list.at(-1)?.us ?? P.phaseRef;
