@@ -86,13 +86,16 @@ go on until the new files are moved into place. A release is installed only when
 - the archive matches `SHA256SUMS`;
 - on macOS, the new program carries the release signature, which is checked before
   anything from the archive runs;
-- the app and the installer beside it are the ones it was packed with, and the
-  archive holds nothing else;
+- the app and the installer beside it are the ones it was packed with, and no
+  other file from the archive is installed;
 - it passes its own `-t` self-test and is newer than the running one.
 
 If not, the install stays as it was and the app shows the reason. On Linux there is
 no signature: trust rests on HTTPS and GitHub. The program from before stays as
-`pccd.bak` until the new one has run for 15 seconds.
+`pccd.bak` until the new one has run for 15 seconds. If the new one does not start,
+put the old one back, and the service starts it at its next try:
+
+    sudo mv /usr/local/pcc/pccd.bak /usr/local/pcc/pccd
 
 Only a pccd from a release archive updates itself. Update one that you built, or
 that runs with `-w`, with `git pull && make`.
