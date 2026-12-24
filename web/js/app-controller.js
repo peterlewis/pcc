@@ -18,7 +18,7 @@ import { SettingsEditor, valueText } from './settings-editor.js?v=6';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 import { horizon } from './horizon.js?v=1';
-import { HEAD, PANE, PIVOT, partList } from './clock-parts.js?v=2';
+import { HEAD, PANE, PIVOT, partList } from './clock-parts.js?v=3';
 import * as DL from './datalink/transmission.js?v=1';
 import { decodeWatch } from './datalink/datalink-decode.mjs?v=1';
 
@@ -64,6 +64,8 @@ class Component extends DcLite {
   state = {
     phase: 'boot', entryVisible: true, docked: false, drawerOpen: false, hdrPose: 'open',
     facePose: (typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.facePose')) || 'flat',
+    // The front of the drawn clock: mitxela's smoked acrylic front, or the bare clock. Not every clock has the front.
+    faceFront: (typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.faceFront')) === 'bare' ? 'bare' : 'acrylic',
     section: 'display', theme: 'dark',
     watch: DL.START, flashed: null,           // DATALINK: what goes to the watch; how many of its bytes the light has shown
     mode: 'time',
@@ -133,6 +135,7 @@ class Component extends DcLite {
     this.globeRot = { lon: -0.0015, lat: 51.4779 };   // Royal Observatory Greenwich — matches the emulator's default observer
     const savedTheme = localStorage.getItem('pccweb.theme') === 'light' ? 'light' : 'dark';
     document.documentElement.dataset.theme = savedTheme;
+    document.documentElement.dataset.front = this.state.faceFront;   // the link of the hinge takes its material from it
     const savedSec = localStorage.getItem('pccweb.section');
     this.setState({
       theme: savedTheme,
@@ -144,7 +147,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=93'), import('./clockface-svg.js?v=116'), import('./sim.js?v=112'), import('./charts.js?v=117'), import('./realdev.js?v=136'), import('./emu-driver.js?v=56'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=94'), import('./clockface-svg.js?v=117'), import('./sim.js?v=112'), import('./charts.js?v=117'), import('./realdev.js?v=136'), import('./emu-driver.js?v=56'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -271,6 +274,7 @@ class Component extends DcLite {
         if (name === 'dispDate' || name === 'dispTime' || name === 'entryDate' || name === 'entryTime' ||
             name === 'hdrDate' || name === 'hdrTime') {
           faceOpts.hardware = true;
+          faceOpts.front = this.state.faceFront;
           faceOpts.hwSpec = this.hwConfig;
           if (name !== 'hdrDate' && name !== 'hdrTime') {
             faceOpts.onButton = (btn) => this.onFaceButton(btn);
@@ -337,10 +341,10 @@ class Component extends DcLite {
   faceTokens() {
     const cs = getComputedStyle(document.documentElement);
     const v = (n, fb) => (cs.getPropertyValue(n).trim() || fb);
-    const led = v('--face-led', '#ff3b2e'), inset = v('--inset', '#040506'), dim = v('--face-dim', '#44464c');
+    const led = v('--face-led', '#ff3b2e'), inset = v('--inset', '#040506'), dim = v('--face-dim', '#44464c'), smoked = v('--face-dim-smoked', '#15161b');
     const glow = Math.max(0, Math.min(1, this.props.glowIntensity != null ? this.props.glowIntensity : 0.55));
     const ghost = Math.max(0, Math.min(1, this.props.ghostIntensity != null ? this.props.ghostIntensity : 1));
-    return { led, inset, ledDim: this.mix(inset, dim, ghost), ledGlow: this.rgba(led, glow) };
+    return { led, inset, ledDim: this.mix(inset, dim, ghost), ledDimSmoked: this.mix(inset, smoked, ghost), ledGlow: this.rgba(led, glow) };
   }
 
   /// The colours for a canvas. One in a frame with a theme of its own (data-theme: a plot is dark on the light page too)
@@ -2268,6 +2272,15 @@ class Component extends DcLite {
     const cur = this.state.section;
     this.go(subs.includes(cur) ? cur : ((this._lastSub && this._lastSub[room]) || subs[0]));
   }
+  /// The front of the drawn clock, on every face: 'acrylic' or 'bare'. The choice is kept.
+  setFaceFront(front) {
+    front = front === 'bare' ? 'bare' : 'acrylic';
+    if (front === this.state.faceFront) return;
+    try { localStorage.setItem('pccweb.faceFront', front); } catch (e) {}
+    document.documentElement.dataset.front = front;
+    this.setState({ faceFront: front });
+    this.allFaces((f) => f.setFront && f.setFront(front));
+  }
   setTheme(t) {
     document.documentElement.dataset.theme = t;
     localStorage.setItem('pccweb.theme', t);
@@ -2554,9 +2567,9 @@ class Component extends DcLite {
 
   // ---- the parts on the boards: screws, buttons, light sensor ------------------------------------------------
   // Their places are those of mitxela's drawings (clock-parts.js, in mm). The tool PARTS ON THE BOARDS can move them.
-  defaultHwConfig() { return partList(); }
+  defaultHwConfig() { return partList('acrylic'); }   // every part: a face leaves out the screws of a front that it does not have
   loadHwConfig() {
-    const VER = 7;   // a saved list from before this number is dropped once. 7: places from the drawings, y in mm
+    const VER = 8;   // a saved list from before this number is dropped once. 7: places from the drawings, y in mm. 8: the screws of the acrylic front
     let saved = null;
     try { const s = localStorage.getItem('pccweb.hwConfig'); const p = s && JSON.parse(s); if (Array.isArray(p) && p.length) saved = p; } catch (e) {}
     let ver = 0; try { ver = +(localStorage.getItem('pccweb.hwConfigVer') || 0); } catch (e) {}
@@ -2894,6 +2907,7 @@ class Component extends DcLite {
         : (one ? 'Only one mode is on: DEVICE has more, under DISPLAY MODES. ' : `Tap 1 or 2 for another mode${real ? ', on the clock too' : ''}. `)
           + (real ? 'The menu (hold 1 + 2) changes nothing on the clock.' : 'Hold 1 + 2 for the menu, and to choose in it.'),
       poses: pick([['flat', 'Flat'], ['stacked', 'Stacked']], st.facePose === 'stacked' ? 'stacked' : 'flat', (k) => this.foldFacePose(k === 'stacked')),
+      fronts: pick([['acrylic', 'Acrylic'], ['bare', 'Bare']], st.faceFront, (k) => this.setFaceFront(k)),
       // ---- the date row. Without a text or a target there is nothing to show: the cursor goes into the field for it.
       rowShows: pick([['time', 'Modes'], ['text', 'Text'], ['countdown', 'Countdown']], st.mode, (k) => {
         if (k === 'text') { if (!this.showText(st.text)) this.askFor('textInput'); }

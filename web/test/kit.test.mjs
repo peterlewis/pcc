@@ -100,6 +100,23 @@ test('a segment that is off is the grey of its diffuser', () => {
     assert.match(read('js/clockface.js'), new RegExp(`ledDim: '${dim}'`));
 });
 
+// Smoked acrylic takes the grey of the diffusers away. Behind it a segment that is off is almost black, and only
+// its outline shows on the face of its digit.
+test('behind the smoked front a segment that is off is almost black', () => {
+    const hex = (name) => base.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`))[1], light = (c) => Math.max(...[1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)));
+    const smoked = hex('face-dim-smoked');
+    assert.ok(light(smoked) <= 36 && light(smoked) < light(hex('face-dim')) / 2, smoked + ' is almost black');
+    assert.ok(light(smoked) > light(hex('clock-face')), 'its outline shows on the face of the digit');
+    assert.ok(read('js/app-controller.js').includes(`v('--face-dim-smoked', '${smoked}')`));
+    assert.match(read('js/clockface.js'), new RegExp(`ledDimSmoked: '${smoked}'`));
+});
+
+// The link of the acrylic front is cut from the same sheet as the two fronts.
+test('with the acrylic front the link is of the smoked sheet', () => {
+    const link = kit.match(/\[data-front="acrylic"\] \.hinge\s*\{([^}]*)\}/);
+    assert.ok(link && /var\(--clock-glass\)/.test(link[1]) && /var\(--clock-glass-hi\)/.test(link[1]));
+});
+
 test('a link has the colours of the kit, not those of the browser', () => {
     assert.match(kit, /^a \{ color:inherit; text-decoration:underline 1px var\(--led\);/m);
     assert.match(page, /<a href=/, 'and the reference page shows one');

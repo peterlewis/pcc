@@ -6,8 +6,8 @@
 // in the firmware's own H-units, the browser rasterizes at native resolution: always crisp,
 // no dpr / backing-store bookkeeping.
 
-import { CLOCKFACE_CORE } from './clockface.js?v=93';
-import { COLON, DIGITS_X0, HEAD, HOLE, MODULE, PANE, RECTS, partList } from './clock-parts.js?v=2';
+import { CLOCKFACE_CORE } from './clockface.js?v=94';
+import { COLON, DIGITS_X0, HEAD, HOLE, MODULE, PANE, RECTS, SHEET, partList } from './clock-parts.js?v=3';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs) => {
@@ -45,6 +45,10 @@ const PRINT = 'var(--clock-print, #0d0e11)', DELRIN = 'var(--clock-delrin, #1214
 const HEAD_HI = 'var(--clock-head-hi, #565b66)', HEAD_MID = 'var(--clock-head, #1c1e23)', HEAD_LO = 'var(--clock-head-lo, #08090b)';   // a screw head
 const LENS = 'var(--clock-lens, #8d8987)', LENS_LO = 'var(--clock-lens-lo, #3f3d3c)';       // the light sensor
 const HOLLOW = 'var(--inset, #040506)';                                                     // a socket, a button's hole
+// The acrylic front: the smoke of the sheet, what its surface reflects, and its cut edge.
+const SMOKE = 'var(--clock-smoke, #050607)', GLOSS = 'var(--clock-gloss, #dfe7f5)', SHEET_EDGE = 'var(--clock-glass-edge, #3a3f4a)';
+const SMOKE_DEPTH = 0.62;   // how much of what is behind the sheet its smoke takes
+const GHOST = 'var(--clock-ghost, #2a2d35)';   // the outline of a lamp that is off, seen through the smoke
 // Lit-only glow layer. The bloom is a GPU-composited CSS drop-shadow on the GLOW group (whose
 // polys are shown only where a segment is lit), NOT an feGaussianBlur (which re-rasterises
 // every frame and tanks paint) and NOT on the crisp layer (which would halo off-segments too).
@@ -69,6 +73,7 @@ export function createClockFaceSVG(container, opts = {}) {
     utc: !!opts.utc,
     deviceFrame: null,
     hardware: !!opts.hardware,   // render the physical board furniture (buttons / screws / light sensor)
+    front: opts.front === 'acrylic' ? 'acrylic' : 'bare',   // mitxela's smoked acrylic front, or the bare clock
     onButton: opts.onButton || null,            // a click on a drawn button, when press and release are not asked for
     onButtonDown: opts.onButtonDown || null,    // press and release of a drawn button, as they happen
     onButtonUp: opts.onButtonUp || null,
@@ -86,7 +91,8 @@ export function createClockFaceSVG(container, opts = {}) {
   let raf = 0, timeSource = () => new Date(Date.now() + clockOffsetMs), destroyed = false;
 
   // SVG scaffolding + built element refs (created once, mutated per frame).
-  let svg, glowGroup, crispGroup;
+  let svg, glowGroup, crispGroup, ghostGroup;
+  let glowFilter = 'drop-shadow(0 0 0.3px var(--face-glow, rgba(255,59,46,0.55)))';   // resize() sets its radius
   let lights = null;   // the gradients that depend on where the light is (boards with parts only)
   let cellEls = []; // per row: array of cell descriptors with element handles
 
@@ -102,10 +108,21 @@ export function createClockFaceSVG(container, opts = {}) {
       // (which is darkened in light mode for contrast on light surfaces). --inset stays dark.
       led: v('--face-led', DEFAULT_TOKENS.led),
       ledDim: v('--face-dim', DEFAULT_TOKENS.ledDim),
+      ledDimSmoked: v('--face-dim-smoked', DEFAULT_TOKENS.ledDimSmoked),
       ledGlow: v('--face-glow', DEFAULT_TOKENS.ledGlow),
       inset: v('--inset', DEFAULT_TOKENS.inset),
       ...(override || {}),
     };
+  }
+
+  // A segment that is off: the grey of its diffuser, or almost black behind the smoked front.
+  const unlit = () => (state.front === 'acrylic' ? tokens.ledDimSmoked : tokens.ledDim);
+
+  // The outline of a lamp, for the acrylic front: the same shape, as a line with nothing in it.
+  function outline(parent, tag, attrs) {
+    const n = el(tag, { ...attrs, fill: 'none', 'stroke-width': HW_VBR(0.16) });
+    n.style.stroke = GHOST;
+    return parent.appendChild(n);
   }
 
   // Glyph box in LAYOUT units (mirror of the canvas glyphBox(), sans the px scale S).
@@ -180,10 +197,15 @@ export function createClockFaceSVG(container, opts = {}) {
     // unlit digits cast no halo (the crisp layer carries no filter at all). Radius is dialled
     // in resize(); this seed keeps the first paint bloomed before the first resize lands.
     glowGroup = el('g', { class: 'cf-glow' });
-    glowGroup.style.filter = 'drop-shadow(0 0 0.3px var(--face-glow, rgba(255,59,46,0.55)))';
+    glowGroup.style.filter = glowFilter;
     crispGroup = el('g', { class: 'cf-crisp' });
     lights = null;
+    const fronted = state.hardware && state.front === 'acrylic';
     if (state.hardware) svg.appendChild(buildBody(defs));   // the parts lie under the lamps
+    if (fronted) svg.appendChild(buildSheet('sheet'));      // and under the smoke of the sheet
+    // Through the smoke a lamp that is off is seen only as a faint outline. The lamps are drawn over the outlines.
+    ghostGroup = fronted ? svg.appendChild(el('g', { class: 'cf-ghost' })) : null;
+    if (ghostGroup) ghostGroup.style.pointerEvents = 'none';
     svg.appendChild(glowGroup);
     svg.appendChild(crispGroup);
     // In the hardware-calibration overlay, fade the lit digits back to 50% so the furniture
@@ -202,6 +224,7 @@ export function createClockFaceSVG(container, opts = {}) {
       cellEls.push(rowCells);
     }
 
+    if (fronted) svg.appendChild(buildSheet('sheen'));      // what the surface of the sheet reflects
     if (state.hardware) buildHardware();
 
     container.appendChild(svg);
@@ -219,12 +242,14 @@ export function createClockFaceSVG(container, opts = {}) {
   // printed cover for each colon, and the cover at the far end. A seam shows between them.
   function buildBody(defs) {
     const g = el('g', { class: 'cf-body' }), row = layout.rows[0];
-    const stop = (at, colour) => { const s = el('stop', { offset: at }); s.style.stopColor = colour; return s; };
-    const gradient = (tag, name, attrs, stops) => { const n = el(tag, { class: 'cf-' + name, id: `cf-${name}-${id}`, ...attrs }); for (const [at, colour] of stops) n.appendChild(stop(at, colour)); return defs.appendChild(n); };
+    const stop = (at, colour, depth) => { const s = el('stop', { offset: at }); s.style.stopColor = colour; if (depth != null) s.setAttribute('stop-opacity', depth); return s; };
+    const gradient = (tag, name, attrs, stops) => { const n = el(tag, { class: 'cf-' + name, id: `cf-${name}-${id}`, ...attrs }); for (const s of stops) n.appendChild(stop(...s)); return defs.appendChild(n); };
     lights = {
       face: gradient('linearGradient', 'face', { gradientUnits: 'userSpaceOnUse', x1: 0, x2: 0 }, [[0, FACE_HI], [0.42, FACE], [1, FACE]]),
       head: gradient('radialGradient', 'head', { cx: 0.5, cy: 0.5, r: 0.5 }, [[0, HEAD_HI], [0.5, HEAD_MID], [1, HEAD_LO]]),
       lens: gradient('radialGradient', 'lens', { cx: 0.5, cy: 0.5, r: 0.5 }, [[0, LENS], [1, LENS_LO]]),
+      // The polished sheet shows the light of the room above it: most at its upper edge.
+      gloss: gradient('linearGradient', 'gloss', { gradientUnits: 'userSpaceOnUse', x1: 0, x2: 0 }, [[0, GLOSS, 0.11], [0.3, GLOSS, 0.035], [0.62, GLOSS, 0]]),
     };
     applyLight();
     const solid = (kind, x, y, w, h, fill, corner) => {
@@ -235,17 +260,31 @@ export function createClockFaceSVG(container, opts = {}) {
     for (const cell of row ? row.cells : []) {
       const mid = DIGITS_X0 + (row.offX + cell.cx) * 34.2;   // mm
       if (cell.kind === 'colon') solid('colon', mid - COLON.w / 2, (PANE.h - COLON.h) / 2, COLON.w, COLON.h, PRINT, 0.4);
-      else solid('module', mid - MODULE.w / 2, (PANE.h - MODULE.h) / 2, MODULE.w, MODULE.h, `url(#cf-face-${id})`, 0.5);
+      // Behind the smoke the face of a digit is flat: the light of the room is on the sheet.
+      else solid('module', mid - MODULE.w / 2, (PANE.h - MODULE.h) / 2, MODULE.w, MODULE.h, state.front === 'acrylic' ? FACE : `url(#cf-face-${id})`, 0.5);
     }
-    for (const p of RECTS) if (row && p.row === row.type) solid(p.kind, p.x, p.y, p.w, p.h, p.kind === 'block' ? DELRIN : PRINT, 0);
+    // The block of the hinge and the printed cover are parts of the bare clock. The acrylic sheet lies where they were.
+    if (state.front !== 'acrylic') for (const p of RECTS) if (row && p.row === row.type) solid(p.kind, p.x, p.y, p.w, p.h, p.kind === 'block' ? DELRIN : PRINT, 0);
     return g;
+  }
+  // The acrylic front of a board, twice: its smoke under the lamps ('sheet'), and what its surface reflects over
+  // them, with its cut edge ('sheen'). Both have the outline of the sheet in mitxela's drawing.
+  function buildSheet(layer) {
+    const row = layout.rows[0], steps = (row && SHEET[row.type]) || [];
+    const d = steps.map(([op, ...n]) => (op === 'Z' ? 'Z' : op === 'A' ? `A${HW_VBR(n[0])} ${HW_VBR(n[0])} 0 0 ${n[1]} ${HW_VBX(n[2])} ${HW_VBY(n[3])}` : `${op}${HW_VBX(n[0])} ${HW_VBY(n[1])}`)).join(' ');
+    const path = el('path', { class: 'cf-' + layer, d });
+    if (layer === 'sheet') { path.style.fill = SMOKE; path.setAttribute('fill-opacity', SMOKE_DEPTH); }
+    else {
+      path.style.fill = `url(#cf-gloss-${id})`; path.style.stroke = SHEET_EDGE; path.style.pointerEvents = 'none';
+      path.setAttribute('stroke-width', HW_VBR(0.2)); path.setAttribute('stroke-opacity', 0.7);
+    }
+    return path;
   }
   // The light is over the top left of the page. A date board that is turned (the clock is open) keeps it there.
   function applyLight() {
     if (!lights) return;
     const turned = state.inverted, top = HW_VBY(0), bottom = HW_VBY(PANE.h);
-    lights.face.setAttribute('y1', turned ? bottom : top);
-    lights.face.setAttribute('y2', turned ? top : bottom);
+    for (const g of [lights.face, lights.gloss]) { g.setAttribute('y1', turned ? bottom : top); g.setAttribute('y2', turned ? top : bottom); }
     for (const g of [lights.head, lights.lens]) { g.setAttribute('fx', turned ? 0.64 : 0.36); g.setAttribute('fy', turned ? 0.68 : 0.32); }
   }
 
@@ -285,9 +324,9 @@ export function createClockFaceSVG(container, opts = {}) {
       }
     };
     if (state.hwCalibrate) drawCalibGrid(g, uw);
-    const items = (state.hwSpec && state.hwSpec.length) ? state.hwSpec : partList();
+    const items = (state.hwSpec && state.hwSpec.length) ? state.hwSpec : partList(state.front);
     for (const it of items) {
-      if (it.row !== rowType) continue;
+      if (it.row !== rowType || (it.front && it.front !== state.front)) continue;   // a screw of the acrylic front is not on the bare clock
       const x = HW_VBX(it.x), y = HW_VBY(it.y);
       if (it.kind === 'screw') screw(x, y);
       else if (it.kind === 'sensor') sensor(x, y);
@@ -344,11 +383,12 @@ export function createClockFaceSVG(container, opts = {}) {
     const gGlow = el('g', { transform: tf });
     const gCrisp = el('g', { transform: tf });
 
-    const glowSegs = [], crispSegs = [];
+    const glowSegs = [], crispSegs = [], gGhost = ghostGroup && ghostGroup.appendChild(el('g', { transform: tf }));
     for (let s = 0; s < 7; s++) {
       const pts = polyPoints(SEG_POLYS[s]);
+      if (gGhost) outline(gGhost, 'polygon', { points: pts });
       const gp = el('polygon', { points: pts, fill: tokens.led, opacity: '0' });
-      const cp = el('polygon', { points: pts, fill: tokens.ledDim });
+      const cp = el('polygon', { points: pts, fill: unlit() });
       gGlow.appendChild(gp);
       gCrisp.appendChild(cp);
       glowSegs.push(gp);
@@ -363,7 +403,8 @@ export function createClockFaceSVG(container, opts = {}) {
     const r = (DP_DIA / 2), hangs = row.type === 'date';
     const dp = { x: hangs ? box.left - DP_OFF_X : box.left + box.gw + DP_OFF_X, y: hangs ? box.top + DP_OFF_Y : box.top + box.gh - DP_OFF_Y };
     const dpGlow = el('circle', { cx: dp.x, cy: dp.y, r, fill: tokens.led, opacity: '0' });
-    const dpCrisp = el('circle', { cx: dp.x, cy: dp.y, r, fill: tokens.ledDim, opacity: String(DIM_ALPHA) });
+    const dpCrisp = el('circle', { cx: dp.x, cy: dp.y, r, fill: unlit(), opacity: String(DIM_ALPHA) });
+    if (ghostGroup) outline(ghostGroup, 'circle', { cx: dp.x, cy: dp.y, r });
     glowGroup.appendChild(dpGlow);
     crispGroup.appendChild(dpCrisp);
 
@@ -379,7 +420,8 @@ export function createClockFaceSVG(container, opts = {}) {
     const shear = (cy) => cxBase + (GEO.cellH / 2 - cy) * GEO.colonLean;   // colons.scad: 1.85 mm across for 11.3 mm up
     const mk = (cx, cy) => {
       const glow = el('circle', { cx, cy, r, fill: tokens.led, opacity: '0' });
-      const crisp = el('circle', { cx, cy, r, fill: tokens.ledDim, opacity: '1' });
+      const crisp = el('circle', { cx, cy, r, fill: unlit(), opacity: '1' });
+      if (ghostGroup) outline(ghostGroup, 'circle', { cx, cy, r });
       glowGroup.appendChild(glow);
       crispGroup.appendChild(crisp);
       return { glow, crisp, cx, cy };   // cx/cy retained for segGeometry()
@@ -461,7 +503,7 @@ export function createClockFaceSVG(container, opts = {}) {
       cp.setAttribute('fill', tokens.led); cp.setAttribute('opacity', String(litOp));
       if (GLOW) { gp.setAttribute('fill', tokens.led); gp.setAttribute('opacity', String(litOp)); }
     } else {
-      cp.setAttribute('fill', tokens.ledDim); cp.setAttribute('opacity', String(DIM_ALPHA));
+      cp.setAttribute('fill', unlit()); cp.setAttribute('opacity', String(DIM_ALPHA));
       if (GLOW) gp.setAttribute('opacity', '0');
     }
   }
@@ -474,7 +516,7 @@ export function createClockFaceSVG(container, opts = {}) {
       dot.crisp.setAttribute('fill', tokens.led); dot.crisp.setAttribute('opacity', String(litOp));
       if (GLOW) dot.glow.setAttribute('opacity', String(litOp));
     } else {
-      dot.crisp.setAttribute('fill', tokens.ledDim); dot.crisp.setAttribute('opacity', String(DIM_ALPHA));
+      dot.crisp.setAttribute('fill', unlit()); dot.crisp.setAttribute('opacity', String(DIM_ALPHA));
       if (GLOW) dot.glow.setAttribute('opacity', '0');
     }
   }
@@ -567,7 +609,7 @@ export function createClockFaceSVG(container, opts = {}) {
     const gh = DIM_ALPHA * fade;         // off-segment ghost fades with the digit (→ true black at 0)
     // Diff: most cells are unchanged most frames (only the ms digits move). Skip the DOM writes
     // when byte/dp/brightness/fade/colours all match — this is what keeps SVG cheap.
-    const sig = byte + '|' + (dpOn ? 1 : 0) + '|' + state.brightness + '|' + fade + '|' + dpFade + '|' + (state.inverted ? 1 : 0) + '|' + tokens.led + '|' + tokens.ledDim;
+    const sig = byte + '|' + (dpOn ? 1 : 0) + '|' + state.brightness + '|' + fade + '|' + dpFade + '|' + (state.inverted ? 1 : 0) + '|' + tokens.led + '|' + unlit();
     if (desc._sig === sig) return;
     desc._sig = sig;
     for (let s = 0; s < 7; s++) {
@@ -577,7 +619,7 @@ export function createClockFaceSVG(container, opts = {}) {
         desc.crispSegs[s].setAttribute('opacity', String(b));
         if (GLOW) { desc.glowSegs[s].setAttribute('fill', tokens.led); desc.glowSegs[s].setAttribute('opacity', String(b)); }
       } else {
-        desc.crispSegs[s].setAttribute('fill', tokens.ledDim);
+        desc.crispSegs[s].setAttribute('fill', unlit());
         desc.crispSegs[s].setAttribute('opacity', String(gh));
         if (GLOW) desc.glowSegs[s].setAttribute('opacity', '0');
       }
@@ -593,7 +635,7 @@ export function createClockFaceSVG(container, opts = {}) {
       desc.dpCrisp.setAttribute('opacity', String(state.brightness * fade));
       if (GLOW) { desc.dpGlow.setAttribute('fill', tokens.led); desc.dpGlow.setAttribute('opacity', String(state.brightness * fade)); }
     } else {
-      desc.dpCrisp.setAttribute('fill', tokens.ledDim);
+      desc.dpCrisp.setAttribute('fill', unlit());
       desc.dpCrisp.setAttribute('opacity', String(ghost == null ? DIM_ALPHA : ghost));
       if (GLOW) desc.dpGlow.setAttribute('opacity', '0');
     }
@@ -672,7 +714,7 @@ export function createClockFaceSVG(container, opts = {}) {
         dot.crisp.setAttribute('opacity', String(litOp));
         if (GLOW) dot.glow.setAttribute('opacity', String(litOp));
       } else {
-        dot.crisp.setAttribute('fill', tokens.ledDim);
+        dot.crisp.setAttribute('fill', unlit());
         dot.crisp.setAttribute('opacity', String(DIM_ALPHA)); // same ghost as an unlit segment
         if (GLOW) dot.glow.setAttribute('opacity', '0');
       }
@@ -695,6 +737,8 @@ export function createClockFaceSVG(container, opts = {}) {
     setBrightness(b) { state.brightness = Math.max(0, Math.min(1, b)); render(); },
     setPrecision(p) { state.precision = Math.max(0, Math.min(3, p | 0)); render(); },
     setInverted(flag) { state.inverted = !!flag; applyLight(); render(); },
+    /// 'acrylic': the clock with mitxela's smoked front. 'bare': without it.
+    setFront(name) { const front = name === 'acrylic' ? 'acrylic' : 'bare'; if (front === state.front) return; state.front = front; build(); render(); },
     setUTC(flag) { state.utc = !!flag; render(); },
     setRows(rows) { state.rows = rows; layout = buildLayout(rows); build(); render(); },
     setTokens(t) { tokens = resolveTokens(t); render(); },
@@ -724,7 +768,8 @@ export function createClockFaceSVG(container, opts = {}) {
     resize(w, h) {
       if (h && glowGroup) {
         const blur = Math.max(0.18, h / 900).toFixed(3);
-        glowGroup.style.filter = `drop-shadow(0 0 ${blur}px var(--face-glow, rgba(255,59,46,0.55)))`;
+        glowFilter = `drop-shadow(0 0 ${blur}px var(--face-glow, rgba(255,59,46,0.55)))`;
+        glowGroup.style.filter = glowFilter;
       }
       render();
     },

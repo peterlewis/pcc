@@ -1,7 +1,8 @@
 // clock-parts.js: the Precision Clock Mk IV in millimetres.
 //
 // The numbers are from mitxela's own drawings in the firmware repository:
-//   cad/acrylic-case/3mm-acrylic.svg   the outline of a board, the link of the hinge, and every hole
+//   cad/acrylic-case/3mm-acrylic.svg   the outline of a board, the link of the hinge, and every hole. It is also
+//                                      the drawing of the optional front: a sheet of smoked acrylic on each board
 //   cad/hinge.svg                      the Delrin pieces of the hinge
 //   cad/colons.scad                    the covers: switches, light sensor, colons
 // test/clock-parts.test.mjs reads those files and fails if a number here differs from them.
@@ -30,6 +31,11 @@ export const PARTS = [
     { id: 't-scr-1', row: 'time', kind: 'screw', x: PIVOT.x, y: 17.28 },
     { id: 't-scr-2', row: 'time', kind: 'screw', x: PIVOT.x, y: 28.56 },
     { id: 't-sensor', row: 'time', kind: 'sensor', x: FAR, y: 17.28 },
+    // With the acrylic front only: two more screws hold each sheet at the far end.
+    { id: 'd-scr-3', row: 'date', kind: 'screw', x: FAR, y: 5.78, front: 'acrylic' },
+    { id: 'd-scr-4', row: 'date', kind: 'screw', x: FAR, y: 28.78, front: 'acrylic' },
+    { id: 't-scr-3', row: 'time', kind: 'screw', x: FAR, y: 6.53, front: 'acrylic' },
+    { id: 't-scr-4', row: 'time', kind: 'screw', x: FAR, y: 28.03, front: 'acrylic' },
 ];
 /// Flat pieces: the block on each hinge column, away from the seam, and the cover at each far end.
 export const RECTS = [
@@ -38,6 +44,16 @@ export const RECTS = [
     { row: 'date', kind: 'cover', x: PANE.x1 - COVER.w, y: 0, w: COVER.w, h: PANE.h },
     { row: 'time', kind: 'cover', x: PANE.x1 - COVER.w, y: 0, w: COVER.w, h: PANE.h },
 ];
+/// The acrylic front (mitxela's acrylic case): a sheet of 3 mm smoked acrylic on each board, and a link cut from the
+/// same sheet. A sheet is the board less the place of the link, whose round end it follows about the pin. Not every
+/// clock has it. Steps of an outline: ['M' or 'L', x, y], ['A', radius, sweep, x, y], ['Z'].
+const ROUND = LINK.w / 2, PAST = PIVOT.x + ROUND;         // 6, and 18: where the link ends on a board
+export const SHEET = {
+    date: [['M', PANE.x0, 0], ['L', PANE.x0, BLOCK.l], ['L', PIVOT.x, BLOCK.l], ['A', ROUND, 1, PAST, PANE.h - PIVOT.fromSeam],
+        ['L', PAST, PANE.h], ['L', PANE.x1, PANE.h], ['L', PANE.x1, 0], ['Z']],
+    time: [['M', PANE.x0, PANE.h], ['L', PANE.x0, PANE.h - BLOCK.l], ['L', PIVOT.x, PANE.h - BLOCK.l], ['A', ROUND, 0, PAST, PIVOT.fromSeam],
+        ['L', PAST, 0], ['L', PANE.x1, 0], ['L', PANE.x1, PANE.h], ['Z']],
+};
 
 // ---- not in the drawings ------------------------------------------------------------------------------------------
 // The digits. The board is its 12 mm hinge column and ten and a half steps of 0.95 inch: 12 + 10.5 × 24.13 = 265.365.
@@ -51,5 +67,6 @@ export const MODULE = { w: 24.0, h: 34.0 };
 // r is the radius of the head. hex is the radius about the corners of the socket.
 export const HEAD = { r: 2.85, hex: 1 / Math.cos(Math.PI / 6) };
 
-/// A copy of the parts for the app, which lets a person move them.
-export const partList = () => PARTS.map((p) => ({ ...p }));
+/// A copy of the parts for the app, which lets a person move them: those of the bare clock, or with 'acrylic' also
+/// the screws of that front.
+export const partList = (front) => PARTS.filter((p) => !p.front || p.front === front).map((p) => ({ ...p }));

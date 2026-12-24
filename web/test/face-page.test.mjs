@@ -254,6 +254,21 @@ test('a page that goes out of sight while the clock unfolds is open at once, and
     }
 });
 
+// ---- the front of the clock
+// mitxela's smoked acrylic front is an extra: a clock has it or is bare. The page draws it unless it is told not to.
+test('the clock is drawn with its acrylic front, and FACE can take it off: every face follows and the choice is kept', async () => {
+    const app = await standby(), two = ['Acrylic', 'Bare'], at = (a) => two.filter((b) => control(a, 'display', b).getAttribute('aria-pressed') === 'true');
+    const told = [], face = (name) => new Proxy({}, { get: (_, call) => (v) => { if (call === 'setFront') told.push(name + ' ' + v); } });
+    app.faces = { dispDate: face('FACE'), hdrTime: face('header') };
+    assert.deepEqual([at(app), document.documentElement.dataset.front, 'ledDimSmoked' in app.faceTokens()], [['Acrylic'], 'acrylic', true]);
+    press(app, 'display', 'Bare');
+    assert.deepEqual([at(app), told, localStorage.getItem('pccweb.faceFront'), document.documentElement.dataset.front], [['Bare'], ['FACE bare', 'header bare'], 'bare', 'bare']);
+    press(app, 'display', 'Bare');
+    assert.equal(told.length, 2, 'the same choice again changes nothing');
+    const again = await standby({ local: { 'pccweb.faceFront': 'bare' } });
+    assert.deepEqual([at(again), document.documentElement.dataset.front], [['Bare'], 'bare'], 'the next visit starts with it');
+});
+
 // ---- the clock's size and its two poses
 test('the clock is flat where its digits can be read, else stacked, and stacked it is 1.618 times as large', async () => {
     const app = await standby(), { W, H } = app.MM;
