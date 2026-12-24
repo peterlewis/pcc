@@ -11,7 +11,7 @@ import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './stream
 import { subSatellitePoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=3';
-import { SPECIAL, commandsForPatch, nextScroll, textLine, tolerances } from './clock-commands.js?v=3';
+import { SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=3';
 import { ownZone, zoneAt } from './zones.js?v=1';
 import { driftFit, fixKind, fixName, lasted, lockState, num, pulses, tiny } from './readings.js?v=2';
 import { SettingsEditor, valueText } from './settings-editor.js?v=4';
@@ -544,6 +544,7 @@ class Component extends DcLite {
     const S = this.session && this.session.S;
     if (!S || on === !!this.state.sim || (on && S.real)) return;
     if (this._reviewing) this.exitReview();  // REVIEW has S: give it back first
+    if (on && this.cfgEd !== this.appCfg || this._connecting) this.stopWaiting();
     this.setState({ sim: on });
     this._emuLast = performance.now();       // resume the emulator cleanly (no dt spike from the pause)
     if (on) {
@@ -782,7 +783,8 @@ class Component extends DcLite {
   appCfg = new SettingsEditor(DEFAULT_CONFIG);
   cfgEd = this.appCfg;
   fillCfgEditor() { const el = this.els.cfgEditor, text = this.cfgEd.text.replace(/\r\n?/g, '\n'); if (el && el.value !== text) el.value = text; }
-  settingSent(line) { if (this.cfgEd.sent(line)) this.fillCfgEditor(); }
+  // A control that is used while the app waits for its clock is an edit.
+  settingSent(line) { if (this.cfgEd.sent(line, this.cfgEd !== this.appCfg && !this.session.S.real)) this.fillCfgEditor(); }
   useEditor(ed) {
     this.cfgEd = ed;
     this.cfgHandle = null; this._cfgVia = null; this._cfgRead = null; this._menuOvr = this._menuOvrParsed = null;
@@ -801,6 +803,23 @@ class Component extends DcLite {
     if (this.emu) this.emu.setLive(true);
     this.here = { ...this.home, src: 'none' };         // the clock's fix is still to come
     this.runSettings(true);
+  }
+  // The clock is back and ran all the time: its settings and its display are as they were. What was tried on this page
+  // meanwhile was for the page alone.
+  goOnWithClock() {
+    clearTimeout(this._brTimer);
+    if (this.emu) this.emu.setLive(true);
+    this.here = { ...this.home, src: 'none' };
+    this.runSettings(true);
+    this.showAgain(this._shown);
+  }
+  // What the display shows. It is no setting: a text, a countdown, a test, or one of the modes that are on.
+  onDisplay() { const { mode, text, countdownTo, standby, diag, currentMode } = this.state; return { mode, text, countdownTo, standby, diag, currentMode }; }
+  // ...and the page's own clock shows it again, after it took settings that say something else.
+  showAgain(d) {
+    const display = (this.modeDef(d.currentMode) || { mode: 'MODE_ISO8601_STD' }).mode;
+    if (this.emu) for (const line of commandsForPatch(d, { ...this.state, runs: this.cfgEd.runs, display })) if (!/^mode_standby/i.test(line)) this.emu.configLine(line);
+    this.setState(d);
   }
   editApp() {
     if (this.cfgEd === this.appCfg) return;
@@ -3280,6 +3299,7 @@ class Component extends DcLite {
   clockLost() {
     if (this._left) return;
     this._tries = 0;
+    if (this.state.linkLost !== 'lost') this._shown = this.onDisplay();
     this.setState({ linkLost: 'lost' });
     this.goHome();
     this.retryLater();
@@ -3295,17 +3315,19 @@ class Component extends DcLite {
       connected: S.connected, busy: this._connecting || this._reviewing || this._pccdUpdating })) await this.connectRealDevice({ quiet: true });
     if (this.state.linkLost && !this._left && !S.connected && !this.state.sim) this.retryLater();
   }
+  // The clock, the wait for one, or an attempt to connect: it ends here, and the app has its own settings again.
+  async stopWaiting() {
+    clearTimeout(this._retry);
+    this._dsAuto.clear();
+    this.setState({ linkLost: null });
+    const gone = this.realdev && this.realdev.disconnect();
+    this.editApp(); this.goHome();
+    await gone;
+  }
   // DISCONNECT, for whatever is there: the clock, the wait for one, or a simulation.
   async leaveClock() {
-    clearTimeout(this._retry);
-    const S = this.session && this.session.S;
     if (this.state.sim) this.setSim(false);
-    else {
-      this.setLeft(true);
-      this.endScroll(); this._dsAuto.clear();
-      if (S && S.real && this.realdev) await this.realdev.disconnect();
-      this.editApp(); this.goHome();
-    }
+    else { this.setLeft(true); this.endScroll(); await this.stopWaiting(); }
     if (this.session) this.session.log('tx', 'CLOSE');
     this.setState({ linkLost: null });
   }
@@ -3329,9 +3351,11 @@ class Component extends DcLite {
     try {
       await this.realdev.connect({ quiet });
       clearTimeout(this._retry);
-      this.setSim(false);                     // one that was started while this waited
-      this.editClock(this.state.linkLost === 'lost');
+      const back = this.state.linkLost === 'lost';
       if (this.state.linkLost) this.setState({ linkLost: null });
+      if (back && await this.realdev.goesOn()) this.goOnWithClock();
+      else if (this.session.S.real) this.editClock(back);
+      if (!this.session.S.real) return;       // gone again, or left, while this waited
       try { localStorage.setItem('pcc.realDeviceSeen', '1'); } catch (e) { /* private mode */ }
       this.restoreSkyHistory();
       this.setState({});
@@ -3340,7 +3364,7 @@ class Component extends DcLite {
       setTimeout(() => this.readClockDrive('auto'), 400);
       if (!this.state.bridgeInfo && this.realdev.transport() === 'bridge') this.askPccd();   // pccd started after the page: its drive now, not at the next question
     } catch (e) {
-      if (quiet) return;   // the clock is not back yet
+      if (quiet || (e && e.left)) return;   // the clock is not back yet, or nobody waits for it any more
       if (this.session) this.session.log('rx', 'ERR: ' + ((e && e.message) || 'connect cancelled'), true);
       if (e && e.noClock) { this._tries = 0; this.setState({ linkLost: 'none' }); this.retryLater(); }   // pccd runs: wait for the clock
       this.setState({});
@@ -3470,8 +3494,8 @@ class Component extends DcLite {
         this.fillCfgEditor(); this.setState({ cfgSaid: '' });
       },
       // Readable when something can read it: the picker (Chromium) or pccd's view of the drive (any browser).
-      readCfgDisabled: this.appMode() === 'standby' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window))),
-      readCfgStyle: this.btn(false, this.appMode() === 'standby' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window)))),
+      readCfgDisabled: this.appMode() !== 'connected' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window))),
+      readCfgStyle: this.btn(false, this.appMode() !== 'connected' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window)))),
       // SIMULATE is a toggle, never greyed by history — only blocked while a real device is live.
       // CONNECT DEVICE needs A transport: Web Serial or a detected pccd bridge (any browser).
       realDisabled: !!(S && S.real) || !(serialOk || bridgeOk), connectDisabled: !!(S && S.real), discDisabled: !conn && !st.linkLost,
@@ -3768,8 +3792,8 @@ class Component extends DcLite {
     return n;
   }
   async readClockDrive(mode) {
-    if (!this.realdev || this._cfgReading) return;
-    if (mode === 'auto' && !(this.session && this.session.S.real)) return;
+    const here = () => !!(this.session && this.session.S.real);      // the drive of the clock that the app is with
+    if (!this.realdev || this._cfgReading || !here()) return;
     this._cfgReading = true;
     try {
       let r = null;
@@ -3798,7 +3822,7 @@ class Component extends DcLite {
         r = this.realdev.readClockVolume ? await this.realdev.readClockVolume() : await this.realdev.readConfigFile();
       }
       await this.emuReady;                             // it knows the numbers of the modes in SETTINGS.BIN
-      if (r && (mode !== 'auto' || (this.session && this.session.S.real))) this.adoptClockVolume(r);
+      if (r && here()) this.adoptClockVolume(r);
     } catch (e) {
       if (e && e.name === 'AbortError') return; // user dismissed the picker
       if (this.session) this.session.log('rx', 'config read failed: ' + ((e && e.message) || e), true);
@@ -3823,6 +3847,7 @@ class Component extends DcLite {
     const store = r.settings && this.SB ? this.SB.parseSettingsBin(r.settings) : null;
     this._menuOvrParsed = store && store.found ? store : null;
     const menu = this.menuOver(r.text, r.mtime), ovr = this._menuOvr, own = readSettings(running(r.text, menu));
+    const was = this.onDisplay(), changed = this._cfgRead && this._cfgRead.text !== r.text;
     this.cfgHandle = r.fh || null; this._cfgVia = r.via || 'picker'; this._cfgRead = { text: r.text, bytewise: r.bytewise, version: r.version || null };
     this.cfgEd.load(r.text, 'clock', menu, true);
     this.fillCfgEditor();
@@ -3833,6 +3858,8 @@ class Component extends DcLite {
     const sample = ['ISO8601_STD', 'ISO_ORDINAL', 'ISO_WEEK', 'UNIX', 'JULIAN_DATE', 'MODIFIED_JD', 'SHOW_OFFSET', 'SHOW_TZ_NAME', 'COUNTDOWN', 'SATVIEW', 'STANDBY', 'TEXT'].every((m) => modes.has('MODE_' + m));
     this._devCaps = sample && !r.settings ? modes : null;
     this.runSettings();
+    // The clock has read this file before, unless it changed: a text that was sent since then is still on its display.
+    if (!changed && SPECIAL[shown(was)]) this.showAgain({ ...was, currentMode: this.state.currentMode });
     const n = ovr ? ovr.entries.length + ovr.modes.filter((m) => m.known !== false).length : 0;
     const how = r.via === 'bridge' ? 'via pccd' : r.via === 'remembered' ? 'remembered drive' : 'picked';
     if (this.session.log) this.session.log('rx', `[config] ${r.name} (${how}): colon=${this.state.colon} · ${this.enabledModeKeys().length} modes enabled`

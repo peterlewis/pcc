@@ -5,7 +5,11 @@
 // with how the clock was, and leaving sends the way back. TEXT and COUNTDOWN work the same way: they go
 // off at the end only when this visit switched them on.
 //
+// The clock counts its pulses from when it starts. That count says whether it ran on while the connection was
+// away, so that the visit goes on too, or has started again with its own settings.
+//
 // No page and no socket in here: realdev.js feeds it every line and every command.
+import { sentenceOK } from './nmea.js?v=5';
 
 const LISTEN_MS = 1500;        // the clock sends each kind once a second
 const QUIET_MS = 5000;         // a kind that stopped while others come was switched off; a clock that never speaks, too
@@ -29,6 +33,23 @@ export class ClockSession {
         this._on = new Set();          // 'mode_text', 'mode_countdown' switched on in this visit
         this._changed = new Set();     // 'text', 'countdown_to' changed in this visit
         this._own = null;              // the clock's own settings (clock-settings.js readSettings), when read
+        this.pulse = null;             // the newest pulse that the clock counted: { n, at }
+        this.restarted = false;        // the clock started again during this visit
+    }
+
+    /// Does this visit go on where the lost one, `was`, ended? It does when the clock is the same one and ran all the
+    /// time. A clock that started again since has counted fewer pulses than there were seconds, and another clock
+    /// has a count of its own.
+    follows(was) {
+        if (!this.pulse || !was.pulse || was.restarted) return false;
+        const away = (this.pulse.at - was.pulse.at) / 1000 + 2, more = this.pulse.n - was.pulse.n;
+        return more > 0 && more <= away && this.pulse.n > away;
+    }
+    /// ...and then this visit puts back what that one changed.
+    goesOnFrom(was) {
+        this._before = { ...this._before, ...was._before };
+        for (const set of ['_byHand', '_on', '_changed']) this[set] = new Set([...was[set], ...this[set]]);
+        this._own ??= was._own;
     }
 
     /// The clock's own settings are known now.
@@ -41,13 +62,19 @@ export class ClockSession {
             if (now - this._heard > LISTEN_MS) this._since = now;
             this._heard = now;
         }
-        if (t.startsWith('$PMTXTS,')) this._came('pps', 'pps', now);
+        if (t.startsWith('$PMTXTS,')) { this._came('pps', 'pps', now); this._count(t, now); }
         else if (t.startsWith('$PMBRIT,')) this._came('brit', 'brightness_report', now);
         else if (/^\$G[A-Z](GSV|GGA|GSA),/.test(t)) this._came('all', 'nmea', now);
         else {
             const m = /^\$G[A-Z]RMC,[^,]*,([AV])/.exec(t);
             if (m) { this._seen.rmc = now; this._fix = m[1] === 'A'; }
         }
+    }
+    _count(t, now) {
+        const n = sentenceOK(t) ? +t.split(',')[1] : NaN;
+        if (!Number.isInteger(n)) return;
+        if (this.pulse && n < this.pulse.n) this.restarted = true;
+        this.pulse = { n, at: now };
     }
     _came(kind, stream, now) { this._seen[kind] = now; delete this._asked[stream]; }
 
@@ -79,6 +106,7 @@ export class ClockSession {
     /// Every command that went to the clock, from the app or typed by the person.
     sent(command) {
         if (this._mine.delete(command)) return;
+        if (/^\s*reboot\s*$/i.test(command)) this.restarted = true;
         const m = /^\s*([^=\s]+)\s*=\s*(.*?)\s*$/.exec(String(command));
         if (!m) return;
         const key = m[1].toLowerCase(), value = m[2];

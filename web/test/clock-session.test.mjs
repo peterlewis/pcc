@@ -62,6 +62,43 @@ test('the message level goes back to what it was', () => {
     assert.deepEqual(s.undo(), ['nmea = off', 'brightness_report = off'], 'pps stays: chrony may live on it');
 });
 
+const pulse = (n) => frame(`PMTXTS,${n},1798027200,1,80000000,79999,0,0,31,7`);
+
+test('the count of pulses says that the clock started again', () => {
+    const s = new ClockSession();
+    for (const n of [500, 501, 503]) s.line(pulse(n), n * 1000);
+    s.line(pulse(3).replace('*', '9*'), 504000);
+    assert.equal(s.restarted, false, 'a damaged line says nothing');
+    s.line(pulse(3), 504000);
+    assert.equal(s.restarted, true);
+    const typed = new ClockSession();
+    typed.sent('reboot now = 1'); assert.equal(typed.restarted, false);
+    typed.sent(' ReBoot '); assert.equal(typed.restarted, true);
+});
+
+test('after a lost connection the count says whether it is the same visit', () => {
+    const at = (n, sec) => { const s = new ClockSession(); if (n) s.line(pulse(n), sec * 1000); return s; };
+    const was = at(1000, 100);
+    for (const [n, sec, same, what] of [
+        [1002, 102, true, 'two seconds later'], [1600, 700, true, 'ten minutes later'], [1400, 700, true, 'some of them without a fix'],
+        [90, 200, false, 'it started 90 s ago'], [599, 700, false, 'a restart at once'], [1000, 101, false, 'no pulse more'],
+        [1300, 1500, false, 'fewer pulses than seconds: a restart is possible'], [5000, 160, false, 'another clock'], [0, 0, false, 'no pulse'],
+    ]) assert.equal(at(n, sec).follows(was), same, what);
+    assert.equal(at(1002, 102).follows(at(0, 0)), false);
+    const off = at(1000, 100); off.sent('reboot');
+    assert.equal(at(1002, 102).follows(off), false);
+});
+
+test('a visit that goes on puts back what the lost one changed', () => {
+    const was = new ClockSession(), now = new ClockSession();
+    play(was, [ALL[1], pulse(9), BRIT], 0, 10000);
+    was.sent('text = HELLO'); was.sent('MODE_TEXT = enabled');
+    was.startsWith(own({ text: 'HOME' }));
+    now.goesOnFrom(was);
+    assert.deepEqual(now.undo(), was.undo());
+    assert.deepEqual(now.undo(), ['mode_text = disabled', 'nmea = rmc']);
+});
+
 test('a request is repeated less and less often, and again after a restart', () => {
     const s = new ClockSession();
     const n = play(s, [], 0, 120000).filter((c) => c === 'nmea = all').length;

@@ -1,0 +1,152 @@
+// The connection goes away and comes back. The clock ran on, or it started again, or nobody wants it any more.
+process.env.TZ = 'Europe/London';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { run, startApp } from './app.mjs';
+import { tick } from './fakes.mjs';
+import { DEFAULT_CONFIG } from '../js/default-config.js';
+
+const files = { 'config.txt': DEFAULT_CONFIG };
+const until = async (ok, what) => { for (let i = 0; i < 700; i++) { if (ok()) return; await tick(10); } assert.fail('never happened: ' + what); };
+const list = (app) => app.cfgEd.list().map((c) => [c.key, c.to, c.on]);
+const face = (app) => app.emu.frame().dateRow.trim();
+const asked = /^(tc|adev|hdev)_dump = on$|^(nmea|pps|brightness_report) = /;     // what every connection may ask for
+const sent = (app) => app.bridge.sent.splice(0).filter((l) => !asked.test(l));
+
+/// Connected, the file read, and the clock with a count of pulses that says it runs for a long time.
+async function start() {
+    const app = await startApp({ files });
+    await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects');
+    run(app, 3, { from: Math.floor(Date.now() / 1000) - 2 });
+    app.bridge.sent.length = 0;
+    return app;
+}
+/// The clock sends a second every 50 ms until the app is with it again and its file is read. `seq`: its count of pulses now.
+async function back(app, seq) {
+    let i = 0;
+    app._cfgRead = null;
+    await until(() => { if (i++ % 5 === 0) run(app, 1, seq == null ? {} : { seq: seq + i / 5 }); return app.appMode() === 'connected' && app._cfgRead && !app._connecting; }, 'the app is with the clock again');
+    run(app, 2, seq == null ? {} : { seq: seq + 1000 });
+}
+const say = (app, text) => { app.els.textInput = { value: text }; app.rv().onSendText(); };
+
+test('pccd starts again while the clock runs on: the app goes on where it was', async () => {
+    const app = await start();
+    app.rv().oColSolid(); say(app, 'HELLO');
+    assert.deepEqual(sent(app), ['colon_mode = solid', 'text = HELLO', 'MODE_TEXT = enabled']);
+    app.bridge.drop();
+    assert.deepEqual([app.appMode(), app.state.linkLost], ['standby', 'lost']);
+    await back(app);
+    assert.deepEqual([app.state.mode, app.state.text, face(app), app.state.colon, app.emu.colonName()], ['text', 'HELLO', 'HELLO', 'solid', 'solid']);
+    assert.deepEqual([list(app), sent(app)], [[['colon_mode', 'solid', 'save']], []], 'the clock has it still, and gets nothing again');
+    app.rv().onDisconnect(); await tick(20);
+    assert.deepEqual(sent(app).filter((l) => /text/i.test(l)), ['mode_text = disabled'], 'the text goes with the app, as if nothing had been');
+});
+
+test('a look at the drive changes nothing on the display, until its file has changed', async () => {
+    const app = await start();
+    say(app, 'HELLO');
+    await app.readClockDrive('pick');
+    app.frame(200);
+    assert.deepEqual([app.state.mode, face(app)], ['text', 'HELLO']);
+    app.rv().oStandby();
+    await app.readClockDrive('pick');
+    assert.equal(app.state.standby, true);
+    app.rv().oStandby(); say(app, 'HELLO');
+    app.bridge.drive['config.txt'] = DEFAULT_CONFIG.replace('colon_mode = heartbeat', 'colon_mode = toggle');   // saved by another program
+    assert.match(DEFAULT_CONFIG, /^MODE_TEXT\s*= disabled/m);
+    await app.readClockDrive('pick');
+    app.frame(200);
+    assert.deepEqual([app.state.mode, app.state.colon], ['time', 'toggle'], 'the clock has read it, and it says no text');
+});
+
+test('the clock starts again: it runs its file, and what was sent is an edit', async () => {
+    const app = await start();
+    app.rv().oColSolid(); say(app, 'HELLO');
+    sent(app);
+    run(app, 1, { seq: 2 });                         // behind pccd: the connection stays, and the count begins anew
+    await until(() => app.state.linkLost === 'lost', 'the app sees the restart');
+    await back(app, 5);
+    assert.deepEqual([app.state.mode, app.state.colon, app.emu.colonName(), list(app)], ['time', 'heartbeat', 'heartbeat', [['colon_mode', 'solid', 'both']]]);
+    assert.match(face(app), /^\d{4}-\d\d-\d\d$/);
+    app.rv().onDisconnect(); await tick(20);
+    assert.deepEqual(sent(app), [], 'nothing of the time before is put back');
+});
+
+test('REBOOT DEVICE is a restart, whatever the clock sends after it', async () => {
+    const app = await start();
+    app.rv().oColSolid();
+    app.rv().onReboot(); app.rv().onReboot();
+    assert.deepEqual(sent(app), ['colon_mode = solid', 'reboot']);
+    await until(() => app.state.linkLost === 'lost', 'the app waits for the clock');
+    await back(app);
+    assert.deepEqual([app.state.colon, list(app)], ['heartbeat', [['colon_mode', 'solid', 'both']]]);
+});
+
+test('a control that is used while the app waits is an edit, and the clock keeps what it had', async () => {
+    const app = await start();
+    app.bridge.drop();
+    app.rv().oColSolid(); say(app, 'BYE');
+    assert.deepEqual(list(app), [['colon_mode', 'solid', 'both']]);
+    await back(app);
+    assert.deepEqual([app.state.colon, app.emu.colonName(), app.state.mode, list(app), sent(app)], ['heartbeat', 'heartbeat', 'time', [['colon_mode', 'solid', 'both']], []]);
+    app.rv().onCfgSend();
+    assert.deepEqual([sent(app), app.state.colon], [['colon_mode = solid'], 'solid']);
+});
+
+test('SIMULATE while the app waits for the clock: a simulation with the settings of the app', async () => {
+    const app = await start();
+    app.rv().oColSolid(); sent(app);
+    app.bridge.plugged = false; app.bridge.drop();
+    app.rv().onStandbyExplore();
+    app.frame(1000);
+    assert.deepEqual([app.appMode(), app.state.linkLost, app.cfgEd === app.appCfg, app.state.colon, app.emu.colonName()], ['simulation', null, true, 'heartbeat', 'heartbeat']);
+    app.rv().oColTog();
+    assert.deepEqual(list(app), []);
+    app.bridge.plugged = true;                       // the clock is back meanwhile
+    await tick(2500);
+    assert.equal(app.appMode(), 'simulation');
+    app.rv().onConnect();                            // STOP SIMULATION
+    assert.deepEqual([app.appMode(), app.state.linkLost], ['standby', null]);
+    await app.askPccd();                             // its regular question: the page of pccd connects by itself
+    await back(app);
+    assert.deepEqual([app.state.colon, list(app), sent(app)], ['heartbeat', [], []]);
+});
+
+test('DISCONNECT and SIMULATE stop an attempt that is on its way', async () => {
+    for (const click of ['onDisconnect', 'onStandbyExplore']) {
+        const app = await start();
+        app.bridge.drop();
+        let open = null;                             // pccd takes its time to answer
+        const real = app.realdev.detectBridge, health = app.bridge.routes['/health'];
+        app.bridge.routes['/health'] = () => new Promise((r) => { open = () => r(Response.json({ pccd: 1, version: '0.11.0', device: app.bridge.device, serial_open: true })); });
+        app.keepConnected({ pccd: 1, device: app.bridge.device, serial_open: true });
+        await until(() => app._connecting && open, 'the attempt runs');
+        app.rv()[click]();
+        app.bridge.routes['/health'] = health; delete app.bridge.routes['/health'];
+        open();
+        await tick(100);
+        app.frame(500);
+        assert.deepEqual([app.appMode(), app.state.linkLost, app.session.S.real, app.bridge.sockets.filter((s) => s.open).length],
+            [click === 'onDisconnect' ? 'standby' : 'simulation', null, false, 0], click);
+        assert.equal(app.session.S.connected, click === 'onStandbyExplore');
+        assert.equal(app.realdev.detectBridge, real);
+        await tick(1500);
+        assert.equal(app.appMode(), click === 'onDisconnect' ? 'standby' : 'simulation', click + ': nothing comes later');
+    }
+});
+
+test('the drive is read for a clock that is there, and for nothing else', async () => {
+    const app = await start();
+    let picked = 0;
+    window.showDirectoryPicker = async () => { picked++; throw Object.assign(new Error('closed'), { name: 'AbortError' }); };
+    assert.equal(app.rv().readCfgDisabled, false);
+    app.rv().onDisconnect(); await tick(20);
+    for (const mode of ['standby', 'simulation']) {
+        if (mode === 'simulation') { app.rv().onStandbyExplore(); app.frame(500); }
+        assert.equal(app.appMode(), mode);
+        assert.equal(app.rv().readCfgDisabled, true, mode);
+        await app.readClockDrive('pick');
+        assert.deepEqual([picked, app.cfgEd === app.appCfg, app.cfgEd.from, app._cfgRead], [0, true, 'app', null], mode);
+    }
+});

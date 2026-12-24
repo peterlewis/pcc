@@ -61,6 +61,8 @@ export function createRealDevice(session, opts = {}) {
     const S = session.S;
     let clock = null;
     let visit = null;             // what this connection changed on the clock (clock-session.js)
+    let lost = null;              // the visit that ended with a lost connection, until goesOn() has looked at the next one
+    let attempt = 0;              // connect() and disconnect() count it up: an attempt that is not the last one stops
     let visitTimer = null;        // asks for the messages that do not come by themselves
     let usbIds = null;            // the USB IDs of the last Web Serial clock: how a lost one is found again
     let onDrop = null;            // (why): the clock went away without a DISCONNECT
@@ -112,29 +114,21 @@ export function createRealDevice(session, opts = {}) {
         wipeTelemetry();
     }
     function wipeTelemetry() {
-        S.t0 = null; S.ttff = null;
-        S.fix.valid = false;
-        S.fix.type = 0;
-        S.sats = []; S.viewed = null; sky.clear(); inView.clear();
-        S.gtrails.clear(); S.trails.clear(); gtrailLast.clear(); trailLast.clear();
-        if (S.cn0Hist && S.cn0Hist.clear) S.cn0Hist.clear();
-        if (Array.isArray(S.posHist)) S.posHist.length = 0;
-        if (Array.isArray(S.dopHist)) S.dopHist.length = 0;
-        if (Array.isArray(S.fixHist)) S.fixHist.length = 0;
-        S.pps = noPulses(); lastCal = null;   // nor of its pulses
-        S.star = null;   // $PMSTAR transit list — real-device data, leaves with the device
-        S.stab = null;   // $PMADEV/$PMHDEV stability ladders — likewise
-        S.bright = null; // $PMBRIT auto-dimmer operating point — likewise
-        S.fixAgeT = 0;   // freshness stamp is per-session — never bleed a prior fix/sim value
-        lastRxT = 0;     // RX-staleness watchdog resets with the session
-        lastHistT = 0;
-        // The departed device's session statistics leave with it (a later sim starts honest).
-        S.passes = 0; S.obsCount = 0; S.peakEl = 0;
-        if (S.bins && S.bins.clear) S.bins.clear();
+        freshTelemetry();
+        S.t0 = null;
         // Restore the observer we adopted from the device fix back to whatever it
         // was before connecting, so the sim resumes from the honest default.
         if (obsAtConnect) { S.obs.lat = obsAtConnect.lat; S.obs.lon = obsAtConnect.lon; S.obsUserSet = !!obsAtConnect.userSet; obsAtConnect = null; }
         S.portLabel = '';
+    }
+    /// The clock went away by itself. Nothing is sent: the next one on that port is not ours to change.
+    function drop(why) {
+        if (visit && (visit.pulse || !lost)) lost = visit;
+        S.rebooting = false;
+        clearRealBuffers();
+        letGo();
+        log(`[serial] ${why}`, true);
+        if (onDrop) onDrop(why);
     }
 
     /// S.sats from the receiver's list. What it left empty is null: a signal, a direction, whether it is used.
@@ -502,16 +496,11 @@ export function createRealDevice(session, opts = {}) {
         checkRxStale(nowMs = Date.now()) {
             if (!S.real || !S.connected || !lastRxT) return false;
             if (nowMs - lastRxT <= 8000) return false;
-            log('[serial] no data for 8 s. Clock lost at the pccd host. Dropping to Standby.', true);
-            S.real = false; S.rebooting = false;
-            clearRealBuffers();
-            // Let the TRANSPORT go too. This path exists because the bridge socket does NOT close when
-            // the clock unplugs at the daemon host (pccd just retries the port) — so leaving it attached
-            // means the instant that stream resumes it quietly refills the rooms while the app still says
-            // STANDBY. Mirror a physical unplug all the way: drop the socket, and connect again (reconnect.js)
-            // when pccd has the clock back.
-            letGo();   // nothing is sent: the clock is gone, and the next one on that port is not ours to change
-            if (onDrop) onDrop('no data for 8 s');
+            // The TRANSPORT goes too. The bridge socket does NOT close when the clock unplugs at the daemon host
+            // (pccd just retries the port), so leaving it attached means the instant that stream resumes it quietly
+            // refills the rooms while the app still says STANDBY. The app connects again (reconnect.js) when pccd
+            // has the clock back.
+            drop('no data for 8 s. The clock is gone from the pccd host.');
             return true;
         },
 
@@ -521,6 +510,7 @@ export function createRealDevice(session, opts = {}) {
         /// Connect. `quiet` is an attempt nobody clicked for: it needs a clock that is there, opens no
         /// picker, and rejects with .noClock otherwise.
         async connect({ quiet = false } = {}) {
+            const turn = ++attempt, stop = () => { if (turn !== attempt) throw Object.assign(new Error('given up'), { left: true }); };
             // Transport: if the pccd bridge daemon is running it OWNS the serial port (and is
             // feeding chrony), so direct Web Serial would fail anyway — auto-prefer the bridge.
             // No daemon -> the classic Web Serial picker. Same Clock surface either way.
@@ -529,32 +519,21 @@ export function createRealDevice(session, opts = {}) {
                 throw new Error('No transport: this browser lacks Web Serial and the pccd bridge is not running. Start pccd, or use Chrome/Edge.');
             const before = S.nmeaLog.at(-1);
             const known = quiet && !bridge ? await Clock.knownPort(usbIds) : null;
+            stop();
             if (bridge ? !BridgeClock.hasClock(bridge) : (quiet && !known))
                 throw Object.assign(new Error(bridge ? 'pccd is running and finds no clock. Check the USB cable.' : 'no clock on USB'), { noClock: true });
             clock = bridge ? new BridgeClock() : new Clock();
             const me = clock, v = visit = new ClockSession();
             ingesting = true;   // consume from the first sentence (S.real is only set at the end of connect())
-            clock.addEventListener('line', (e) => { v.line(e.detail); if (onTraffic) onTraffic(Date.now(), e.detail, false); this.ingestLine(e.detail); });
+            // A clock that the app has let go says nothing more in here.
+            clock.addEventListener('line', (e) => { if (clock !== me) return; v.line(e.detail); if (onTraffic) onTraffic(Date.now(), e.detail, false); this.ingestLine(e.detail); });
             clock.addEventListener('tx', (e) => { v.sent(e.detail); if (onTraffic) onTraffic(Date.now(), e.detail, true); });
             clock.addEventListener('status', (e) => {
                 const d = e.detail || {};
-                S.connected = !!d.connected;
-                if (!d.connected) {
-                    // Device dropped (physical unplug / reboot). Leave real-device mode AND tear the
-                    // accumulated real telemetry down — otherwise the app falls into STANDBY (whose
-                    // invariant is "no telemetry") while the SKY/SIGNAL/POSITION/TIMING rooms keep
-                    // drawing the vanished device's real trails/history, and a later simulation would
-                    // merge that stale real data. The explicit disconnect() path already does this;
-                    // an unplug must too.
-                    S.real = false; S.rebooting = false;
-                    const dropped = clock === me;   // letGo() has already let go of a clock we leave
-                    if (dropped) { clock = null; visit = null; stopAsking(); }
-                    clearRealBuffers();
-                    if (d.message) log(`[serial] ${d.message}`, true);
-                    if (dropped && onDrop) onDrop(d.message || 'connection lost');
-                    return;
-                }
-                if (d.message) log(`[serial] ${d.message}`);
+                if (clock !== me) return;
+                if (d.connected) { S.connected = true; if (d.message) log(`[serial] ${d.message}`); return; }
+                clock = null;                // unplugged, or restarted: this transport has closed itself
+                drop(d.message || 'connection lost');
             });
             clock.addEventListener('error', (e) => {
                 const msg = e.detail && e.detail.message ? e.detail.message : String(e.detail);
@@ -562,13 +541,15 @@ export function createRealDevice(session, opts = {}) {
             });
 
             try {
-                await clock.connect(known);     // without a known port: the picker, which needs a click
+                await me.connect(known);     // without a known port: the picker, which needs a click
                 usbIds = me.port && me.port.getInfo ? me.port.getInfo() : usbIds;
+                if (clock !== me) me.disconnect();   // it opened for nobody
+                stop();
             } catch (e) {
                 // Picker cancelled / bridge unreachable: `ingesting` was armed before the await, so undo it
                 // (else a later stray line from a half-open transport would ingest into a non-connected app),
                 // drop the transport, and rethrow for the caller's error handling.
-                ingesting = false; letGo();
+                if (clock === me) { S.connected = false; ingesting = false; letGo(); }
                 throw e;
             }
             // One-time answers: these change nothing on the clock. The messages that stream (NMEA, $PMTXTS,
@@ -580,7 +561,10 @@ export function createRealDevice(session, opts = {}) {
             clock.send('adev_dump = on');   // → $PMADEV → S.stab.adev
             clock.send('hdev_dump = on');   // → $PMHDEV → S.stab.hdev
             const c = clock;
-            visitTimer = setInterval(() => { for (const cmd of v.needs()) c.send(cmd); }, 500);
+            visitTimer = setInterval(() => {
+                if (v.restarted) drop('the clock starts again');     // it runs its own settings now, so the next visit is a new one
+                else for (const cmd of v.needs()) c.send(cmd);
+            }, 500);
 
             // Enter real-device mode. Clear any stale sim telemetry so the rooms
             // start from the device's honest state and fill in as sentences land.
@@ -601,13 +585,29 @@ export function createRealDevice(session, opts = {}) {
             S.portLabel = clock.describe(); // honest USB id — no invented cu.usbmodem path
         },
 
+        /// Leave the clock, or stop an attempt to connect. S is free at once, before this resolves.
         async disconnect() {
             // The way back for what this visit changed, and nothing else. `pps = off` is never part of it: over
             // pccd, chrony takes the computer's time from that stream (a closed tab once cost 7 h of it).
             const last = visit ? visit.undo() : [];
-            await letGo(last);
+            attempt++; lost = null;
+            const gone = letGo(last);
             clearRealBuffers();
-            S.tc = null;   // the model readout leaves with the device
+            await gone;
+        },
+
+        /// After a lost connection: is this the same visit going on, with a clock that ran all the time? Its first pulse
+        /// says so, within a second or two. (A clock without $PMTXTS cannot say it.) Then this visit has the way back of
+        /// the lost one too.
+        async goesOn() {
+            const v = visit, was = lost, until = Date.now() + 3000;
+            if (!v || !was) return false;
+            while (visit === v && !v.pulse && was.pulse && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+            if (visit !== v) return false;
+            lost = null;
+            if (!v.follows(was)) return false;
+            v.goesOnFrom(was);
+            return true;
         },
 
         ingestLine,

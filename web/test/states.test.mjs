@@ -106,11 +106,13 @@ test('the browser\'s answer about the location is for the simulation that asked'
     assert.deepEqual([place(app).face, place(app).sky], [TOKYO, TOKYO]);
 });
 
-test('a clock that comes while a simulation starts ends it', async () => {
+test('the last click counts, also while the app connects', async () => {
     const app = await startApp({ files, left: true });
     app.rv().onConnectReal();                    // asks pccd
     app.rv().onStandbyExplore();                 // the answer is not here yet
-    assert.equal(app.appMode(), 'simulation');
+    await tick(300);
+    assert.deepEqual([app.appMode(), app.session.S.real, app._connecting], ['simulation', false, false]);
+    app.rv().onConnectReal();
     await connected(app);
     assert.equal(app.state.sim, false);
     app.rv().onDisconnect();

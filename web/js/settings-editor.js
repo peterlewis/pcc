@@ -99,14 +99,16 @@ export class SettingsEditor {
     }
 
     /// Another control, or a typed command, sent this line. The clock runs it, and the text follows, so SAVE
-    /// can keep it. Returns true when the text changed.
-    sent(line) {
+    /// can keep it. With `away` there was no clock to send it to, and it is an edit. Returns true when the text changed.
+    sent(line, away = false) {
         const m = /^\s*([^=\s]+)\s*=\s*(.*?)\s*$/.exec(String(line));
         if (!m || !isSetting(m[1]) || PASSING.test(lower(m[1]))) return false;
         const [, key, value] = m, before = this.text;
-        this._note(key, value);
         this.text = lay(this.text, key, value);
-        this._start = lay(this._start, key, value);
+        if (!away) {
+            this._note(key, value);
+            this._start = lay(this._start, key, value);
+        }
         return this.text !== before;
     }
     _note(key, value) {

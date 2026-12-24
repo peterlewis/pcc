@@ -24,7 +24,7 @@ export const SPECIAL = Object.freeze({
     satview: { mode: 'MODE_SATVIEW', label: 'SAT VIEW' }, ttff: { mode: 'MODE_TTFF', label: 'FIRST FIX TIME' },
     blank: { mode: 'MODE_STANDBY', label: 'BLANK' },
 });
-const shown = (s) => (s.standby ? 'blank' : s.diag !== 'off' ? s.diag : s.mode);
+export const shown = (s) => (s.standby ? 'blank' : s.diag !== 'off' ? s.diag : s.mode);
 
 /// The lines that make a change of the app's state happen on the clock. `state` is the app's state before it, with
 /// `display`, the clock's name for the display mode to show, and `runs`, the settings that run (null: not known).

@@ -95,7 +95,7 @@ export const TICKS = [
 
 /// What the clock sends in the second `t` (epoch, UTC), with a fix at `lat`, `lon`. `fix: false`: no satellites.
 /// The rest of $PMTXTS as a good clock has it: `ns` the phase, `flags` 7 = valid, pulse, good RTC.
-export function second(t, { lat = 51.4779, lon = -0.0015, fix = true, seq = t % 100000, ns = 0, calerr = -40, sincecal = t % 63, temp = 32, flags = fix ? 7 : 5, sats = 9 } = {}) {
+export function second(t, { lat = 51.4779, lon = -0.0015, fix = true, seq = t % 1e8, ns = 0, calerr = -40, sincecal = t % 63, temp = 32, flags = fix ? 7 : 5, sats = 9 } = {}) {
     const d = new Date(t * 1000), two = (v) => String(v).padStart(2, '0');
     const hms = two(d.getUTCHours()) + two(d.getUTCMinutes()) + two(d.getUTCSeconds()) + '.000', dmy = two(d.getUTCDate()) + two(d.getUTCMonth() + 1) + two(d.getUTCFullYear() % 100);
     const dm = (v, w) => { const a = Math.abs(v), g = Math.floor(a); return String(g).padStart(w, '0') + ((a - g) * 60).toFixed(4).padStart(7, '0'); };
@@ -107,10 +107,10 @@ export function second(t, { lat = 51.4779, lon = -0.0015, fix = true, seq = t % 
         ...(fix || flags & 2 ? [frame(`PMTXTS,${seq},${t},${subms},${systick},79999,${calerr},${sincecal},${temp},${flags}`)] : []),
     ];
 }
-/// Seconds of a clock, one after the other, each drawn by the app. Returns the next second.
+/// Seconds of a clock, one after the other, each drawn by the app. `seq`: its count of pulses in the first one. Returns the next second.
 export function run(app, seconds, opts = {}) {
     let t = opts.from ?? Math.floor(Date.now() / 1000);
-    for (let i = 0; i < seconds; i++, t++) { for (const l of second(t, opts)) app.bridge.line(l); app.frame(1000); app.onTickStats?.(); }
+    for (let i = 0; i < seconds; i++, t++) { for (const l of second(t, opts.seq == null ? opts : { ...opts, seq: Math.floor(opts.seq) + i })) app.bridge.line(l); app.frame(1000); app.onTickStats?.(); }
     return t;
 }
 
