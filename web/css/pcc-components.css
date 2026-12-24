@@ -84,6 +84,7 @@ a:hover { color:var(--led); }
 .mod__tools { display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-1) var(--sp-3); margin-left:auto; }
 .mod__stat + .mod__tools { margin-left:0; }
 .mod__body { flex:1; gap:var(--sp-4); align-content:start; min-width:0; padding:var(--sp-4); }
+.mod__body:has(> .name:last-child) { flex:none; }       /* a heading at its end stays with the list below it */
 .mod__foot { padding:var(--sp-3) var(--sp-4); border-top:1px solid var(--line-soft); }
 /* On a stack or a body: its first part, a plot--fill, takes the height that the others leave. */
 .fill { grid-template-rows:1fr; align-content:stretch; }
