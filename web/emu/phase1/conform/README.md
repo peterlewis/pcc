@@ -4,7 +4,7 @@ Three independent tiers prove the emcc-built emulator (`../../clock-fw.mjs`, the
 firmware `main.c` compiled to WASM) behaves like real Mk IV silicon.
 
 ## Tier 1 — golden-trace vs INDEPENDENT truth  ·  `run.mjs`
-Every build runs it, stops at the first difference, and gives the page the number of checks.
+Every build runs it, stops when a check fails, and gives the page the number of checks.
 Drives the emulator across thousands of epochs/positions and checks its *decoded display* against
 ground truth computed a completely different way (`truth.mjs`: JS `Date` civil calendar, IAU-1982
 GMST, NOAA equation-of-time, ISO-week/ordinal arithmetic, Maidenhead locator). This is the primary
@@ -87,7 +87,8 @@ most once per GPS second, keyed on the fix second).
 
 ## Tier 3 — real-hardware anchor  ·  `hw_anchor.mjs` + `pmtxts_check.mjs`  ·  **PASS**
 Anchors the emulator against a real Mk IV capture (`$PMTXTS` + NMEA over serial), stored as
-`fixtures/hw_capture.jsonl` (30 s, 30 `$PMTXTS`, 30 RMC). Source order: `argv[2]` > `$HW_CAPTURE` >
+`fixtures/hw_capture.jsonl` (30 s, 30 `$PMTXTS`, 30 RMC). Its place is Greenwich, and the directions of the
+satellites are left out. Source order: `argv[2]` > `$HW_CAPTURE` >
 the fixture.
 - `node hw_anchor.mjs` — Anchor 1: the hardware's own `$PMTXTS` currentTime == its own RMC UTC
   (30/30 ✓). Anchor 2: replay the captured NMEA into the emulator; its currentTime tracks the
