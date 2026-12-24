@@ -3,7 +3,8 @@ process.env.TZ = 'UTC';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeCanvas } from './fakes.mjs';
-import { drawAdev, drawArchiveAux, drawArchiveOffset, drawArchiveSky, drawDacCurve, drawPhase, drawPpmTemp, drawSignalPath, drawStair } from '../js/charts.js';
+import { drawAdev, drawArchiveAux, drawArchiveOffset, drawArchiveSky, drawCn0Elev, drawCn0Time, drawContinuity, drawDacCurve, drawDop, drawGlobe, drawMap, drawPhase, drawPosScatter, drawPpmTemp, drawSignalPath, drawSky, drawStair } from '../js/charts.js';
+import { drawReview, prepReview } from '../js/review.js';
 import { driftFit } from '../js/readings.js';
 import { modelStream, runPrefilter } from '../js/prefilter.mjs';
 
@@ -70,3 +71,64 @@ sound('SIGNAL PATH: nothing', (c) => drawSignalPath(c, TOK, null, {}));
 const CURVES = [[[0, 0], [131, 365], [1076, 1422], [2774, 2665], [3849, 4095]], [[0, 0], [1024, 500], [2048, 1500], [3072, 3000], [4095, 4095]]].map((c) => c.map(([adc, dac]) => ({ adc, dac })));
 for (const [what, live] of [['no reading', null], ['dark', { adc: 0, dac: 0 }], ['bright', { adc: 4095, dac: 4095 }], ['the corner of the words', { adc: 3900, dac: 200 }]])
     sound(`the brightness curve: ${what}`, (c) => drawDacCurve(c, TOK, CURVES[0], 2, { presets: CURVES, live }));
+
+// ---- SKY ----
+const SYSTEMS = [['G', 'gps'], ['R', 'glo'], ['E', 'gal'], ['C', 'bds']], CROWD = [12, 29, 45];
+/// `n` satellites all over the sky, some without a signal, some not in use, some close together.
+const crowd = (n) => Array.from({ length: n }, (_, i) => ({ key: SYSTEMS[i % 4][0] + String(i + 1).padStart(2, '0'), tok: SYSTEMS[i % 4][1], az: (i * 47) % 360, el: 3 + (i * 13) % 86, cn0: i % 5 ? 12 + i % 35 : null, used: i % 3 > 0, visible: true, geo: { lat: -60 + (i * 31) % 120, lon: -178 + (i * 53) % 357 } }));
+const tracks = (sats) => new Map(sats.map((s) => [s.key, every(120, 5400, (i) => ({ az: s.az + i / 3, el: Math.max(1, s.el - i / 4), lat: s.geo.lat + i / 5, lon: s.geo.lon }))]));
+const SQUARE = [[296, 296], [334, 377], [530, 530], [684, 610]], WIDE = [[334, 377], [684, 377], [1100, 610]];
+const SUN = { az: 181, el: 14, subLat: -23.4, subLon: 3 }, MOON = { az: 184, el: 17, subLat: -20, subLon: 9, illum: 0.98, age: 14 };
+for (const n of CROWD) {
+    const sats = crowd(n), trails = tracks(sats), opts = { labels: true, trails: true, heatmap: true, graticule: true, terminator: true, trailAge: 5400, time: '12:34:56 UTC' };
+    sound(`SKY PLOT: ${n} satellites, the sun beside the moon`, (c) => drawSky(c, TOK, { sats, trails, now: NOW, sun: SUN, moon: MOON }, opts), SQUARE);
+    for (const lon of [0, 120, -100]) sound(`GLOBE: ${n} satellites, seen from ${lon}°`, (c) => drawGlobe(c, TOK, { rot: { lon, lat: 20 }, sats, gtrails: trails, now: NOW, sun: SUN, moon: MOON, obs: { lat: 51.4779, lon: -0.0015 }, opts }), WIDE);
+    sound(`MAP: ${n} satellites`, (c) => drawMap(c, TOK, { sats, gtrails: trails, now: NOW, sun: SUN, moon: MOON, obs: { lat: 51.4779, lon: -0.0015 }, opts }), [[334, 167], [684, 342], [1100, 550]]);
+    sound(`C/N₀ AGAINST ELEVATION: ${n} satellites`, (c) => drawCn0Elev(c, TOK, sats, true));
+}
+const SHORT = 'RECORDED: 38 MIN OF 60 MIN';
+for (const span of [900, 3600, 86400]) {
+    const row = (i) => ({ h: 0.8 + i % 3, p: 1.5 + i % 9, v: 1 + i % 5, type: i % 40 ? 3 : 0, sats: 7 + i % 30, v0: 30 }), hist = every(span / 300, span, row);
+    sound(`C/N₀ over ${span} s`, (c) => drawCn0Time(c, TOK, [{ tok: 'gps', pts: hist.map((p) => ({ t: p.t, v: 20 + p.sats })) }], span, NOW, SHORT));
+    sound(`DOP over ${span} s`, (c) => drawDop(c, TOK, hist, span, NOW, SHORT));
+    for (const ago of [span * 0.98, span / 2, span / 5, 2]) sound(`FIX CONTINUITY over ${span} s, the first fix ${ago} s ago`, (c) => drawContinuity(c, TOK, hist, span, NOW, NOW - ago, SHORT));
+}
+for (const [cep, drms] of [[0.2, 0.5], [1.2, 2.9], [2.5, 2.8], [30, 80], [null, null]])
+    sound(`POSITION: CEP ${cep} m, 2DRMS ${drms} m`, (c) => drawPosScatter(c, TOK, every(10, 900, (i) => ({ e: wave(i, 1), n: wave(i + 3, 1) })), { n: 90, span: 900, me: 0, mn: 0, cep, drms, note: SHORT }, NOW), SQUARE);
+
+const reel = (span, over = {}) => prepReview({ tMin: NOW - span, tMax: NOW, runs: [{ t0: NOW - span, t1: NOW - span * 0.6 }, { t0: NOW - span * 0.4, t1: NOW }],
+    points: { temp: every(span / 400, span, (i) => ({ v: 24 + wave(i, 3) })), sats: every(span / 400, span, (i) => ({ v: 9 + i % 7 })), ppm: every(span / 400, span, (i) => ({ v: -17 + wave(i, 1) })), ...over } });
+for (const [name, span] of [['five minutes', 300], ['a day', 86400], ['a month', 2592000]]) sound(`REWIND over ${name}`, (c) => drawReview(c, TOK, reel(span)));
+sound('REWIND: no temperature, one value of the drift', (c) => drawReview(c, TOK, reel(3600, { temp: [], ppm: [{ t: NOW - 30, v: -17 }] })));
+sound('REWIND: nothing', (c) => drawReview(c, TOK, null));
+
+test('names on the pictures of the sky: beside their own satellite, and most of them have one', () => {
+    const sats = crowd(29).map((s) => ({ ...s, used: true, cn0: 40 }));
+    const c = fakeCanvas(684, 610); drawSky(c, TOK, { sats, trails: new Map(), now: NOW }, { labels: true });
+    const marks = c.calls.filter(([k, , , w, h]) => k === 'fillRect' && w === h && w < 12).map(([, x, y, w]) => [x + w / 2, y + w / 2]), names = c.labels().filter((b) => /^[GREC]\d\d$/.test(b.text));
+    assert.ok(names.length >= 26, names.length + ' of 29');
+    for (const b of names) {
+        const near = marks.map(([x, y]) => Math.hypot(Math.max(b.l - x, 0, x - b.r), Math.max(b.t - y, 0, y - b.b))).sort((p, q) => p - q);
+        assert.ok(near[0] > 2 && near[0] < 12, `${b.text} is ${near[0]} px from the next mark`);
+    }
+    // Beside a mark, the middle of the word is as high as the mark.
+    const alone = fakeCanvas(500, 500); drawSky(alone, TOK, { sats: [sats[1]], trails: new Map(), now: NOW }, { labels: true });
+    const [mark] = alone.calls.filter(([k, , , w, h]) => k === 'fillRect' && w === h && w < 12), word = alone.labels().find((b) => b.text === sats[1].key);
+    assert.ok(Math.abs((word.t + word.b) / 2 - (mark[2] + mark[4] / 2)) < 0.6);
+});
+
+test('the globe leaves room for the satellites above it', () => {
+    const c = fakeCanvas(1100, 610), sats = Array.from({ length: 72 }, (_, i) => ({ key: 'G' + i, tok: 'gps', used: true, geo: { lat: -64 + (i * 7) % 129, lon: i * 5 - 180 } }));
+    drawGlobe(c, TOK, { rot: { lon: 0, lat: 20 }, sats, gtrails: new Map(), now: NOW, sun: null, moon: null, obs: null, opts: { labels: true } });
+    const dots = c.calls.filter(([k, , , r]) => k === 'arc' && r === 3.4);
+    assert.ok(dots.length > 20);
+    assert.deepEqual(dots.filter(([, x, y]) => x < 4 || y < 4 || x > 1096 || y > 606), []);
+});
+
+test('the moon is drawn as much lit as it is', () => {
+    const lit = (moon) => { const c = fakeCanvas(500, 500); drawSky(c, TOK, { sats: [], trails: new Map(), now: NOW, moon: { az: 90, el: 45, ...moon } }, {}); const [, , , half, r, , from, to, back] = c.calls.find(([k]) => k === 'ellipse'); const limb = c.calls[c.calls.findIndex(([k]) => k === 'ellipse') - 1]; return { part: +(half / r).toFixed(2), bulge: back ? 'right' : 'left', limb: limb[6] ? 'left' : 'right' }; };
+    assert.deepEqual(lit({ illum: 1, age: 14.7 }), { part: 1, bulge: 'left', limb: 'right' }, 'a full moon is a full disc');
+    assert.deepEqual(lit({ illum: 0.1, age: 3 }), { part: 0.8, bulge: 'right', limb: 'right' }, 'a young one is a thin crescent at the right');
+    assert.deepEqual(lit({ illum: 0.5, age: 7.4 }).part, 0);
+    assert.deepEqual(lit({ illum: 0.1, age: 26 }), { part: 0.8, bulge: 'left', limb: 'left' });
+});

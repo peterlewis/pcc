@@ -54,7 +54,7 @@ export function fakeCanvas(w = 400, h = 400) {
         set: (t, k, v) => { t[k] = v; return true; },
         get: (t, k) => (k in t ? t[k] : (...a) => {
             const call = [k, ...a];
-            Object.defineProperty(call, 'ink', { value: { fill: t.fillStyle, stroke: t.strokeStyle, align: t.textAlign } });      // as they were at the time
+            Object.defineProperty(call, 'ink', { value: { fill: t.fillStyle, stroke: t.strokeStyle, align: t.textAlign, alpha: t.globalAlpha ?? 1 } });      // as they were at the time
             if (k === 'fillText') Object.defineProperty(call, 'box', { value: box(...a) });
             calls.push(call); moves[k]?.(...a);
             return /Gradient$/.test(k) ? { addColorStop() {} } : k === 'measureText' ? { width: wide(a[0]) } : undefined;

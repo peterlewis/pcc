@@ -19,5 +19,5 @@ for (const [n,got,exp] of cases){
   if(pass)ok++;
 }
 console.log(`  ${ok}/${cases.length} anchors match`);
-// EoT sample (proves the canonical firmware EoT — the one astro-fw.js diverges from)
-console.log(`  firmware EoT @ 2024-06-21 12:00 = ${eot(1718971200).toFixed(4)} min  (astro-fw.js uses a DIFFERENT Spencer series)`);
+// EoT sample: astro-fw.js has the same formula
+console.log(`  firmware EoT @ 2024-06-21 12:00 = ${eot(1718971200).toFixed(4)} min`);

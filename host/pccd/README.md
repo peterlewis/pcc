@@ -443,7 +443,7 @@ The app reads it back decimated: **ARCHIVE** (6 h … 30 d, all) from the `timin
 `sky` series; the SKY plot's trails from `sats`; and, from v0.8, SIGNAL's C/N₀ over
 time and the POSITION scatter/DOP/continuity from `sats` and `pos` — so a 6 H or 24 H
 window reaches back through the night, tab or no tab. Where the record is younger than
-the window the chart says so (`RECORDED · 3.2 H OF 6 H`).
+the window the chart says so (`RECORDED: 3.2 H OF 6 H`).
 
 ## HTTP endpoints (127.0.0.1:<port>)
 

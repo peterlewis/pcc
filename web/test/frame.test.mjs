@@ -109,7 +109,7 @@ test('six readouts on top of each room, and no text in them is cut', async (t) =
     await t.test('all tabs of a room show the same six', async () => {
         const app = await withClock();
         for (const tabs of Object.values(ROOMS)) {
-            const names = tabs.map((tab) => { app.go(tab); return all(show(app), '.rack__k').map(words).join(); });
+            const names = tabs.map((tab) => { app.go(tab); return all(all(show(app), '.rack')[0], '.rack__k').map(words).join(); });
             assert.equal(new Set(names).size, 1, names[0]);
         }
     });

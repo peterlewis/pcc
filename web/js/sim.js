@@ -1,79 +1,9 @@
 // sim.js: the session, which every room reads (`S`), how a simulation fills it, and what can be downloaded of it.
-// The sun, the moon and the grid square are here too. No DOM.
+// No DOM.
 import { noPulses } from './ppsts.js?v=18';
 import { driftFit } from './readings.js?v=3';
 import { createRealDevice } from './realdev.js?v=131';
-
-const D2R = Math.PI / 180, R2D = 180 / Math.PI;
-
-// ---------------------------------------------------------------- astronomy (approx, design-grade)
-function daysJ2000(ms) { return ms / 86400000 - 10957.5; }
-
-export function sunPos(ms, lat, lon) {
-  const d = daysJ2000(ms);
-  const g = ((357.529 + 0.98560028 * d) % 360) * D2R;
-  const q = (280.459 + 0.98564736 * d) % 360;
-  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * D2R;
-  const e = (23.439 - 0.00000036 * d) * D2R;
-  const RA = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
-  const decl = Math.asin(Math.sin(e) * Math.sin(L));
-  const gmstH = ((18.697374558 + 24.06570982441908 * d) % 24 + 24) % 24;
-  let subLon = (RA * R2D - gmstH * 15);
-  subLon = ((subLon + 540) % 360) - 180;
-  const subLat = decl * R2D;
-  return { subLat, subLon, ...azelFromSub(lat, lon, subLat, subLon) };
-}
-
-function azelFromSub(lat, lon, sLat, sLon) {
-  const H = (lon - sLon) * D2R, la = lat * D2R, de = sLat * D2R;
-  const el = Math.asin(Math.sin(la) * Math.sin(de) + Math.cos(la) * Math.cos(de) * Math.cos(H)) * R2D;
-  let az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(la) - Math.tan(de) * Math.cos(la)) * R2D + 180;
-  az = ((az % 360) + 360) % 360;
-  return { az, el };
-}
-
-export function moonPos(ms, lat, lon) {
-  const d = daysJ2000(ms);
-  const L = (218.316 + 13.176396 * d) * D2R;
-  const M = (134.963 + 13.064993 * d) * D2R;
-  const F = (93.272 + 13.229350 * d) * D2R;
-  const l = L + 6.289 * D2R * Math.sin(M);
-  const b = 5.128 * D2R * Math.sin(F);
-  const e = 23.439 * D2R;
-  const RA = Math.atan2(Math.sin(l) * Math.cos(e) - Math.tan(b) * Math.sin(e), Math.cos(l));
-  const dec = Math.asin(Math.sin(b) * Math.cos(e) + Math.cos(b) * Math.sin(e) * Math.sin(l));
-  const gmstH = ((18.697374558 + 24.06570982441908 * d) % 24 + 24) % 24;
-  let subLon = (RA * R2D - gmstH * 15);
-  subLon = ((subLon + 540) % 360) - 180;
-  const jd = ms / 86400000 + 2440587.5;
-  const age = (((jd - 2451550.26) % 29.53059) + 29.53059) % 29.53059;
-  const illum = (1 - Math.cos(2 * Math.PI * age / 29.53059)) / 2;
-  const names = ['NEW', 'WAXING CRESCENT', 'FIRST QUARTER', 'WAXING GIBBOUS', 'FULL', 'WANING GIBBOUS', 'LAST QUARTER', 'WANING CRESCENT'];
-  const phaseName = names[Math.floor(((age / 29.53059) * 8 + 0.5)) % 8];
-  return { subLat: dec * R2D, subLon, age, illum, phaseName, ...azelFromSub(lat, lon, dec * R2D, subLon) };
-}
-
-export function sunTimes(ms, lat, lon) {
-  const dt = new Date(ms);
-  const doy = Math.floor((Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()) - Date.UTC(dt.getUTCFullYear(), 0, 0)) / 86400000);
-  const gam = 2 * Math.PI / 365 * (doy - 1 + 0.5);
-  const eq = 229.18 * (0.000075 + 0.001868 * Math.cos(gam) - 0.032077 * Math.sin(gam) - 0.014615 * Math.cos(2 * gam) - 0.040849 * Math.sin(2 * gam));
-  const decl = 0.006918 - 0.399912 * Math.cos(gam) + 0.070257 * Math.sin(gam) - 0.006758 * Math.cos(2 * gam) + 0.000907 * Math.sin(2 * gam) - 0.002697 * Math.cos(3 * gam) + 0.00148 * Math.sin(3 * gam);
-  const cosH = (Math.cos(90.833 * D2R) / (Math.cos(lat * D2R) * Math.cos(decl))) - Math.tan(lat * D2R) * Math.tan(decl);
-  if (cosH < -1 || cosH > 1) return null;
-  const H = Math.acos(cosH) * R2D;
-  const noonMin = 720 - 4 * lon - eq;
-  const day0 = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
-  return { rise: new Date(day0 + (noonMin - 4 * H) * 60000), set: new Date(day0 + (noonMin + 4 * H) * 60000) };
-}
-
-export function maidenhead(lat, lon) {
-  const A = 'ABCDEFGHIJKLMNOPQRSTUVWX';
-  const lo = lon + 180, la = lat + 90;
-  return A[Math.floor(lo / 20)] + A[Math.floor(la / 10)] +
-    Math.floor((lo % 20) / 2) + Math.floor(la % 10) +
-    A.toLowerCase()[Math.floor(((lo % 2) / 2) * 24)] + A.toLowerCase()[Math.floor((la % 1) * 24)];
-}
+import { maidenhead } from './astro-fw.js?v=91';
 
 // ---------------------------------------------------------------- session
 /// A session is one clock from its connection on. A real one fills `S` through realdev.js. A simulated one does it here,

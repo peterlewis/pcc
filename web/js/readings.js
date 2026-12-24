@@ -13,16 +13,36 @@ export const tiny = (us) => (us == null ? ['—', 'ns'] : us < 1 ? [num(us * 100
 /// How long something has lasted, from seconds, as [number, unit].
 export const lasted = (s) => (s < 600 ? [num(s, s % 1 ? 1 : 0), 's'] : s < 36000 ? [num(s / 60), 'min'] : [num(s / 3600, 1), 'h']);
 
+/// How far a record reaches, from seconds, in words: '38 min', '3.2 h', '29.6 days'.
+export const reach = (s) => {
+  const [n, unit] = s < 3570 ? [Math.round(s / 60), ' min'] : s < 2 * 86400 ? [s / 3600, ' h'] : [s / 86400, ' days'];
+  return n.toFixed(1).replace('.0', '') + unit;
+};
+
 /// 'locked' while pulses come, 'holdover' when the last one is more than three seconds old, 'none' before the first
 /// one (times in seconds). The clock's own flag for a pulse is set by the first one and stays set.
 export const lockState = ({ lastEdge, now }) => (!lastEdge ? 'none' : now - lastEdge <= 3 ? 'locked' : 'holdover');
 
+/// The usual step of points that all come from one record, in seconds.
+export function usualStep(points) {
+  const steps = points.slice(1).map((p, i) => p.t - points[i].t).sort((a, b) => a - b);
+  return Math.max(1, steps[steps.length >> 1] || 0);
+}
+/// Two points of a record belong together, with nothing missing between them: they are no more than three steps apart. A
+/// recorded point has its own `step`; the live ones come faster.
+export const joined = (a, b, step) => b.t - a.t <= 3 * Math.max(a.step || step, b.step || step);
+
 /// Two records of one thing as one list: the points of `own` and, where it has none, those of `rows`. Both are in the
 /// order of time. A row that is less than `apart` seconds from a point of `own` is left out: half of the row's `step`,
-/// as it stands for the time around it.
+/// as it stands for the time around it. In a gap of `own` each row counts, however short the gap is.
 export function filled(own, rows, apart = (r) => r.step / 2) {
+  const late = 3 * usualStep(own);
   let i = 0;
-  const far = rows.filter((r) => { while (i < own.length && own[i].t < r.t) i++; return !(own[i]?.t - r.t < apart(r)) && !(r.t - own[i - 1]?.t < apart(r)); });
+  const far = rows.filter((r) => {
+    while (i < own.length && own[i].t < r.t) i++;
+    const least = own[i]?.t - own[i - 1]?.t > late ? 1 : apart(r);
+    return !(own[i]?.t - r.t < least) && !(r.t - own[i - 1]?.t < least);
+  });
   return [...own, ...far].sort((a, b) => a.t - b.t);
 }
 

@@ -3,17 +3,17 @@
 // runtime. All state, the fold sequence, the 14 renderVals builders, and the 1 Hz
 // tick are unchanged; only 'extends DCLogic' -> 'extends DcLite' and the boot differ.
 import { DcLite } from './dc-lite.js?v=94';
-import * as ASTRO from './astro-fw.js?v=90';
+import * as ASTRO from './astro-fw.js?v=91';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=9';
-import { prepReview, drawReview, tAtX } from './review.js?v=3';
+import { prepReview, drawReview, tAtX } from './review.js?v=4';
 import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=11';
 import { subSatellitePoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=3';
 import { SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=3';
 import { ownZone, zoneAt } from './zones.js?v=1';
-import { driftFit, filled, fixKind, fixName, lasted, lockState, num, pulses, tiny } from './readings.js?v=3';
+import { driftFit, filled, fixKind, fixName, lasted, lockState, num, pulses, reach, tiny } from './readings.js?v=3';
 import { SettingsEditor, valueText } from './settings-editor.js?v=4';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
@@ -36,6 +36,10 @@ function* recordedSats(rows) {
     if (system && +el > 0 && Number.isFinite(+az)) yield { t: r.t, key: system + id.slice(2).padStart(2, '0'), az: +az, el: +el, cn0: +cn0 > 0 ? +cn0 : null };
   }
 }
+/// A row of a list on the page: a name, its value, and the state of that value (a dash is 'absent').
+const entry = (k, v, st = v === '—' ? 'absent' : '') => ({ k, v, st });
+/// '1 row', '2 rows'.
+const many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 /// `map` holds a list for each key: this adds one.
 const pushTo = (map, key, value) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
 /// The live lists of a map, each with the recorded one of the same satellite in its gaps.
@@ -163,8 +167,6 @@ class Component extends DcLite {
         if (JSON.stringify(next) !== JSON.stringify(prev || null)) this.setState({ bridgeInfo: next });
         // A recorder came or went: the archive changes source (pccd's record, else the browser log).
         if (!!(next && next.history) !== !!(prev && prev.history)) this._arch = null;
-        // ...and REVIEW's: pccd's stream, else the browser's.
-        if (!!(next && next.history && next.history.stream) !== !!(prev && prev.history && prev.history.stream) && this.state.section === 'export') this.openReview();
         // The hosted page with a daemon on this machine: offer the local app, or go there if that is remembered.
         this.localHandoff(next);
         if (!this.state.linkLost) this.keepConnected(next);   // while it waits, its own shorter timer runs
@@ -313,11 +315,11 @@ class Component extends DcLite {
     }
     if (name === 'reviewCanvas') {
       let dragging = false;
+      el.style.touchAction = 'pan-y'; el.style.cursor = 'ew-resize';      // a finger that moves sideways chooses the moment, up and down it scrolls the page
       el.addEventListener('pointerdown', (e) => { dragging = true; try { el.setPointerCapture(e.pointerId); } catch (x) {} this._reviewPointer(e); });
       el.addEventListener('pointermove', (e) => { if (dragging) this._reviewPointer(e); });
       const up = () => { dragging = false; };
       el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-      if (this._review) this.renderReview(); else this.openReview();   // a load straight into EXPORT has no model yet
       return;
     }
     if (name === 'hwJson') { el.value = JSON.stringify(this.hwConfig, null, 2); return; }
@@ -1727,6 +1729,7 @@ class Component extends DcLite {
     else if (s === 'position') { this.drawChart('posScatter'); this.drawChart('dop'); this.drawChart('cont'); }
     else if (s === 'archive') { this.fetchArchive(); this.drawChart('archSky'); }
     else if (s === 'timing') { this.drawChart('phase'); this.drawChart('stair'); this.drawChart('ppmtemp'); this.drawChart('adev'); this.spSyncSource(); this.drawChart('signalPath'); this.spKick(); this.fetchArchive(); this.drawChart('archOffset'); this.drawChart('archAux'); }
+    else if (s === 'export') { this.readRecorder(); this.drawChart('reviewCanvas'); }
     else if (s === 'ground') {
       if (this.state.groundProj === 'flat') this.drawChart('map');
       else if (!this.state.globeRotate) this.drawChart('globe');   // rotating globe repaints on its own driver
@@ -1753,44 +1756,17 @@ class Component extends DcLite {
     });
     if (name === 'sky') {
       const trails = new Map();
-      // TRAIL control IS the trail span (decoupled from the chart WINDOW). For long windows (1h..24h)
-      // in SIMULATION, use the computed full-constellation tracks; CONNECTED to a recorder, the recorded
-      // tracks (any window); otherwise the live accumulated buffer.
-      const cut = st.skyTrailAge;
-      const sim = this.simTrails(cut);
-      const comp = sim || this.archTrails(cut);
-      const source = comp ? comp.trails : S.trails;
-      // Both layers read this span (drawSky gates the lines on opts.trails), so fill it for either one:
-      // with TRAILS off, the heatmap still needs the whole span's tracks.
+      // The span is that of the trails. The heat map takes it too, so it needs the tracks also while the trails are off.
+      const cut = st.skyTrailAge, { source } = this.skyHistory();
       if (st.skyTrails || st.skyHeatmap) for (const [k, tr] of source) {
         const f = tr.filter((p) => nowS - p.t <= cut);
         if (f.length > 1) trails.set(k, f);
       }
-      // SPAN means span: the trail lines reach the whole window (age-faded, so the old part thins out)
-      // and the heatmap, when ON, is sky occupancy over the same window. Neither layer drives the other —
-      // extending the span used to lengthen only the heatmap and switch it on for you, which read as the
-      // trails being broken. Long-span line work is batched per alpha step in drawSky, so 24 h is cheap.
-      const heatLong = cut > 5400;
-      const lineAge = cut;
-      // Connected honesty: a real clock's trail reaches back only as far as its record, pccd's recorder
-      // or else this tab's connect (nothing models a real sky). When that depth is younger than the
-      // TRAIL window, say so on the plot instead of looking broken.
-      let accNote = '';
-      if (!sim && S.connected && (st.skyTrails || st.skyHeatmap)) {
-        let oldest = nowS;
-        for (const tr of source.values()) if (tr.length && tr[0].t < oldest) oldest = tr[0].t;
-        if (nowS - oldest < cut * 0.95) {
-          const m = Math.max(0, Math.round((nowS - oldest) / 60));
-          const rec = m < 60 ? m + ' MIN' : (m / 60).toFixed(m % 60 ? 1 : 0) + ' H';
-          const win = cut >= 3600 ? (cut / 3600) + ' H' : Math.round(cut / 60) + ' MIN';
-          accNote = (comp || this._reviewing ? 'RECORDED · ' : S.real ? 'LIVE BUFFER · ' : 'SIMULATION BUFFER · ') + rec + ' OF ' + win;   // REVIEW draws the record
-        }
-      }
       return CH.drawSky(el, T, {
         sats: S.sats, trails, now: nowS,
-        sun: known ? this.SIM.sunPos(nowMs, S.obs.lat, S.obs.lon) : null,
-        moon: known ? this.SIM.moonPos(nowMs, S.obs.lat, S.obs.lon) : null,
-      }, { heatmap: st.skyHeatmap, horizon: st.skyHorizon ? this.horizonOf() : null, trails: st.skyTrails, labels: st.skyLabels, trailAge: cut, heatLong, lineAge, accNote });
+        sun: known ? ASTRO.sunPos(nowMs, S.obs.lat, S.obs.lon) : null,
+        moon: known ? ASTRO.moonPos(nowMs, S.obs.lat, S.obs.lon) : null,
+      }, { heatmap: st.skyHeatmap, horizon: st.skyHorizon ? this.horizonOf() : null, trails: st.skyTrails, labels: st.skyLabels, trailAge: cut, heatLong: cut > 5400, lineAge: cut });
     }
     if (name === 'cn0elev') return CH.drawCn0Elev(el, T, S.sats, st.sigMedian);
     if (name === 'cn0time') {
@@ -1819,32 +1795,18 @@ class Component extends DcLite {
       if (!pf) return;   // no honest source (standby, or connection without a raw feed) — the absent state owns the panel
       return CH.drawSignalPath(el, T, pf, { K: this.state.sp.K, window: this.state.sp.window, reduced: this.reduced, nowIdx: this._spNow });
     }
-    // Ground tracks carry no timestamps (gtrails = plain points at ~45 s cadence), so the TRAIL
-    // length control maps to a tail slice: 45 s per point, full buffer (40 pts) at MAX.
     const gcut = (g) => {
       const comp = this.simTrails(st.skyTrailAge) || this.archTrails(st.skyTrailAge);
-      if (comp) return comp.gtrails;   // computed (sim) or recorded (connected) ground tracks already span the window
+      if (comp) return comp.gtrails;   // from the orbits, or from the recording: they span the window
       return new Map([...g].map(([k, way]) => [k, way.filter((p) => p.t >= nowMs / 1000 - st.skyTrailAge)]));
     };
-    if (name === 'globe') {
-      return CH.drawGlobe(el, T, {
-        rot: this.globeRot, land: this.land, sats: S.sats, gtrails: gcut(S.gtrails),
-        sun: this.SIM.sunPos(nowMs, S.obs.lat, S.obs.lon),
-        moon: this.SIM.moonPos(nowMs, S.obs.lat, S.obs.lon), obs: known ? S.obs : null,
-        opts: { terminator: st.globeTerm, trails: st.globeTrails, labels: st.globeLabels, graticule: st.globeGrat, trailAge: st.skyTrailAge },
-        dark: st.theme === 'dark',
-      });
+    if (name === 'globe' || name === 'map') {
+      const g = { land: this.land, sats: S.sats, gtrails: gcut(S.gtrails), now: nowS, dark: st.theme === 'dark',
+        sun: ASTRO.sunPos(nowMs, S.obs.lat, S.obs.lon), moon: ASTRO.moonPos(nowMs, S.obs.lat, S.obs.lon), obs: known ? S.obs : null,
+        opts: { terminator: st.globeTerm, trails: st.globeTrails, labels: st.globeLabels, graticule: st.globeGrat, trailAge: st.skyTrailAge, time: st.globeClock ? new Date(nowMs).toISOString().slice(11, 19) + ' UTC' : '' } };
+      return name === 'map' ? CH.drawMap(el, T, g) : CH.drawGlobe(el, T, { ...g, rot: this.globeRot });
     }
-    if (name === 'map') {
-      return CH.drawMap(el, T, {
-        land: this.land, sats: S.sats, gtrails: gcut(S.gtrails),
-        sun: this.SIM.sunPos(nowMs, S.obs.lat, S.obs.lon),
-        moon: this.SIM.moonPos(nowMs, S.obs.lat, S.obs.lon), obs: known ? S.obs : null,
-        // GROUND TRACK is one tab with two projections — one layer-toggle set drives both.
-        opts: { terminator: st.globeTerm, trails: st.globeTrails, labels: st.globeLabels, graticule: st.globeGrat, trailAge: st.skyTrailAge },
-        dark: st.theme === 'dark',
-      });
-    }
+    if (name === 'reviewCanvas') return drawReview(el, T, this._review, this._rvBusy ? 'READING THE RECORDING' : 'NOTHING RECORDED YET');
   }
 
   // Wait until `el` has a real layout box, then draw `name` exactly once — so
@@ -1869,7 +1831,7 @@ class Component extends DcLite {
   bindGlobe(el) {
     if (el._pccBound) return;
     el._pccBound = 1;
-    el.style.touchAction = 'none';
+    el.style.touchAction = 'pan-y'; el.style.cursor = 'grab';      // a finger that moves up or down moves the page
     el.addEventListener('pointerdown', (e) => {
       this._globeDrag = { x: e.clientX, y: e.clientY, lon: this.globeRot.lon, lat: this.globeRot.lat };
       try { el.setPointerCapture(e.pointerId); } catch (x) {}
@@ -2143,10 +2105,7 @@ class Component extends DcLite {
     // position one.
     const depth = (oldest) => {
       if (!S.connected || nowS - oldest >= win * 0.95) return '';
-      const m = Math.max(0, Math.round((nowS - oldest) / 60));
-      const have = m < 60 ? m + ' MIN' : (m / 60).toFixed(m % 60 ? 1 : 0) + ' H';
-      const want = win >= 3600 ? (win / 3600) + ' H' : Math.round(win / 60) + ' MIN';
-      return (rec || this._reviewing ? 'RECORDED · ' : S.real ? 'LIVE BUFFER · ' : 'SIMULATION BUFFER · ') + have + ' OF ' + want;
+      return `${rec || this._reviewing ? 'RECORDED' : S.real ? 'LIVE' : 'SIMULATED'}: ${reach(nowS - oldest)} OF ${reach(win)}`.toUpperCase();
     };
     let oldPos = nowS, oldCn0 = nowS;
     for (const arr of [out.posHist, out.dopHist, out.fixHist]) if (arr.length && arr[0].t < oldPos) oldPos = arr[0].t;
@@ -2154,13 +2113,22 @@ class Component extends DcLite {
     return { ...out, notePos: depth(oldPos), noteCn0: depth(oldCn0) };
   }
 
+  /// The tracks of the sky plot for its span: from the orbits (a simulation), from the recording, or as this page saw them.
+  /// `short`: how many seconds they reach back, when that is less than the span.
+  skyHistory() {
+    const S = this.session.S, span = this.state.skyTrailAge, now = Math.floor(this.viewNowMs() / 1000), source = (this.simTrails(span) || this.archTrails(span) || S).trails;
+    let first = now;
+    for (const way of source.values()) if (way.length) first = Math.min(first, way[0].t);
+    return { source, short: S.connected && now - first < 0.95 * span ? now - first : null };
+  }
+
   // ---- SKY's HORIZON: what the clock cannot receive where it stands, from a week of pccd's recordings ----
   horizonOf() {
     const S = this.session.S, h = this._horizon;
-    if (!(this.state.bridgeInfo && this.state.bridgeInfo.history) || !(S.real || (this._reviewing && this._replay.kind === 'pccd'))) return { heights: null, note: 'HORIZON · NEEDS RECORDINGS FROM pccd' };
+    if (!(this.state.bridgeInfo && this.state.bridgeInfo.history) || !(S.real || (this._reviewing && this._replay.kind === 'pccd'))) return { heights: null, note: 'The horizon needs recordings from pccd.' };
     if (!h || Date.now() - h.at > 6 * 3600e3) this.horizonNow();
-    if (!h) return { heights: null, note: 'HORIZON · READING THE RECORDINGS' };
-    return { heights: h.heights, note: h.heights ? 'HORIZON · LAST ' + (h.days > 1 ? h.days + ' DAYS' : 'DAY') : 'HORIZON · NEEDS A DAY OF RECORDINGS' };
+    if (!h) return { heights: null, note: 'Horizon: reading the recordings.' };
+    return { heights: h.heights, note: h.heights ? `Horizon: from the recordings of the last ${h.days > 1 ? h.days + ' days' : 'day'}.` : 'The horizon needs a day of recordings.' };
   }
   // A row every five minutes, one day after another: pccd has other work too.
   async horizonNow() {
@@ -2252,7 +2220,6 @@ class Component extends DcLite {
     this.setState({ section: sec }, () => { const tab = this.els.tabs && this.els.tabs.querySelector('[aria-current="page"]'); if (tab && tab.scrollIntoView) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); this.drawCharts(); });
     localStorage.setItem('pccweb.section', sec);
     if (this.els.main) this.els.main.scrollTop = 0;
-    if (sec === 'export') { this.refreshTelStats(); this.openReview(); }   // log counts + load the scrub model
     if (sec === 'datalink') this.mountDatalink();                          // lazy-mount the watch-programming UI
     // Entering TIMING with a live clock: request the σ_y(τ) ladder now (dump-on-request) so the ADEV
     // chart fills at once instead of waiting up to a full poll interval.
@@ -2399,7 +2366,7 @@ class Component extends DcLite {
     return S.realConnectedAt && Date.now() - S.realConnectedAt < 6000 ? info('warn', 'CONNECTING', 'WAITING FOR DATA') : info('alert', 'NO SIGNAL', 'NOTHING FROM THIS PORT');
   }
   // The satellites in the position and those in view, as the receiver counts them. A dash: it did not say.
-  satCount() { const S = this.session.S; return [num(S.fix.sats), num(S.viewed)]; }
+  satCount(S = this.session.S) { return [num(S.fix.sats), num(S.viewed)]; }
 
   // ---------- style helpers ----------
   seg(on, first) {
@@ -2807,10 +2774,14 @@ class Component extends DcLite {
       ];
     };
     const cells = { display: () => this.faceRack(), sky, timing, device }[room];
-    return cells ? cells().map(([k, val, u, s, state, reason]) => {
+    return cells ? this.rackCells(cells()) : [];
+  }
+  /// The cells of a rack: name, value, unit, the line under it, its state, and what stands there when there is no value.
+  rackCells(list) {
+    return list.map(([k, val, u, s, state, reason]) => {
       const none = state === 'absent' || /^[—\s/]*$/.test(val);
       return none ? { k, v: '—', u: '', s: reason || s, state: 'absent', size: false } : { k, v: val, u, s, state, size: this.fit(val) };
-    }) : [];
+    });
   }
   // How large a readout is written: a number large, a word smaller, so that it fits its cell in every window.
   fit(v) { const n = [...String(v)].length; return /[A-Za-z]{2}/.test(v) ? (n > 11 ? 'long' : 'word') : n > 8 ? 'word' : false; }
@@ -3391,114 +3362,60 @@ class Component extends DcLite {
   }
 
   rvSats() {
-    const st = this.state, S = this.session && this.session.S;
-    const out = {
-      cbHeat: this.cb(st.skyHeatmap), oHeat: () => this.setState({ skyHeatmap: !st.skyHeatmap }, () => this.drawChart('sky')),
-      cbHoriz: this.cb(st.skyHorizon), oHoriz: () => this.setState({ skyHorizon: !st.skyHorizon }, () => this.drawChart('sky')),
-      cbTrails: this.cb(st.skyTrails), oTrails: () => this.setState({ skyTrails: !st.skyTrails }, () => this.drawChart('sky')),
-      cbLabels: this.cb(st.skyLabels), oLabels: () => this.setState({ skyLabels: !st.skyLabels }, () => this.drawChart('sky')),
-      // SPAN drives the trail ribbons AND the heatmap history; dim it when neither layer is on.
-      spanDim: (!st.skyTrails && !st.skyHeatmap) ? 'opacity:.4' : '',
-      ssTrail45: this.seg(st.skyTrailAge === 2700, true), ssTrail1h: this.seg(st.skyTrailAge === 3600, false),
-      ssTrail3h: this.seg(st.skyTrailAge === 10800, false), ssTrail6h: this.seg(st.skyTrailAge === 21600, false),
-      ssTrail12h: this.seg(st.skyTrailAge === 43200, false), ssTrail24h: this.seg(st.skyTrailAge === 86400, false),
-      oTrail45: () => this.setTrailAge(2700), oTrail1h: () => this.setTrailAge(3600),
-      oTrail3h: () => this.setTrailAge(10800), oTrail6h: () => this.setTrailAge(21600),
-      oTrail12h: () => this.setTrailAge(43200), oTrail24h: () => this.setTrailAge(86400),
+    const st = this.state, S = this.session && this.session.S, draw = () => this.drawChart('sky');
+    const flip = (name, key) => ({ k: key, name, on: st[key], set: () => this.setState({ [key]: !st[key] }, draw) });
+    const spans = (on) => [[2700, '45 min'], [3600, '1 h'], [10800, '3 h'], [21600, '6 h'], [43200, '12 h'], [86400, '24 h']].map(([s, name]) => ({ k: s, name, on: st.skyTrailAge === s, off: !on, pick: () => this.setTrailAge(s) }));
+    const at = this.viewNowMs(), place = this.placeShown(), known = !!S && place.lat != null, sees = (v) => (known ? num(v, 1, '°') : '—');
+    const sun = ASTRO.sunPos(at, known ? place.lat : 0, known ? place.lon : 0), moon = ASTRO.moonPos(at, known ? place.lat : 0, known ? place.lon : 0), day = known && ASTRO.sunTimes(at, place.lat, place.lon);
+    const fix = S && S.fix.valid ? S.fix : null, none = !S || (!S.connected && !this._reviewing), sim = this.appMode() === 'simulation' && !this._reviewing;
+    // The next stars to cross the meridian, as the firmware lists them ($PMSTAR). The clock sent the times at star.at.
+    const star = S && S.star, passed = star ? Math.floor(at / 1000) - star.at : 0, two = (n) => String(n).padStart(2, '0');
+    const until = (s) => (s <= 0 ? 'now' : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`);
+    return {
+      skyLayers: [flip('Trails', 'skyTrails'), flip('Heat map', 'skyHeatmap'), flip('Horizon', 'skyHorizon'), flip('Labels', 'skyLabels')],
+      skySpans: spans(st.skyTrails || st.skyHeatmap), trackSpans: spans(st.globeTrails), skyLegend: this.skyLegend(),
+      fFix: none ? 'NO CLOCK' : fixName(S.fix), fFixSt: none ? 'absent' : !fix ? 'warn' : sim ? 'sim' : 'live',
+      fixRows: [entry('Latitude', fix ? this.ll(fix.lat, true) : '—'), entry('Longitude', fix ? this.ll(fix.lon, false) : '—'), entry('Altitude', fix ? num(fix.alt, 1, ' m') : '—')],
+      skyBodies: [['Sun', sun], ['Moon', moon]].map(([k, p]) => ({ k, el: sees(p.el), az: sees(p.az), st: known ? '' : 'absent' })),
+      skyRows: [entry('Sunrise', day ? this.hhmm(day.rise) + ' UTC' : '—'), entry('Sunset', day ? this.hhmm(day.set) + ' UTC' : '—'), entry('Moon phase', `${moon.phaseName}, ${Math.round(moon.illum * 100)} %`)],
+      starShow: !!(star && star.stars.length), starRows: star ? star.stars.map((x) => ({ k: x.name, in: until(x.secToTransit - passed), alt: x.altDeg + '°', dir: x.dir })) : [],
+      // for the rack
+      fHdop: fix ? num(fix.hdop, 2) : '—', fSatsUV: S ? this.satCount().join(' / ') : '—', sPasses: S ? String(S.passes) : '—',
+      sObs: !S ? '—' : S.obsCount > 1000 ? (S.obsCount / 1000).toFixed(1) + 'k' : String(S.obsCount), sPeak: S && S.passes ? num(S.peakEl, 0, '°') : '—', sCover: S ? Math.round(S.bins.size / (36 * 9) * 100) + '%' : '—',
     };
-    if (!S) {
-      Object.assign(out, { fLat: '—', fLon: '—', fAlt: '—', fHdop: '—', fFix: '—', fSatsUV: '—', fGrid: '—', cSunAlt: '—', cSunAz: '—', cMoonAlt: '—', cMoonAz: '—', cMoonPhase: '—', cMoonIllum: '—', cRise: '—', cSet: '—', sStarted: '—', sPasses: '—', sObs: '—', sPeak: '—', sCover: '—', nGps: '·', nGlo: '·', nGal: '·', nBds: '·', starShow: false, starSrc: '', starRows: [], gSrc: '',
-      });
-      return out;
-    }
-    const at = this.viewNowMs();   // the playhead while REVIEWING
-    const place = this.placeShown(), known = place.lat != null;
-    const sun = this.SIM.sunPos(at, S.obs.lat, S.obs.lon), moon = this.SIM.moonPos(at, S.obs.lat, S.obs.lon);
-    const times = known && this.SIM.sunTimes(at, S.obs.lat, S.obs.lon), deg = (v) => (known ? num(v, 1, '°') : '—');
-    const vis = S.sats.filter((x) => x.visible);
-    const cnt = (id) => vis.filter((x) => x.constId === id).length;
-    Object.assign(out, {
-      fLat: S.fix.valid ? this.ll(S.fix.lat, true) : '—',
-      fLon: S.fix.valid ? this.ll(S.fix.lon, false) : '—',
-      fAlt: S.fix.valid ? num(S.fix.alt, 1, ' m') : '—',
-      fHdop: S.fix.valid ? num(S.fix.hdop, 2) : '—',
-      fFix: S.fix.valid ? fixName(S.fix) : (S.connected ? 'NO FIX' : 'NO DEVICE'),
-      fSatsUV: this.satCount().join(' / '),
-      fGrid: !known ? '—' : ASTRO.maidenhead(place.lat, place.lon),
-      cSunAlt: deg(sun.el), cSunAz: deg(sun.az), cMoonAlt: deg(moon.el), cMoonAz: deg(moon.az),
-      cMoonPhase: moon.phaseName, cMoonIllum: Math.round(moon.illum * 100) + '%',
-      cRise: times ? this.hhmm(times.rise) + ' UTC' : '—',
-      cSet: times ? this.hhmm(times.set) + ' UTC' : '—',
-      sStarted: S.t0 ? new Date(S.t0 * 1000).toISOString().slice(11, 19) + ' UTC' : '—',
-      sPasses: String(S.passes),
-      sObs: S.obsCount > 1000 ? (S.obsCount / 1000).toFixed(1) + 'k' : String(S.obsCount),
-      sPeak: S.passes ? num(S.peakEl, 0, '°') : '—',
-      sCover: Math.round(S.bins.size / (36 * 9) * 100) + '%',
-      nGps: String(cnt('G')), nGlo: String(cnt('R')), nGal: String(cnt('E')), nBds: String(cnt('C')),
-    });
-    // NEXT TRANSITS: the firmware's own list ($PMSTAR), and whose it is: a clock's, a recording's or the simulated clock's.
-    const star = S.star, gSrc = this._reviewing ? 'RECORDED' : S.real ? 'DEVICE' : this.appMode() === 'simulation' ? 'SIMULATED' : '', starSrc = S.real || star ? gSrc : '';
-    const nowS = Math.floor(this.viewNowMs() / 1000);
-    // Countdown formats: mm:ss under an hour, h:mm above (transit lists span hours).
-    const eta = (s) => {
-      s = Math.max(0, s);   // 0 = transiting now; holds there until the next $PMSTAR
-      return s >= 3600
-        ? Math.floor(s / 3600) + ':' + String(Math.floor((s % 3600) / 60)).padStart(2, '0')
-        : String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
-    };
-    Object.assign(out, {
-      starShow: !!(star && star.stars.length),
-      starSrc, gSrc,
-      starRows: star ? star.stars.map((x) => ({
-        name: x.name,
-        // sec_to_transit was true at receive time (star.at) — age it against the
-        // wall clock so the countdown ticks between sparse $PMSTAR emissions.
-        eta: eta(x.secToTransit - (nowS - star.at)),
-        alt: x.altDeg + '°',
-        dir: x.dir,
-      })) : [],
-    });
-    return out;
+  }
+  /// How to read the sky plot, how far back its tracks go when that is less than the span, and where the horizon comes from.
+  skyLegend() {
+    const st = this.state, says = ['North is up. The rings are 30° and 60° high. Size: signal strength. Filled: used in the fix.'];
+    if (!this.session || st.section !== 'satellites') return says[0];
+    const { short } = this.skyHistory();
+    if (short != null && (st.skyTrails || st.skyHeatmap)) says.push(`The ${st.skyTrails ? 'trails reach' : 'heat map reaches'} back ${reach(short)}.`);
+    if (st.skyHorizon) says.push(this.horizonOf().note);
+    return says.join(' ');
   }
 
   rvSignal() {
-    const st = this.state, S = this.session && this.session.S;
+    const st = this.state, S = this.session && this.session.S, sats = S ? S.sats.filter((x) => x.visible).sort((a, b) => (b.cn0 ?? 0) - (a.cn0 ?? 0)) : [];
     return {
-      cbMedian: this.cb(st.sigMedian), oMedian: () => this.setState({ sigMedian: !st.sigMedian }, () => this.drawChart('cn0elev')),
-      ssFilAll: this.seg(st.sigFilter === 'all', true), ssFilG: this.seg(st.sigFilter === 'G', false), ssFilR: this.seg(st.sigFilter === 'R', false), ssFilE: this.seg(st.sigFilter === 'E', false), ssFilC: this.seg(st.sigFilter === 'C', false),
-      oFilAll: () => this.setState({ sigFilter: 'all' }, () => this.drawChart('cn0time')),
-      oFilG: () => this.setState({ sigFilter: 'G' }, () => this.drawChart('cn0time')),
-      oFilR: () => this.setState({ sigFilter: 'R' }, () => this.drawChart('cn0time')),
-      oFilE: () => this.setState({ sigFilter: 'E' }, () => this.drawChart('cn0time')),
-      oFilC: () => this.setState({ sigFilter: 'C' }, () => this.drawChart('cn0time')),
-      // The strongest first; those without a signal last, with a dash.
-      barRows: !S ? [] : S.sats.filter((x) => x.visible).sort((a, b) => (b.cn0 ?? 0) - (a.cn0 ?? 0)).map((x) => ({
-        key: x.key, color: 'var(--' + x.tok + ')',
-        w: x.cn0 == null ? '0%' : Math.min(100, x.cn0 / 55 * 100).toFixed(1) + '%',
-        val: num(x.cn0), el: num(x.el, 0, '°'),                       // whole dB-Hz and degrees, as the receiver gives them
-        dim: x.used === false ? '0.45' : '1',
-        valColor: x.used === false ? 'var(--txt)' : 'var(--txt-hi)',   // DIM = UNUSED: used values read brightest
-      })),
+      sigMedian: st.sigMedian, onMedian: () => this.setState({ sigMedian: !st.sigMedian }, () => this.drawChart('cn0elev')),
+      sigSystems: [['all', 'All'], ['G', 'GPS'], ['R', 'GLO'], ['E', 'GAL'], ['C', 'BDS']].map(([k, name]) => ({ k, name, on: st.sigFilter === k, pick: () => this.setState({ sigFilter: k }, () => this.drawChart('cn0time')) })),
+      // The strongest first, in whole dB-Hz and degrees, as the receiver gives them. Those without a signal last, with a dash.
+      barRows: sats.map((x) => ({ k: x.key, tok: x.tok, cn0: x.cn0 ?? 0, hollow: x.used === false, says: x.used === false ? 'not used' : '', val: num(x.cn0), st: x.cn0 == null ? 'absent' : '', el: num(x.el, 0, '°') })),
+      barsOn: sats.length > 0, barsNone: !sats.length,
     };
   }
 
   rvPosition() {
-    const st = this.state, P = this._pos || { cep: null, drms: null, sigE: null, sigN: null, me: 0, mn: 0, n: 0 };
-    const S = this.session && this.session.S;
-    const mlat = S ? S.obs.lat + P.mn / 111320 : 0;
-    const mlon = S ? S.obs.lon + P.me / (111320 * Math.cos((S.obs.lat || 0) * Math.PI / 180)) : 0;
+    const st = this.state, S = this.session && this.session.S, P = this._pos || { cep: null, drms: null, sigE: null, sigN: null, me: 0, mn: 0, n: 0 }, any = !!S && P.n > 0, unit = (v) => (v == null ? '' : 'm');
     return {
-      pCep: num(P.cep, 2, ' m'), pDrms: num(P.drms, 2, ' m'), pSigE: num(P.sigE, 2, ' m'), pSigN: num(P.sigN, 2, ' m'),
-      pMeanLat: S && P.n ? this.ll(mlat, true) : '—',
-      pMeanLon: S && P.n ? this.ll(mlon, false) : '—',
-      pN: String(P.n),
-      ssPwin15: this.seg(st.posWindow === 900, true), ssPwin30: this.seg(st.posWindow === 1800, false), ssPwin1h: this.seg(st.posWindow === 3600, false),
-      ssPwin6h: this.seg(st.posWindow === 21600, false), ssPwin24h: this.seg(st.posWindow === 86400, false),
-      oPwin15: () => this.setPosWindow(900), oPwin30: () => this.setPosWindow(1800), oPwin1h: () => this.setPosWindow(3600),
-      // Past the hour the live buffers hold, the window reads pccd's recorder (histSeries) — a connected
-      // clock's C/N0 and position reach back through the night, whether or not a tab was open.
-      oPwin6h: () => this.setPosWindow(21600), oPwin24h: () => this.setPosWindow(86400),
-      ttffLabel: num(S && S.ttff, 0, ' s'),
+      // Past the hour that the page holds, a window reads pccd's recordings (histSeries).
+      posWindows: [[900, '15 min'], [1800, '30 min'], [3600, '1 h'], [21600, '6 h'], [86400, '24 h']].map(([s, name]) => ({ k: s, name, on: st.posWindow === s, pick: () => this.setPosWindow(s) })),
+      pN: !P.n ? '' : P.n === 1 ? '1 FIX' : P.n + ' FIXES', pCep: num(P.cep, 2), pCepU: unit(P.cep), pDrms: num(P.drms, 2), pDrmsU: unit(P.drms),
+      posRows: [
+        entry('East, 1 σ', num(P.sigE, 2, ' m')), entry('North, 1 σ', num(P.sigN, 2, ' m')),
+        entry('Mean latitude', any ? this.ll(S.obs.lat + P.mn / 111320, true) : '—'), entry('Mean longitude', any ? this.ll(S.obs.lon + P.me / (111320 * Math.cos(S.obs.lat * Math.PI / 180)), false) : '—'),
+        entry('First fix after connecting', num(S && S.ttff, 0, ' s')),
+      ],
     };
   }
 
@@ -3571,28 +3488,15 @@ class Component extends DcLite {
   copyName(what, name = 'Copy') { const c = this.state.copied; return c && c.what === what ? c.said : name; }
 
   rvGlobe() {
-    const st = this.state, S = this.session && this.session.S;
-    const sun = S ? this.SIM.sunPos(this.viewNowMs(), S.obs.lat, S.obs.lon) : null;
+    const st = this.state, flat = st.groundProj === 'flat', at = this.viewNowMs(), draw = () => this.drawGround();
+    const flip = (name, key, off = false) => ({ k: key, name, on: st[key], off, set: () => this.setState({ [key]: !st[key] }, draw) });
+    const over = (name, { subLat, subLon }) => `${name} over ${num(Math.abs(subLat), 1)}° ${subLat < 0 ? 'S' : 'N'}, ${num(Math.abs(subLon), 1)}° ${subLon < 0 ? 'W' : 'E'}`;
     return {
-      cbGTerm: this.cb(st.globeTerm), oGTerm: () => this.setState({ globeTerm: !st.globeTerm }, () => this.drawGround()),
-      cbGTrails: this.cb(st.globeTrails), oGTrails: () => this.setState({ globeTrails: !st.globeTrails }, () => this.drawGround()),
-      cbGLabels: this.cb(st.globeLabels), oGLabels: () => this.setState({ globeLabels: !st.globeLabels }, () => this.drawGround()),
-      cbGGrat: this.cb(st.globeGrat), oGGrat: () => this.setState({ globeGrat: !st.globeGrat }, () => this.drawGround()),
-      gtGlobeOn: st.groundProj !== 'flat', gtFlatOn: st.groundProj === 'flat',
-      ssProjGlobe: this.seg(st.groundProj !== 'flat', true), ssProjFlat: this.seg(st.groundProj === 'flat', false),
-      onProjGlobe: () => this.setState({ groundProj: 'globe' }, () => this.drawGround()),
-      onProjFlat: () => this.setState({ groundProj: 'flat' }, () => this.drawGround()),
-      // MAP's own toggles — independent state, and they redraw the MAP (the visible surface), not
-      // the off-screen globe the shared handlers used to repaint a beat late.
-      cbGRot: this.cb(st.globeRotate), oGRot: () => this.setState({ globeRotate: !st.globeRotate }),
-      cbGClock: this.cb(st.globeClock), oGClock: () => this.setState({ globeClock: !st.globeClock }),
-      globeClockOn: st.globeClock,
-      gSub: sun ? sun.subLat.toFixed(1) + '° / ' + sun.subLon.toFixed(1) + '°' : '—',
-      gVis: S ? inViewBySystem(S.sats, ' · ') : '—',
-      gClock: new Date(this.viewNowMs()).toISOString().slice(11, 19) + ' UTC',   // the playhead while REVIEWING
-      // (used to promise "production uses photographic earth" — a leftover from the macOS-app port
-      // plan. This IS production; the cartographic render is the design, so say only what's true.)
-      landNote: this.landTried && !this.land ? 'NO COASTLINE DATA · GRATICULE ONLY' : 'VECTOR COASTLINES + GRATICULE',
+      gtGlobeOn: !flat, gtFlatOn: flat,
+      groundViews: [['globe', 'Globe'], ['flat', 'Flat']].map(([k, name]) => ({ k, name, on: (k === 'flat') === flat, pick: () => this.setState({ groundProj: k }, draw) })),
+      groundLayers: [flip('Day and night', 'globeTerm'), flip('Trails', 'globeTrails'), flip('Labels', 'globeLabels'), flip('Grid lines', 'globeGrat'), flip('Time', 'globeClock'), flip('Rotate', 'globeRotate', flat)],
+      groundKeys: [['gps', 'GPS'], ['glo', 'GLO'], ['gal', 'GAL'], ['bds', 'BDS'], ['lock', 'Observer'], ['acq', over('Sun', ASTRO.sunPos(at, 0, 0))], ['moon', over('Moon', ASTRO.moonPos(at, 0, 0))]].map(([k, name]) => ({ k, name })),
+      groundLegend: `Each dot is the place on the ground under a satellite, and its trail is the way it came.${flat ? '' : ' Drag the globe to turn it.'}${this.landTried && !this.land ? ' The coastline could not be loaded.' : ''}`,
     };
   }
 
@@ -4047,7 +3951,7 @@ class Component extends DcLite {
   rvArchive() {
     const hi = this.state.bridgeInfo && this.state.bridgeInfo.history, range = this.state.archRange || '24h';
     const lg = !hi && this._archLog, logOn = !!(lg && lg.days > 0), tl = this.telemetryLog;      // archLog is null until the log was read once
-    const days = (n) => n + (n === 1 ? ' day' : ' days'), size = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+    const days = (n) => many(n, 'day');
     const keeps = !tl || !tl.retention ? '' : tl.retention >= 3650 * 86400 ? ' It keeps all of them.' : ` It keeps ${days(Math.round(tl.retention / 86400))}.`;
     const reading = this._arch && this._arch.src === (hi ? 'pccd' : 'browser') ? '' : ' Reading…';
     // The recordings are of the real clock, so a simulation does not show them.
@@ -4059,7 +3963,7 @@ class Component extends DcLite {
       archTimNote: hi ? 'Above: offset of this computer, as chrony gets it. Band: least and most.' : 'One mean for each minute.',
       archAbsentMsg: sim ? 'The recordings are of the real clock. End the simulation to see them.'
         : tl && tl.enabled ? 'No recording yet. Connect the clock to start the browser log.' : 'Nothing records. Turn on the browser log in EXPORT, or connect through pccd.',
-      archCaption: (hi ? `pccd has ${days(hi.days)}${hi.bytes ? ', ' + size(hi.bytes) : ''}${hi.from ? ', since ' + hi.from : ''}.${hi.retain ? ` It keeps ${days(hi.retain)}.` : ''}`
+      archCaption: (hi ? `pccd has ${days(hi.days)}${hi.bytes ? ', ' + this.fmtBytes(hi.bytes) : ''}${hi.from ? ', since ' + hi.from : ''}.${hi.retain ? ` It keeps ${days(hi.retain)}.` : ''}`
         : logOn ? `The browser log has ${days(lg.days)}${lg.since ? ', since ' + lg.since : ''}.${keeps}` : '') + (hi || logOn ? reading : ''),
       archRanges: [['6h', '6 h'], ['24h', '24 h'], ['7d', '7 d'], ['30d', '30 d'], ['all', 'All']].map(([k, name]) => ({ k, name, on: k === range, pick: () => this.setArchRange(k) })),
     };
@@ -4268,47 +4172,45 @@ class Component extends DcLite {
   }
 
   rvExport() {
-    const S = this.session && this.session.S;
-    const fx = S ? S.posHist.length : 0;
-    const rx = S ? S.nmeaLog.filter((l) => l.dir === 'rx' && l.text[0] === '$').length : 0;
+    const S = this.session && this.session.S, had = !!(S && (S.source || this._reviewing)), fixes = had ? S.posHist.length : 0, lines = had ? S.nmeaLog.filter((l) => l.dir === 'rx' && l.text[0] === '$').length : 0;
+    let way = 0; if (had) for (const t of S.trails.values()) way += t.length;
     // One source in each file, and its name says which: pcc-clock, pcc-simulation or pcc-recording.
-    const dl = (end, type, make) => () => this.session && this.dl('pcc-' + (this._reviewing ? 'recording' : S.source || 'session') + end, type, this.session[make]());
+    const file = (name, says, size, n, end, type, make) => ({ k: name, name, says, size, off: !n, label: `Download ${name} of this session`, save: () => this.dl('pcc-' + (this._reviewing ? 'recording' : S.source) + end, type, this.session[make]()) });
     return {
-      eStarted: S && S.t0 ? new Date(S.t0 * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' UTC' : '—',
-      eDur: S && S.t0 ? this.fmtDur(this.viewNowMs() / 1000 - S.t0) : '—',
-      eFixes: String(S && S.t0 ? S.posHist.filter((p) => p.t >= S.t0).length : 0),       // the files can begin before the session
-      eObs: S ? String(S.obsCount) : '0',
-      eLines: rx + ' (RING BUFFER 420)',
-      ePps: S ? String(S.pps.list.length) : '0',
-      eCsvN: fx + ' ROWS · ≈' + Math.max(1, Math.round(fx * 0.1)) + ' KB',
-      eGpxN: Math.ceil(fx / 5) + ' TRKPTS',
-      eNmeaN: rx + ' SENTENCES',
-      eSatN: (() => {
-        if (!S) return '0 PTS';
-        let pts = 0; for (const tr of S.trails.values()) pts += tr.length;
-        return pts + ' PTS · ' + S.trails.size + ' SATS';
-      })(),
-      onDlCsv: dl('.csv', 'text/csv', 'toCSV'),
-      onDlJson: dl('.json', 'application/json', 'toJSON'),
-      onDlGpx: dl('.gpx', 'application/gpx+xml', 'toGPX'),
-      onDlNmea: dl('.nmea', 'text/plain', 'toNMEA'),
-      onDlSat: dl('-sats.csv', 'text/csv', 'toSatCSV'),
-      // RECORDER — one record of the clock: pccd's when its recorder runs, else this browser's.
-      ...this.rvRecorder(),
-      // Rewind / scrub: the playhead's moment, replayed from the recorder's stream.
-      ...(() => { const r = this.reviewReadout(); return {
-        rvTime: r.time, rvSrc: r.src, rvPos: r.disconnected ? 'CLOCK DISCONNECTED' : r.loading ? 'LOADING…' : r.pos, rvFix: r.disconnected ? '—' : r.fix,
-        rvSats: r.disconnected ? '—' : r.sats, rvTemp: r.disconnected ? '—' : r.temp, rvSkew: r.disconnected ? '—' : r.skew,
-        rvHasData: r.has, rvNoData: !r.has, rvPlayLabel: r.playing ? '❚❚ PAUSE' : '▶ PLAY',
-      }; })(),
+      sesItems: [
+        file('POSITION CSV', 'Place, height, DOP and type of each fix', fixes ? `${many(fixes, 'row')}, ${Math.max(1, Math.round(fixes * 0.1))} KB` : '', fixes, '.csv', 'text/csv', 'toCSV'),
+        file('SESSION JSON', 'Place, satellites and pulses, for a program', '', had, '.json', 'application/json', 'toJSON'),
+        file('TRACK GPX', 'One point every 5 s, for a map', fixes ? many(Math.ceil(fixes / 5), 'point') : '', fixes, '.gpx', 'application/gpx+xml', 'toGPX'),
+        file('SATELLITES CSV', 'Where each satellite was, and its signal, every 30 s', way ? many(way, 'point') : '', way, '-sats.csv', 'text/csv', 'toSatCSV'),
+        file('NMEA', 'The last lines, as received', lines ? many(lines, 'line') : '', lines, '.nmea', 'text/plain', 'toNMEA'),
+      ],
+      sesNote: !had ? 'No session yet. Connect the clock, or start a simulation.'
+        : (S.t0 ? `This session began ${new Date(S.t0 * 1000).toISOString().slice(0, 19).replace('T', ' ')} UTC.` : 'This session has ended.') + ' The page keeps it until it is closed.',
+      ...this.rvRecorder(), ...this.rvRewind(),
+    };
+  }
+  /// REWIND: a moment of the recording, and what the clock said then.
+  rvRewind() {
+    const R = this._review, P = this._replay, F = P && P.frame, off = !R, moment = R ? new Date(R.playT * 1000).toISOString() : '', reading = !!R && (!F || P.t == null || (P.loading && Math.abs(P.t - R.playT) > 2));
+    const there = !!R && !reading && P.live, why = off ? 'NO RECORDING' : reading ? 'READING' : 'NO CLOCK THEN', fix = there && F.fix.valid && F.fix, pulse = there && F.pps.list.at(-1);
+    return {
+      rvRack: this.rackCells([
+        ['Moment', moment.slice(11, 19), '', off ? '' : moment.slice(0, 10) + ' UTC', '', why],
+        ['Position', fix ? this.ll(fix.lat, true) : '', '', fix ? this.ll(fix.lon, false) : '', '', there ? 'NO FIX' : why],
+        ['Fix', fix ? fixKind(fix) : '', '', fix && fix.hdop != null ? 'HDOP ' + num(fix.hdop, 2) : '', '', there ? 'NO FIX' : why],
+        ['Satellites', there ? this.satCount(F).join(' / ') : '', '', 'USED / IN VIEW', '', there ? 'NOT GIVEN' : why],
+        ['Die temp', pulse ? num(F.pps.temp) : '', '°C', 'SENSOR IN THE CHIP', '', there ? 'NO PULSE YET' : why],
+        ['Pulse phase', pulse ? num(pulse.us, 2) : '', 'µs', 'FROM THE SECOND', '', there ? 'NO PULSE YET' : why],
+      ]),
+      rvOff: off, rvPlay: this._reviewPlaying ? 'Pause' : 'Play', reviewing: !!this._reviewing, rvTime: off ? 'No recording' : moment.slice(0, 19).replace('T', ' ') + ' UTC', rvAt: R ? Math.round(1000 * (R.playT - R.tMin) / (R.tMax - R.tMin)) : 0,
+      rvNote: off ? (this._rvBusy ? 'Reading the recording.' : 'Nothing is recorded yet. Connect the clock.') : 'Drag to a moment, or move with the arrow keys. Play is 120 times as fast as the clock. Green: the clock was there.',
       onReviewPlayPause: () => { this._reviewPlaying ? this.reviewPause() : this.reviewPlay(); },
-      onReviewReload: () => this.openReview(),
-      // Drive the whole app (Sky / Signal / Position / Timing + the face) from the playhead.
-      reviewDriveLabel: this._reviewing ? '● REVIEWING · EXIT TO LIVE' : 'DRIVE ROOMS FROM SCRUB →',
-      reviewDriveStyle: this._reviewing
-        ? 'font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:#fff;background:var(--beta,#f5b53d);border:1px solid var(--beta,#f5b53d);border-radius:5px;padding:7px 15px;cursor:pointer'
-        : 'font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--face-led,#ff4530);background:transparent;border:1px solid var(--face-led,#ff4530);border-radius:5px;padding:7px 15px;cursor:pointer',
       onReviewDrive: () => { this._reviewing ? this.exitReview() : this.enterReview(); },
+      onRvKey: (e) => {
+        const by = { ArrowLeft: -60, ArrowDown: -60, ArrowRight: 60, ArrowUp: 60, PageDown: -3600, PageUp: 3600, Home: -Infinity, End: Infinity }[e.key];
+        if (!R || by == null) return;
+        e.preventDefault(); this.reviewPause(); this.reviewSeek(R.playT + by);
+      },
     };
   }
   // ---------- RECORDER: one record of the clock -----------------------------------------------------
@@ -4332,19 +4234,11 @@ class Component extends DcLite {
   }
   openRecorder() {
     if (this.state.section !== 'export') this.go('export');
-    else { this.refreshTelStats(); this.openReview(); }
     setTimeout(() => { const el = document.querySelector('[data-recorder]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start', behavior: this.reduced ? 'auto' : 'smooth' }); }, 60);
   }
   fmtBytes(n) {
-    if (!(n > 0)) return '0 KB';
-    if (n >= 1e9) return (n / 1e9).toFixed(1) + ' GB';
-    if (n >= 1e6) return Math.round(n / 1e6) + ' MB';
-    return Math.max(1, Math.round(n / 1e3)) + ' KB';
-  }
-  fmtDepth(sec) {   // "40 MIN" under an hour, "18 H" under a day, "3.2 D" above
-    if (!(sec > 0)) return '0 MIN';
-    if (sec < 3600) return Math.max(1, Math.round(sec / 60)) + ' MIN';
-    return sec < 86400 ? (sec / 3600).toFixed(sec < 36000 ? 1 : 0).replace(/\.0$/, '') + ' H' : (sec / 86400).toFixed(1) + ' D';
+    const [v, unit] = n >= 1e9 ? [n / 1e9, ' GB'] : n >= 1e6 ? [n / 1e6, ' MB'] : [(n || 0) / 1e3, ' KB'];
+    return (v < 10 ? +v.toFixed(1) : Math.round(v)) + unit;
   }
   // Download a pccd /history export straight to disk (an hour of stream is MBs, 30 days GBs: no Blob).
   pccdDownload(q) {
@@ -4355,59 +4249,43 @@ class Component extends DcLite {
     document.body.appendChild(a); a.click(); a.remove();
   }
   rvRecorder() {
-    const r = this.recorderState(), bi = this.state.bridgeInfo, hi = bi && bi.history, tl = this.telemetryLog;
-    const s = this._telStats, ps = tl && tl.persistence;
-    const now = Math.floor(Date.now() / 1000);
-    const out = { recPccd: r.kind === 'pccd', recBrowser: r.kind === 'browser', recStat: r.lamp, recStatState: r.on ? 'live' : 'absent' };
-    if (r.kind === 'pccd') {
-      const st = hi.stream;
-      const stFrom = st && Date.parse(st.from + ':00:00Z') / 1000;
-      const sumFrom = Date.parse(hi.from + 'T00:00:00Z') / 1000;
-      Object.assign(out, {
-        recSource: 'pccd ' + (bi.version || '?') + ' · ' + (bi.device || '—'),
-        recStream: st ? this.fmtDepth(st.hours * 3600) + ' OF ' + st.retain + ' D · ' + this.fmtBytes(st.bytes) : 'NONE · UPDATE pccd TO 0.10',
-        recSummary: (hi.days || 0) + ' D OF ' + hi.retain + ' D · ' + this.fmtBytes(hi.bytes),
-        recKeep: (st ? 'STREAM ' + st.retain + ' D · ' : '') + 'SUMMARY ' + hi.retain + ' D · SET IN pccd',
-        recHasStream: !!st,
-        onRecNmea: () => st && this.pccdDownload('series=stream&format=nmea&from=' + stFrom + '&to=' + now),
-        onRecCsv: () => this.pccdDownload('series=timing&format=csv&from=' + sumFrom + '&to=' + now),
-        onRecStable32: () => this.pccdDownload('series=phase&format=stable32&from=' + sumFrom + '&to=' + now),
-        onRecChrony: () => this.pccdDownload('series=timing&format=chrony&from=' + sumFrom + '&to=' + now),
-      });
-    } else {
-      const si = s && s.stream, span = si ? (si.to - si.from) / 1000 : 0;
-      Object.assign(out, {
-        recSource: 'BROWSER · INDEXEDDB' + (s && s.bytes ? ' · ' + this.fmtBytes(s.bytes) : '') + (ps === 'persistent' ? ' · PERSISTENT' : ps === 'evictable' ? ' · MAY BE EVICTED' : ''),
-        recStream: si ? this.fmtDepth(span) + ' OF 24 H' : 'EMPTY',
-        recSummary: s && s.days ? s.days + ' D OF ' + Math.round((tl ? tl.retention : 31536000) / 86400) + ' D' : 'EMPTY',
-        recHasStream: !!si,
-        cbTelLog: this.cb(!!(tl && tl.enabled)),
-        onTelLog: () => { if (!tl) return; tl.setEnabled(!tl.enabled); this.setState({}); },
-        telRetVal: String(tl ? tl.retention : 31536000),
-        onTelRet: (e) => { if (tl) tl.setRetention(+e.target.value).then(() => this.refreshTelStats()); },
-        onRecNmeaBrowser: async () => { if (tl) this.dlBlob('pcc-stream-' + new Date().toISOString().slice(0, 13) + '.nmea', await tl.nmeaBlob()); },
-        onRecCsvBrowser: () => this.exportMinuteCsv(),
-        onTelClear: () => {
-          if (!tl) return;
-          if (!confirm('Delete the browser log? The stream and the summaries are erased.')) return;
-          tl.clear().then(() => {
-            // Drop the scrub model + the replay straight away, and repaint the (now empty) timeline.
-            if (this._reviewing) this.exitReview();
-            if (this._replay && this._replay.kind === 'browser') this._replay = null;
-            this._review = null;
-            this.reviewPause();
-            this.renderReview();
-            if (this._arch && this._arch.src === 'browser') this._arch = null;   // the archive read the same log
-            this._archLog = null;
-            return this.refreshTelStats();
-          });
-        },
-      });
+    const r = this.recorderState(), bi = this.state.bridgeInfo, hi = bi && bi.history, tl = this.telemetryLog, now = Math.floor(Date.now() / 1000), pccd = r.kind === 'pccd';
+    const sim = this.appMode() === 'simulation' && !this._reviewing;                        // the recordings are of the real clock
+    const file = (name, says, size, off, save) => ({ k: name, name, says, size, off: !!off, save, label: `Download ${name} of the recording` });
+    const out = { recStat: r.lamp, recStatSt: r.on ? 'live' : 'absent', recOn: !sim, recSim: sim, recBrowser: !sim && !pccd };
+    if (pccd) {
+      const st = hi.stream, day = (d, hour) => Date.parse(d + hour + ':00:00Z') / 1000, whole = `&from=${day(hi.from, 'T00')}&to=${now}`;
+      return { ...out,
+        recRows: [entry('Source', 'pccd ' + (bi.version || '')), entry('Every line', st ? `${reach(st.hours * 3600)} of ${st.retain} days, ${this.fmtBytes(st.bytes)}` : '—'), entry('Summary', `${hi.days || 0} of ${hi.retain} days, ${this.fmtBytes(hi.bytes)}`)],
+        recItems: [
+          file('NMEA', 'Every line of the clock, as received', st ? this.fmtBytes(st.bytes) : '', !st, () => this.pccdDownload(`series=stream&format=nmea&from=${day(st.from, '')}&to=${now}`)),
+          file('TIMING CSV', 'Offset, jitter, drift and temperature', '', false, () => this.pccdDownload('series=timing&format=csv' + whole)),
+          file('STABLE32', 'Frequency of the main crystal, each second', '', false, () => this.pccdDownload('series=phase&format=stable32' + whole)),
+          file('CHRONY', 'As in refclocks.log of chrony', '', false, () => this.pccdDownload('series=timing&format=chrony' + whole)),
+        ] };
     }
-    out.onRecReview = () => { if (!this._review) { this.openRecorder(); return; } this._reviewing ? this.exitReview() : this.enterReview(); };
-    out.recReviewLabel = this._reviewing ? 'REVIEWING' : 'REVIEW';
-    out.recReviewOn = this._reviewing ? 'true' : 'false';
-    return out;
+    const s = this._telStats, si = s && s.stream, kept = tl ? tl.retention : 31536000, ps = tl && tl.persistence;
+    return { ...out,
+      recRows: [entry('Source', 'This browser' + (s && s.bytes ? ', ' + this.fmtBytes(s.bytes) : '')), entry('Every line', si ? reach((si.to - si.from) / 1000) + ' of 24 h' : '—'), entry('Summary', s && s.days ? (kept < 3650 * 86400 ? `${s.days} of ${many(Math.round(kept / 86400), 'day')}` : many(s.days, 'day')) : '—')],
+      recItems: [
+        file('NMEA', 'Every line of the last 24 h, as received', '', !si, async () => this.dlBlob('pcc-stream-' + new Date().toISOString().slice(0, 13) + '.nmea', await tl.nmeaBlob())),
+        file('SUMMARY CSV', 'One row for each minute', '', !(s && s.days), () => this.exportMinuteCsv()),
+      ],
+      recNote: ps === 'evictable' ? 'The browser can delete this log when the disk is full.' : '', recNoteOn: ps === 'evictable',
+      telOn: !!(tl && tl.enabled), onTelLog: () => { if (tl) { tl.setEnabled(!tl.enabled); this.setState({}); } },
+      telRetVal: String(kept), onTelRet: (e) => { if (tl) tl.setRetention(+e.target.value).then(() => this.refreshTelStats()); },
+      telClearOff: !(s && (si || s.days)),
+      onTelClear: () => {
+        if (!tl || !confirm('Delete the browser log? The stream and the summaries are erased.')) return;
+        tl.clear().then(() => {
+          if (this._reviewing) this.exitReview();
+          if (this._replay && this._replay.kind === 'browser') this._replay = null;
+          if (this._arch && this._arch.src === 'browser') this._arch = null;   // ARCHIVE reads the same log
+          this._review = null; this._archLog = null; this._rvRead = null;
+          this.reviewPause(); this.renderReview();
+        });
+      },
+    };
   }
   dlBlob(name, blob) {
     const a = document.createElement('a');
@@ -4420,7 +4298,7 @@ class Component extends DcLite {
   async exportMinuteCsv() {
     const tl = this.telemetryLog; if (!tl) return;
     const rows = await tl.minuteRange(0, Math.floor(Date.now() / 1000));
-    if (!rows.length) { alert('No summary rows yet.'); return; }
+    if (!rows.length) return;
     const f = (v, d) => (v == null || !Number.isFinite(v) ? '' : v.toFixed(d));
     const head = 't,lat,lon,hdop,sats,cn0,temp_min,temp_max,ppm_min,ppm_max,fix_pct\n';
     const body = rows.map((r) => [r.m, f(r.lat, 6), f(r.lon, 6), f(r.hdop, 2), f(r.sats, 1), f(r.cn0, 1), f(r.tempMin, 1), f(r.tempMax, 1), f(r.ppmMin, 3), f(r.ppmMax, 3), f(r.fixPct * 100, 0)].join(',')).join('\n');
@@ -4500,10 +4378,19 @@ class Component extends DcLite {
     this._replay = new StreamReplay({ kind, fetchText, baseObs: { lat: base.lat, lon: base.lon } });
     this._replay.onFrame = (t) => this.onReplayFrame(t);
   }
+  /// EXPORT shows the recording as it is now. It is read again each minute, and at once when it is another one, but not
+  /// while the rooms are in REVIEW or the playhead runs. In a simulation it is not read: it is of the real clock.
+  readRecorder() {
+    const kind = this.reviewSource(), was = this._rvRead;
+    if (this._reviewing || this._reviewPlaying || this.appMode() === 'simulation' || (was && was.kind === kind && Date.now() - was.at < 60000)) return;
+    this._rvRead = { kind, at: Date.now() };
+    this.refreshTelStats(); this.openReview();
+  }
   async openReview() {
     const kind = this.reviewSource();
-    if (!kind) return;
-    const seq = this._rvSeq = (this._rvSeq || 0) + 1;    // a later open (RELOAD, a second mount) wins
+    if (!kind || (this.appMode() === 'simulation' && !this._reviewing)) return;
+    this._rvBusy = true;
+    const seq = this._rvSeq = (this._rvSeq || 0) + 1;    // the last one to begin wins
     try {
       const m = kind === 'pccd' ? await this.reviewModelPccd() : await this.reviewModelBrowser();
       if (seq !== this._rvSeq) return;
@@ -4517,27 +4404,19 @@ class Component extends DcLite {
         this.reviewPause(); this.renderReview();
         return;
       }
-      const R = prepReview(m);
-      // A reload (or a return to EXPORT) keeps the playhead where it was, if the new span still holds it.
-      const old = this._review;
-      if (old && old.source === R.source && old.playT >= R.tMin && old.playT <= R.tMax) R.playT = old.playT;
+      const R = prepReview(m), old = this._review;
+      // A moment that you chose stays. The end stays the end.
+      if (old && old.source === R.source && old.playT < old.tMax && old.playT >= R.tMin) R.playT = old.playT;
       this._review = R;
       if (!this._replay) this.newReplay(kind);
       this.reviewPause();
       this.renderReview();
       this.reviewSeek(R.playT);
     } catch (e) { console.warn('openReview failed', e); }
+    finally { if (seq === this._rvSeq) this._rvBusy = false; }
+    this.setState({});
   }
-  renderReview() {
-    const cv = this.els.reviewCanvas, R = this._review;
-    if (cv) {
-      if (R) { try { drawReview(cv, R); } catch (e) { /* canvas not laid out yet */ } }
-      // No model (e.g. the log was just cleared) — wipe the timeline so it doesn't keep stale pixels
-      // until the next navigation reloads openReview(). Match the canvas backing size, not CSS px.
-      else { try { const g = cv.getContext('2d'); if (g) g.clearRect(0, 0, cv.width, cv.height); } catch (e) {} }
-    }
-    this.setState({});   // refresh the readout below the timeline
-  }
+  renderReview() { this.drawChart('reviewCanvas'); this.setState({}); }
   // Move the playhead; the replay follows (latest seek wins) and repaints when its frame lands.
   reviewSeek(t) {
     const R = this._review;
@@ -4574,26 +4453,6 @@ class Component extends DcLite {
     const r = cv.getBoundingClientRect();
     this.reviewPause();
     this.reviewSeek(tAtX(this._review, e.clientX - r.left));
-  }
-  // The scrub read-out: the replayed frame at the playhead.
-  reviewReadout() {
-    const off = { time: '—', pos: '—', fix: '—', sats: '—', temp: '—', skew: '—', src: '', has: false, playing: false };
-    const R = this._review; if (!R) return off;
-    const P = this._replay, F = P && P.frame;
-    const base = { ...off, has: true, playing: !!this._reviewPlaying,
-      time: new Date(R.playT * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' UTC',
-      src: R.source === 'pccd' ? 'pccd STREAM' : 'BROWSER LOG' };
-    if (!F || P.t == null) return { ...base, loading: true };
-    if (!P.live) return { ...base, disconnected: true };
-    const f = F.fix, p = F.pps, last = p.list.length ? p.list[p.list.length - 1] : null;
-    const inView = F.sats.filter((x) => x.visible).length;
-    return { ...base, loading: !!P.loading && Math.abs(P.t - R.playT) > 2,
-      pos: f.valid ? f.lat.toFixed(5) + ', ' + f.lon.toFixed(5) : 'NO FIX',
-      fix: f.valid ? fixKind(f) + (f.hdop != null ? ' · HDOP ' + f.hdop.toFixed(2) : '') : 'NO FIX',
-      sats: (f.valid ? f.sats + ' USED · ' : '') + inView + ' IN VIEW',
-      temp: last ? num(p.temp, 0, ' °C') : '—',
-      skew: last ? num(last.us, 2, ' µs') : '—',
-    };
   }
   // A replayed frame landed: while REVIEW drives the rooms, point session.S at it and repaint.
   onReplayFrame() {

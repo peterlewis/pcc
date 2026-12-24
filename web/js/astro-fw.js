@@ -1,98 +1,48 @@
-// astro-fw.js — byte-faithful JS port of the clock4 firmware `astro.c`.
-//
-// Used ONLY for the date-row astro modes (SUN / SUN_AZEL / MOON / GRID / LATLON) so the web
-// emulator matches the physical clock's readout exactly. Deliberately NOT reused from
-// astronomy.js, which differs from firmware in two ways the survey flagged: its moonPhase uses
-// the old 6.26 epoch offset (firmware/macOS use 5.26 → ~3.4% off on index/illumination) and its
-// equation-of-time uses a Spencer day-of-year series rather than the firmware's canonical
-// L−α form (~6 min/yr drift). Every intermediate is double, mirroring the C.
+// astro-fw.js: the sun, the moon and the grid square, worked out as the clock's own firmware does it (astro.c), so that a
+// page and the clock's display say the same. Only the moon's place in the sky is the app's own: the clock shows its phase.
+// Times are in milliseconds, angles in degrees. No DOM.
 
-const J2000_UNIX = 946728000.0; // 2000-01-01 12:00:00 UTC
-const DEG = Math.PI / 180.0, RAD = 180.0 / Math.PI;
+const RAD = Math.PI / 180, DAY = 86400e3, MONTH = 29.53059;
+const sin = (deg) => Math.sin(deg * RAD), cos = (deg) => Math.cos(deg * RAD);
+const half = (deg) => (((deg % 360) + 540) % 360) - 180;                      // -180 up to 180
+const since2000 = (ms) => ms / DAY - 10957.5;                                 // days since 2000-01-01 12:00 UTC
 
-// C fmod keeps the sign of the dividend; JS % does too, so `%` is a faithful fmod here.
-const fmod = (a, b) => a % b;
-const daysSinceJ2000 = (unixS) => (unixS - J2000_UNIX) / 86400.0;
-
-// Shared low-precision solar block → apparent RA α (deg) and dec δ (rad), plus L (deg).
-function sunEcliptic(n) {
-  const L = fmod(280.460 + 0.9856474 * n, 360.0);
-  const g = fmod(357.528 + 0.9856003 * n, 360.0);
-  const lam = L + 1.915 * Math.sin(g * DEG) + 0.020 * Math.sin(2.0 * g * DEG);
-  const eps = (23.439 - 0.0000004 * n) * DEG;
-  const alpha = Math.atan2(Math.cos(eps) * Math.sin(lam * DEG), Math.cos(lam * DEG)) * RAD;
-  const delta = Math.asin(Math.sin(eps) * Math.sin(lam * DEG));
-  return { L, g, lam, eps, alpha, delta };
+/// Where a body with this right ascension and declination stands: over which point of the earth, and in the sky of lat, lon.
+function place(ms, lat, lon, ra, dec) {
+  const subLon = half(ra - 15 * (18.697374558 + 24.06570982441908 * since2000(ms))), h = lon - subLon;
+  const el = Math.asin(sin(lat) * sin(dec) + cos(lat) * cos(dec) * cos(h)) / RAD;
+  const az = Math.atan2(sin(h), cos(h) * sin(lat) - Math.tan(dec * RAD) * cos(lat)) / RAD + 180;
+  return { subLat: dec, subLon, el, az: az % 360 };
 }
 
-// Apparent alt/az of the sun. az ∈ [0,360) from N clockwise, el ∈ [−90,90].
-export function sunAzEl(lat, lon, unixS) {
-  const n = daysSinceJ2000(unixS);
-  const { alpha, delta } = sunEcliptic(n);
-  const gmst = fmod(18.697374558 + 24.06570982441908 * n, 24.0);
-  const lst = gmst * 15.0 + lon;
-  const ha = (lst - alpha) * DEG;
-  const el = Math.asin(Math.sin(lat * DEG) * Math.sin(delta) + Math.cos(lat * DEG) * Math.cos(delta) * Math.cos(ha)) * RAD;
-  let az = Math.atan2(-Math.sin(ha), Math.tan(delta) * Math.cos(lat * DEG) - Math.sin(lat * DEG) * Math.cos(ha)) * RAD;
-  if (az < 0.0) az += 360.0;
-  return { az, el };
+/// The sun among the stars. `mean`: where it would stand if it went round evenly.
+function sun(ms) {
+  const n = since2000(ms), g = 357.528 + 0.9856003 * n, mean = 280.46 + 0.9856474 * n, long = mean + 1.915 * sin(g) + 0.02 * sin(2 * g), tilt = 23.439 - 0.0000004 * n;
+  return { mean, ra: Math.atan2(cos(tilt) * sin(long), cos(long)) / RAD, dec: Math.asin(sin(tilt) * sin(long)) / RAD };
+}
+export function sunPos(ms, lat, lon) { const { ra, dec } = sun(ms); return place(ms, lat, lon, ra, dec); }
+
+/// Sunrise and sunset in the UTC day of `ms`, or null on a day without them. The clock takes the sun's place at 12:00 UTC,
+/// has it rise when its middle is 0.833° under the horizon (air bends the light), and shows the nearest minute.
+export function sunTimes(ms, lat, lon) {
+  const noon = Math.floor(ms / DAY) * DAY + DAY / 2, { mean, ra, dec } = sun(noon), top = half(ra - mean) - lon;      // from 12:00 to the sun's highest point
+  const arc = Math.acos((sin(-0.833) - sin(lat) * sin(dec)) / (cos(lat) * cos(dec))) / RAD;
+  if (Number.isNaN(arc)) return null;
+  const when = (deg) => new Date(Math.round((noon + deg / 360 * DAY) / 60e3) * 60e3);
+  return { rise: when(top - arc), set: when(top + arc) };
 }
 
-export function equationOfTime(unixS) {
-  const n = daysSinceJ2000(unixS);
-  const { L, alpha } = sunEcliptic(n);
-  let diff = fmod(L - alpha, 360.0);
-  if (diff > 180.0) diff -= 360.0;
-  else if (diff <= -180.0) diff += 360.0;
-  return 4.0 * diff; // minutes
+const PHASES = ['NEW', 'WAXING CRESCENT', 'FIRST QUARTER', 'WAXING GIBBOUS', 'FULL', 'WANING GIBBOUS', 'LAST QUARTER', 'WANING CRESCENT'];
+/// The moon, its `age` in days since it was new, and how much of it is lit (0 to 1).
+export function moonPos(ms, lat, lon) {
+  const n = since2000(ms), long = 218.316 + 13.176396 * n + 6.289 * sin(134.963 + 13.064993 * n), b = 5.128 * sin(93.272 + 13.22935 * n), tilt = 23.439;
+  const ra = Math.atan2(sin(long) * cos(tilt) - Math.tan(b * RAD) * sin(tilt), cos(long)) / RAD, dec = Math.asin(sin(b) * cos(tilt) + cos(b) * sin(tilt) * sin(long)) / RAD;
+  const age = (((n - 5.26) % MONTH) + MONTH) % MONTH;
+  return { ...place(ms, lat, lon, ra, dec), age, illum: (1 - Math.cos(2 * Math.PI * age / MONTH)) / 2, phaseName: PHASES[Math.floor(age / MONTH * 8 + 0.5) % 8] };
 }
 
-// Sunrise / sunset / solar-noon as decimal UTC hours (may be <0 or >24 — the caller wraps to
-// local, NOT clamps). polar:true on polar day/night, leaving only solarNoon valid.
-export function sunTimes(lat, lon, unixS) {
-  const noonUnix = Math.trunc(unixS / 86400.0) * 86400.0 + 43200.0;
-  const n = daysSinceJ2000(noonUnix);
-  const { delta } = sunEcliptic(n);
-  const eot = equationOfTime(noonUnix); // minutes
-  const noon = 12.0 - eot / 60.0 - lon / 15.0;
-  const cosO = (Math.sin(-0.833 * DEG) - Math.sin(lat * DEG) * Math.sin(delta)) / (Math.cos(lat * DEG) * Math.cos(delta));
-  if (cosO < -1.0 || cosO > 1.0) return { polar: true, sunrise: NaN, sunset: NaN, solarNoon: noon };
-  const omega = Math.acos(cosO) * RAD;
-  return { polar: false, sunrise: noon - omega / 15.0, sunset: noon + omega / 15.0, solarNoon: noon };
-}
-
-export function moonPhase(unixS) {
-  const n = daysSinceJ2000(unixS);
-  let phase = fmod((n - 5.26) / 29.53059, 1.0);
-  if (phase < 0.0) phase += 1.0;
-  return phase;
-}
-export function moonIlluminatedFraction(phase) { return (1.0 - Math.cos(2.0 * Math.PI * phase)) / 2.0; }
-export function moonPhaseIndex(phase) { return ((phase * 8.0 + 0.5) | 0) & 7; } // (int)(…) truncation; value ≥0
-
-// 6-char Maidenhead grid, or '----' on a non-finite fix. Ports astro.c maidenhead() exactly.
+/// The Maidenhead grid square in six characters, as "IO91xl".
 export function maidenhead(lat, lon) {
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return '----';
-  lat = Math.min(89.99999999, Math.max(-90.0, lat));
-  lon = Math.min(179.99999999, Math.max(-180.0, lon));
-  const LON = lon + 180.0, LAT = lat + 90.0;
-  let f0 = (LON / 20.0) | 0; f0 = Math.max(0, Math.min(17, f0));
-  let f1 = (LAT / 10.0) | 0; f1 = Math.max(0, Math.min(17, f1));
-  let s2 = (fmod(LON, 20.0) / 2.0) | 0; s2 = Math.max(0, Math.min(9, s2));
-  let s3 = fmod(LAT, 10.0) | 0; s3 = Math.max(0, Math.min(9, s3));
-  let u4 = (fmod(LON, 2.0) * 12.0) | 0; u4 = Math.max(0, Math.min(23, u4));
-  let u5 = (fmod(LAT, 1.0) * 24.0) | 0; u5 = Math.max(0, Math.min(23, u5));
-  return String.fromCharCode(65 + f0) + String.fromCharCode(65 + f1)
-    + String(s2) + String(s3)
-    + String.fromCharCode(97 + u4) + String.fromCharCode(97 + u5);
-}
-
-// UTC decimal hours → local minutes-of-day [0,1440), matching firmware astro_local_minutes()
-// (adds the tz offset in hours, wraps 24h). offsetHours = local − UTC (e.g. BST = +1).
-export function toLocalMinutes(utcHours, offsetHours) {
-  let h = fmod(utcHours + offsetHours, 24.0);
-  if (h < 0) h += 24.0;
-  let m = Math.round(h * 60.0);
-  m = ((m % 1440) + 1440) % 1440;
-  return m;
+  const x = Math.min(359.99999999, lon + 180), y = Math.min(179.99999999, lat + 90), letter = (n, from) => String.fromCharCode(from.charCodeAt(0) + Math.floor(n));
+  return letter(x / 20, 'A') + letter(y / 10, 'A') + Math.floor(x % 20 / 2) + Math.floor(y % 10) + letter(x % 2 * 12, 'a') + letter(y % 1 * 24, 'a');
 }

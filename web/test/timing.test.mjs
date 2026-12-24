@@ -254,7 +254,7 @@ test('the recordings are of the real clock: a simulation does not show them', as
     const history = { from: '2026-12-20', days: 4, bytes: 2400000, retain: 365 };
     const app = inside(await startApp({ clock: false, left: true, health: { history } }));
     app.go('archive');
-    assert.deepEqual([app.rv().archShown, app.rv().archCaption.replace(' Reading…', '')], [true, 'pccd has 4 days, 2.3 MB, since 2026-12-20. It keeps 365 days.']);
+    assert.deepEqual([app.rv().archShown, app.rv().archCaption.replace(' Reading…', '')], [true, 'pccd has 4 days, 2.4 MB, since 2026-12-20. It keeps 365 days.']);
     app.rv().onStandbyExplore();
     const v = app.rv();
     assert.deepEqual([v.archShown, v.archAbsent, v.archAbsentMsg], [false, true, 'The recordings are of the real clock. End the simulation to see them.']);

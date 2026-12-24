@@ -20,11 +20,12 @@ function play(app, t, n, { more = [], ...opts } = {}) {
     }
     return t;
 }
-const times = (v) => [v.cSession, v.sStarted, v.eStarted, v.eDur, v.ttffLabel];
+const firstFix = (v) => v.posRows.find((r) => r.k === 'First fix after connecting').v;
+const times = (v) => [v.cSession, (v.sesNote.match(/began (.*?)\. /) || [, '—'])[1], firstFix(v)];
 
 test('without a clock there is no session', async (t) => {
     const app = await start(t, { clock: false });
-    assert.deepEqual(times(app.rv()), ['—', '—', '—', '—', '—']);
+    assert.deepEqual(times(app.rv()), ['—', '—', '—']);
     assert.equal(JSON.parse(app.session.toJSON()).session.started, null);
 });
 
@@ -33,24 +34,24 @@ test('the session of a clock starts when it is connected, and ends with it', asy
     setTime((T0 + 600) * 1000);                       // the page has been open for ten minutes
     await app.connectRealDevice(); await tick(20);
     play(app, T0 + 600, 75);
-    assert.deepEqual(times(app.rv()), ['1m 14s', '12:10:00 UTC', '2026-01-02 12:10:00 UTC', '1m 14s', '—']);
+    assert.deepEqual(times(app.rv()), ['1m 14s', '2026-01-02 12:10:00 UTC', '—']);
     assert.equal(JSON.parse(app.session.toJSON()).session.started, '2026-01-02T12:10:00.000Z');
     await app.leaveClock();
-    assert.deepEqual(times(app.rv()), ['—', '—', '—', '—', '—']);
+    assert.deepEqual(times(app.rv()), ['—', '—', '—']);
 });
 
 test('the time to the first fix is measured when the app saw the clock without one', async (t) => {
     const app = await connected(t);
     let next = play(app, T0, 31, { fix: false });
-    assert.equal(app.rv().ttffLabel, '—');
+    assert.equal(firstFix(app.rv()), '—');
     next = play(app, next, 5);
-    assert.equal(app.rv().ttffLabel, '31 s');
+    assert.equal(firstFix(app.rv()), '31 s');
     next = play(app, next, 10, { fix: false }); play(app, next, 5);
-    assert.equal(app.rv().ttffLabel, '31 s', 'a later loss does not count');
+    assert.equal(firstFix(app.rv()), '31 s', 'a later loss does not count');
     await app.leaveClock(); setTime((T0 + 100) * 1000);
     await app.connectRealDevice(); await tick(20);
     play(app, T0 + 100, 5);
-    assert.equal(app.rv().ttffLabel, '—', 'this time the clock had its fix already');
+    assert.equal(firstFix(app.rv()), '—', 'this time the clock had its fix already');
 });
 
 test('the counters are of the clock: lines in a second, satellites in view', async (t) => {

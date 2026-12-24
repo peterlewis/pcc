@@ -1,7 +1,7 @@
 // charts.js — flat instrument-grade canvas charts for PCC Web.
 // Discipline: hairline graticules, square markers, mono labels, no gradients, no glow.
 
-import { pulses } from './readings.js?v=3';
+import { joined, pulses, usualStep } from './readings.js?v=3';
 import { onGlobe } from './land.js?v=1';
 
 export { loadLand } from './land.js?v=1';
@@ -64,29 +64,55 @@ function say(ctx, w, h, tok, text) {
   ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   lines.forEach((line, i) => ctx.fillText(line, w / 2, h / 2 + 17 * (i - (lines.length - 1) / 2)));
 }
+export { clear, dateTicks, frame, say, signed, tag, trace, yTicks };
 export function drawNothing(canvas, tok, text) { const { ctx, w, h } = c2d(canvas); clear(ctx, w, h, tok); say(ctx, w, h, tok, text); }
+/// A word on a piece of ground, so that no line crosses it. Its middle is at (x, y).
+function chip(ctx, tok, text, x, y, ink = tok.txt3) {
+  ctx.font = FONT;
+  const half = ctx.measureText(text).width / 2;
+  ctx.globalAlpha = 0.8; ctx.fillStyle = tok.inset; ctx.fillRect(x - half - 2, y - 6.5, 2 * half + 4, 13); ctx.globalAlpha = 1;
+  ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y);
+}
+/// Names beside marks: none on another word, on a mark or out of the picture. `keep` a place that is taken, then put a
+/// name `beside` its mark, on the first free side: right, left, above, below. Without one the name is left out.
+function names(ctx, w, h) {
+  const taken = [], keep = (x, y, half, high = half) => taken.push([x - half, y - high, x + half, y + high]);
+  return {
+    keep,
+    beside(text, x, y, gap, ink) {
+      ctx.font = FONT; ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const half = ctx.measureText(text).width / 2, high = 6;
+      const at = [[x + gap + half, y], [x - gap - half, y], [x, y - gap - high], [x, y + gap + high]].find(([a, b]) => a - half >= 2 && b - high >= 2 && a + half <= w - 2 && b + high <= h - 2
+        && !taken.some(([l, t, r, u]) => a - half < r && a + half > l && b - high < u && b + high > t));
+      if (at) { ctx.fillText(text, ...at); keep(...at, half, high); }
+    },
+  };
+}
+/// Those in use first, and the strong ones before the weak: they get their names first.
+const byWeight = (sats) => [...sats].sort((a, b) => (b.used !== false) - (a.used !== false) || (b.cn0 ?? 0) - (a.cn0 ?? 0));
+/// The moon as it is lit: seen from the north, the lit side is the right one while it grows.
+function moonMark(ctx, x, y, r, moon) {
+  const grows = moon.age < 29.53059 / 2, thin = moon.illum < 0.5;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y, r, -TAU / 4, TAU / 4, !grows);
+  ctx.ellipse(x, y, r * Math.abs(1 - 2 * moon.illum), r, 0, TAU / 4, -TAU / 4, thin === grows); ctx.fill();
+}
 const inLast = (sec) => 'IN THE LAST ' + (sec >= 7200 ? Math.round(sec / 3600) + ' H' : Math.round(sec / 60) + ' MIN');
 /// The points from `from` on, and the last one before them: a line comes into the frame from there.
 const since = (pts, from) => { const i = pts.findIndex((p) => p.t >= from); return i < 0 ? [] : pts.slice(Math.max(0, i - 1)); };
 
-// A line through points in the order of their time. The pen is lifted where a value is missing and across a gap, more
-// than 3 times the usual `step` in seconds. A recorded point has its own `step`: the live ones after it come faster.
+// A line through points in the order of their time. The pen is lifted where a value is missing and across a gap (`joined`).
 function trace(ctx, pts, X, Y, key, step) {
   let last = null, alone = null;
   const dot = () => { if (alone) ctx.lineTo(X(alone.t) + 1, Y(alone[key])); };      // a value between two gaps
   ctx.beginPath();
   for (const p of pts) {
     if (p[key] == null || !Number.isFinite(p[key])) { last = null; continue; }
-    if (last && p.t - last.t <= 3 * (last.step || step)) { ctx.lineTo(X(p.t), Y(p[key])); alone = null; }
+    if (last && joined(last, p, step)) { ctx.lineTo(X(p.t), Y(p[key])); alone = null; }
     else { dot(); ctx.moveTo(X(p.t), Y(p[key])); alone = p; }
     last = p;
   }
   dot(); ctx.stroke();
-}
-/// The usual step of rows that all come from one record.
-function usualStep(rows) {
-  const steps = rows.slice(1).map((r, i) => r.t - rows[i].t).sort((a, b) => a - b);
-  return Math.max(1, steps[steps.length >> 1] || 0);
 }
 
 // The colour of a track by the first letter of its satellite's name: the satellite itself may have set.
@@ -174,12 +200,11 @@ export function drawSky(canvas, tok, data, opts) {
   }
   ctx.globalAlpha = 0.6; ctx.stroke(); ctx.globalAlpha = 1;
   ctx.strokeStyle = tok.line2; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
+  const say = names(ctx, w, h);
   ctx.fillStyle = tok.txt3; ctx.font = FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('N', cx, cy - R - 11); ctx.fillText('S', cx, cy + R + 11);
-  ctx.fillText('E', cx + R + 11, cy); ctx.fillText('W', cx - R - 11, cy);
-  ctx.font = FONT; ctx.textAlign = 'left';
-  ctx.fillText('30°', cx + 3, cy - (60 / 90) * R - 5);
-  ctx.fillText('60°', cx + 3, cy - (30 / 90) * R - 5);
+  for (const [text, x, y] of [['N', cx, cy - R - 11], ['S', cx, cy + R + 11], ['E', cx + R + 11, cy], ['W', cx - R - 11, cy]]) {
+    ctx.fillText(text, x, y); say.keep(x, y, text.length * LETTER / 2, 6);
+  }
 
   // trails (age-faded). The fade normalises over the SPAN control, so a shorter span fades to nothing
   // over its own length — same visual language as the long one, just a shorter ribbon. The span is the
@@ -218,41 +243,28 @@ export function drawSky(canvas, tok, data, opts) {
     ctx.strokeStyle = tok.acq; ctx.fillStyle = tok.acq;
     ctx.globalAlpha = data.sun.el > 0 ? 1 : 0.4;
     ctx.beginPath(); ctx.arc(x, y, 5.5, 0, TAU); ctx.stroke();
-    ctx.beginPath(); ctx.arc(x, y, 1.6, 0, TAU); ctx.fill();
-    ctx.font = FONT; ctx.fillText('SUN', x + 8, y + 3); ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(x, y, 1.6, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
+    say.keep(x, y, 6);
   }
   if (data.moon && data.moon.el > -6) {
     const [x, y] = pt(data.moon.az, data.moon.el);
     ctx.strokeStyle = tok.txt2; ctx.fillStyle = tok.txt2;
     ctx.globalAlpha = data.moon.el > 0 ? 1 : 0.4;
-    ctx.beginPath(); ctx.arc(x, y, 4.5, 0, TAU); ctx.stroke();
-    ctx.beginPath(); ctx.arc(x, y, 4.5, -Math.PI / 2, Math.PI / 2, data.moon.illum < 0.5); ctx.fill();
-    ctx.font = FONT; ctx.fillText('MOON', x + 8, y + 3); ctx.globalAlpha = 1;
+    moonMark(ctx, x, y, 4.5, data.moon); ctx.globalAlpha = 1;
+    say.keep(x, y, 5);
   }
 
   // satellites: size = C/N0, filled = used, faint = no signal. One without a direction has no place here (null).
-  ctx.font = FONT; ctx.textAlign = 'left';
-  for (const s of data.sats) {
-    if (!(s.el > 0)) continue;
-    const [x, y] = pt(s.az, s.el);
-    const col = tok[s.tok];
-    const size = 3.5 + 5.5 * cn0Part(s.cn0);
-    ctx.fillStyle = col; ctx.strokeStyle = col;
-    if (s.used !== false) sq(ctx, x, y, size);
-    else { ctx.globalAlpha = s.cn0 == null ? 0.4 : 0.75; ctx.strokeRect(x - size / 2, y - size / 2, size, size); ctx.globalAlpha = 1; }
-    if (opts.labels) { ctx.fillStyle = tok.txt3; ctx.fillText(s.key, x + size / 2 + 3, y + 3); }
+  const up = byWeight(data.sats.filter((s) => s.el > 0)), size = (s) => 3.5 + 5.5 * cn0Part(s.cn0);
+  for (const s of up) {
+    const [x, y] = pt(s.az, s.el), d = size(s);
+    ctx.fillStyle = tok[s.tok]; ctx.strokeStyle = tok[s.tok]; say.keep(x, y, d / 2 + 1);
+    if (s.used !== false) sq(ctx, x, y, d);
+    else { ctx.globalAlpha = s.cn0 == null ? 0.4 : 0.75; ctx.strokeRect(x - d / 2, y - d / 2, d, d); ctx.globalAlpha = 1; }
   }
-
-  // Connected recording depth (opts.accNote): the trail buffer is younger than the TRAIL
-  // window — state the recorded depth so a short ribbon reads as honest, not broken.
-  if (opts.accNote) {
-    ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    ctx.fillText(opts.accNote, 8, h - 8);
-  }
-  if (opts.horizon) {
-    ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
-    ctx.fillText(opts.horizon.note, w - 8, h - 8);
-  }
+  for (const el of [30, 60]) say.beside(el + '°', cx, cy - (90 - el) / 90 * R - 7, 4, tok.txt3);
+  for (const [body, text, ink] of [[data.sun, 'SUN', tok.acq], [data.moon, 'MOON', tok.txt2]]) if (body && body.el > -6) say.beside(text, ...pt(body.az, body.el), 8, ink);
+  if (opts.labels) for (const s of up) say.beside(s.key, ...pt(s.az, s.el), size(s) / 2 + 3, tok.txt3);
 }
 
 // ---------------------------------------------------------------- generic XY frame
@@ -288,11 +300,10 @@ function below(ctx, tok, fr, marks, from = 0) {
 
 /// A word in a corner of the frame ('tl', 'tr', 'bl', 'br'), on a piece of ground, so that no line crosses it.
 function tag(ctx, tok, fr, corner, text, ink = tok.txt3, row = 0) {
+  if (!text) return;
   ctx.font = FONT;
-  const wide = ctx.measureText(text).width, x = corner[1] === 'l' ? fr.m.l + 5 : fr.m.l + fr.iw - 5 - wide;
-  const y = corner[0] === 't' ? fr.m.t + 4 + 13 * row : fr.m.t + fr.ih - 16 - 13 * row;
-  ctx.globalAlpha = 0.8; ctx.fillStyle = tok.inset; ctx.fillRect(x - 2, y - 1, wide + 4, 13); ctx.globalAlpha = 1;
-  ctx.fillStyle = ink; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(text, x, y);
+  const half = ctx.measureText(text).width / 2, y = corner[0] === 't' ? fr.m.t + 9.5 + 13 * row : fr.m.t + fr.ih - 10.5 - 13 * row;
+  chip(ctx, tok, text, corner[1] === 'l' ? fr.m.l + 5 + half : fr.m.l + fr.iw - 5 - half, y, ink);
 }
 
 function xTimeTicks(ctx, tok, fr, h, spanSec) {
@@ -334,10 +345,7 @@ export function drawCn0Elev(canvas, tok, sats, showMedian) {
   const fr = frame(ctx, w, h, tok, { ml: 34 });
   const X = (el) => fr.X(el / 90), Y = (c) => fr.Y(cn0Part(c));
   cn0Ticks(ctx, tok, fr);
-  ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  for (const e of [0, 30, 60, 90]) ctx.fillText(e + '°', X(e), fr.m.t + fr.ih + 4);
-  ctx.textAlign = 'left';
-  ctx.fillText('dB-Hz', fr.m.l + 4, fr.m.t + 3);
+  below(ctx, tok, fr, [0, 30, 60, 90].map((e) => [e + '°', X(e)]));
   for (const s of sats) {
     ctx.fillStyle = tok[s.tok]; ctx.globalAlpha = s.used === false ? 0.45 : 1;
     sq(ctx, X(s.el), Y(s.cn0), 4);
@@ -357,18 +365,11 @@ export function drawCn0Elev(canvas, tok, sats, showMedian) {
     for (const b of bins) sq(ctx, X(b.el), Y(b.v), 3);
     ctx.globalAlpha = 1;
   }
+  tag(ctx, tok, fr, 'tl', 'dB-Hz');
 }
 
 // ---------------------------------------------------------------- C/N0 over time (multi-trace)
-// Recorded / buffered depth (note): the history is younger than the WINDOW — say how much is really
-// there, so a part-filled chart reads as honest rather than broken. Inside the frame's bottom-right
-// corner on a time-axis chart (the tick labels own the strip below it); bottom-left on a frameless one.
-function depthNote(ctx, tok, fr, h, note) {
-  if (!note) return;
-  ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textBaseline = 'alphabetic';
-  if (fr) { ctx.textAlign = 'right'; ctx.fillText(note, fr.m.l + fr.iw - 6, fr.m.t + fr.ih - 5); }
-  else { ctx.textAlign = 'left'; ctx.fillText(note, 8, h - 8); }
-}
+// `note`: how much there is, when the history is shorter than the window.
 export function drawCn0Time(canvas, tok, series, spanSec, now, note) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
@@ -381,7 +382,8 @@ export function drawCn0Time(canvas, tok, series, spanSec, now, note) {
   const from = now - spanSec, X = (t) => fr.X((t - from) / spanSec), Y = (v) => fr.Y(cn0Part(v));
   for (const tr of series) { ctx.strokeStyle = tok[tr.tok]; ctx.lineWidth = 1; trace(ctx, since(tr.pts, from), X, Y, 'v', 5); }
   ctx.restore();
-  depthNote(ctx, tok, fr, h, note);
+  tag(ctx, tok, fr, 'tl', 'dB-Hz');
+  tag(ctx, tok, fr, 'br', note);
 }
 
 // ---------------------------------------------------------------- position scatter + CEP/2DRMS
@@ -394,16 +396,12 @@ export function drawPosScatter(canvas, tok, pts, stats, now) {
   const maxR = Math.max((stats.drms || 0) * 1.35, 2.2);
   const scale = (Math.min(w, h) / 2 - 26) / maxR;
   // a few rings, at round distances from the mean
-  ctx.strokeStyle = tok.line; ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left';
-  const stepM = roundMark(maxR / 2);
-  for (let r = stepM; r * scale < Math.min(w, h) / 2 - 8; r += stepM) {
-    ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.arc(cx, cy, r * scale, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
-    ctx.fillText(+r.toFixed(2) + ' m', cx + r * scale + 3, cy - 3);
-  }
-  ctx.strokeStyle = tok.line;
+  const stepM = roundMark(maxR / 2), rings = [];
+  for (let r = stepM; r * scale < Math.min(w, h) / 2 - 8; r += stepM) rings.push(r);
+  ctx.strokeStyle = tok.line; ctx.globalAlpha = 0.6;
+  for (const r of rings) { ctx.beginPath(); ctx.arc(cx, cy, r * scale, 0, TAU); ctx.stroke(); }
+  ctx.globalAlpha = 1;
   ctx.beginPath(); ctx.moveTo(cx, 10); ctx.lineTo(cx, h - 10); ctx.moveTo(10, cy); ctx.lineTo(w - 10, cy); ctx.stroke();
-  ctx.fillStyle = tok.txt3; ctx.textAlign = 'center';
-  ctx.fillText('N', cx, 8); ctx.fillText('E', w - 8, cy + 10);
   // points, age-faded
   for (const p of pts) {
     const age = (now - p.t) / (pts.length ? now - pts[0].t + 1 : 1);
@@ -412,25 +410,20 @@ export function drawPosScatter(canvas, tok, pts, stats, now) {
     sq(ctx, cx + (p.e - stats.me) * scale, cy - (p.n - stats.mn) * scale, 2.4);
   }
   ctx.globalAlpha = 1;
-  if (stats.cep != null) {
-    ctx.strokeStyle = tok.lock; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(cx, cy, stats.cep * scale, 0, TAU); ctx.stroke();
-    ctx.setLineDash([4, 3]);
-    ctx.strokeStyle = tok.acq;
-    ctx.beginPath(); ctx.arc(cx, cy, stats.drms * scale, 0, TAU); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.font = FONT;
-    ctx.fillStyle = tok.lock; ctx.textAlign = 'left';
-    ctx.fillText('CEP ' + stats.cep.toFixed(2) + ' m', cx + stats.cep * scale * 0.71 + 4, cy - stats.cep * scale * 0.71 - 4);
-    ctx.fillStyle = tok.acq;
-    ctx.fillText('2DRMS ' + stats.drms.toFixed(2) + ' m', cx - stats.drms * scale * 0.71 - 4, cy + stats.drms * scale * 0.71 + 10);
-    ctx.textAlign = 'center';
-  }
-  // mean marker — red center dot + cross (design's fix marker)
-  ctx.strokeStyle = tok.led; ctx.lineWidth = 1; ctx.beginPath();
+  // Half of the fixes are inside of the first circle, 95 % inside of the second. Their numbers are in PRECISION.
+  const circles = stats.cep == null ? [] : [['CEP', stats.cep * scale, tok.lock, [], 1], ['2DRMS', stats.drms * scale, tok.acq, [4, 3], -1]];
+  ctx.lineWidth = 1;
+  for (const [, r, ink, dash] of circles) { ctx.strokeStyle = ink; ctx.setLineDash(dash); ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.stroke(); }
+  ctx.setLineDash([]);
+  // the mean
+  ctx.strokeStyle = tok.led; ctx.beginPath();
   ctx.moveTo(cx - 5, cy); ctx.lineTo(cx + 5, cy); ctx.moveTo(cx, cy - 5); ctx.lineTo(cx, cy + 5); ctx.stroke();
   ctx.fillStyle = tok.led; ctx.beginPath(); ctx.arc(cx, cy, 2.1, 0, TAU); ctx.fill();
-  depthNote(ctx, tok, null, h, stats.note);
+  // the words: the rings to the lower right, one circle to the upper right and one to the lower left
+  chip(ctx, tok, 'N', cx, 9); chip(ctx, tok, 'E', w - 9, cy);
+  for (const r of rings) chip(ctx, tok, +r.toFixed(2) + ' m', cx + r * scale * Math.SQRT1_2, cy + r * scale * Math.SQRT1_2);
+  for (const [text, r, ink, , side] of circles) chip(ctx, tok, text, cx + side * (r * Math.SQRT1_2 + text.length * LETTER / 2 + 4), cy - side * (r * Math.SQRT1_2 + 4), ink);
+  tag(ctx, tok, { m: { l: 0, t: 0 }, iw: w, ih: h }, 'bl', stats.note);
 }
 
 // ---------------------------------------------------------------- DOP history
@@ -452,7 +445,7 @@ export function drawDop(canvas, tok, hist, spanSec, now, note) {
     ['h', [], tok.lock],          // HDOP — green solid (primary)
   ]) { ctx.strokeStyle = ink; ctx.setLineDash(dash); ctx.lineWidth = 1; trace(ctx, shown, X, (v) => fr.Y(part(v)), key, 1); }
   ctx.setLineDash([]); ctx.restore();
-  depthNote(ctx, tok, fr, h, note);
+  tag(ctx, tok, fr, 'br', note);
 }
 
 // ---------------------------------------------------------------- fix continuity strip
@@ -467,7 +460,7 @@ export function drawContinuity(canvas, tok, hist, spanSec, now, firstFix, note) 
   const ink = ({ type }) => (type === 0 || type === 1 ? tok.none : type === 2 ? tok.acq : tok.lock);     // null: a fix, 2D or 3D not known
   const bars = [];
   shown.forEach((p, i) => {
-    const step = p.step || 1, next = shown[i + 1], bar = bars.at(-1), to = next && next.t - p.t <= 3 * step ? next.t : p.t + step;
+    const step = p.step || 1, next = shown[i + 1], bar = bars.at(-1), to = next && joined(p, next, 1) ? next.t : p.t + step;
     if (bar && bar.ink === ink(p) && bar.to >= p.t) bar.to = to; else bars.push({ ink: ink(p), from: p.t, to });
   });
   ctx.globalAlpha = 0.9;
@@ -497,12 +490,12 @@ export function drawContinuity(canvas, tok, hist, spanSec, now, firstFix, note) 
     ctx.strokeStyle = tok.acq; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(x, fr.m.t + 2); ctx.lineTo(x, fr.m.t + fr.ih - 2); ctx.stroke();
     ctx.setLineDash([]);
-    const fits = x + 4 + ctx.measureText('FIRST FIX').width < fr.m.l + fr.iw;       // else to the left of the mark, and above the note there
+    const fits = x + 4 + ctx.measureText('FIRST FIX').width < fr.m.l + fr.iw;       // else to the left of the mark
     ctx.fillStyle = tok.acq; ctx.textAlign = fits ? 'left' : 'right';
-    ctx.fillText('FIRST FIX', x + (fits ? 4 : -4), fr.m.t + fr.ih - (fits ? 8 : 24));
+    ctx.fillText('FIRST FIX', x + (fits ? 4 : -4), fr.m.t + fr.ih - (note ? 24 : 10));
   }
   xTimeTicks(ctx, tok, fr, h, spanSec);
-  depthNote(ctx, tok, fr, h, note);
+  tag(ctx, tok, fr, 'br', note);
 }
 
 // ---------------------------------------------------------------- PPS phase strip
@@ -699,11 +692,18 @@ function ll2xyz(lat, lon) {
   return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)];
 }
 
+// The satellites float above the point on the ground that is under them, at 1.2 radii: far less than they are, so that
+// they stay in the picture. The globe leaves room for them.
+const SAT_ALT = 1.2;
+export const globeRadius = (w, h) => Math.min(w, h) / 2 / SAT_ALT - 10;
+const onGround = (sats) => byWeight(sats.filter((s) => s.geo && Number.isFinite(s.geo.lat) && Number.isFinite(s.geo.lon)));
+
 export function drawGlobe(canvas, tok, g) {
   const { ctx, w, h } = c2d(canvas);
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = tok.inset; ctx.fillRect(0, 0, w, h);
-  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 18;
+  const cx = w / 2, cy = h / 2, R = globeRadius(w, h), say = names(ctx, w, h);
+  if (g.opts.time) say.keep(5 + g.opts.time.length * LETTER / 2, 9.5, g.opts.time.length * LETTER / 2 + 2, 7);
   const rl = g.rot.lon * Math.PI / 180, rp = g.rot.lat * Math.PI / 180;
   const proj = (lat, lon) => {
     const [x0, y0, z0] = ll2xyz(lat, lon);
@@ -834,22 +834,18 @@ export function drawGlobe(canvas, tok, g) {
   ctx.strokeStyle = 'rgba(150,190,230,0.42)'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
 
-  // ground trails (per-constellation, subtle; trailBreak splits at disconnect gaps — no chords).
-  // Age-faded per segment (newest brightest → oldest faintest) over a 30-min window, matching the
-  // polar plot so all three sky views cue track age the same way (points carry `t`).
+  // The tracks on the ground, by system, fading with their age as in the sky plot. trailBreak() lifts the pen at a gap.
   if (g.opts.trails) {
-    const nowS = Date.now() / 1000;
-    const span = g.opts.trailAge || 1800;   // fade over the actual TRAIL window (was hardcoded 30 min)
+    const span = g.opts.trailAge || 1800;
     for (const [key, tr] of g.gtrails) {
       if (tr.length < 2) continue;
       const col = trackColor(tok, key);
-      const refT = tr[tr.length - 1].t || nowS;
       let prev = null, pq = null;
       for (const p of tr) {
         const q = proj(p.lat, p.lon);
         if (!q.vis) { prev = p; pq = null; continue; }
         if (prev && pq && !trailBreak(prev, p)) {
-          const age = Math.min(1, Math.max(0, (refT - (p.t || refT)) / span));
+          const age = Math.min(1, Math.max(0, (g.now - (p.t ?? g.now)) / span));
           ctx.globalAlpha = 0.5 * (1 - age) + 0.05; ctx.strokeStyle = col;
           ctx.beginPath(); ctx.moveTo(pq.x, pq.y); ctx.lineTo(q.x, q.y); ctx.stroke();
         }
@@ -859,17 +855,13 @@ export function drawGlobe(canvas, tok, g) {
     ctx.globalAlpha = 1;
   }
 
-  // satellites — floated ABOVE their sub-point at a stylised altitude, with a riser down to
-  // the ground: the "pinned to earth" look. The float is the sub-point's screen vector from
-  // the globe centre, scaled out by SAT_ALT (orthographic keeps a sat directly over its
-  // sub-point along that same ray). A used sat is brighter/larger than a tracked-but-unused one.
-  const SAT_ALT = 1.26;
-  ctx.font = FONT; ctx.textAlign = 'left';
-  for (const sat of g.sats) {
-    const g0 = proj(sat.geo.lat, sat.geo.lon); // sub-point on the surface
+  // the satellites, each with a line down to its point on the ground: large and bright = used
+  const over = [];
+  for (const sat of onGround(g.sats)) {
+    const g0 = proj(sat.geo.lat, sat.geo.lon);
     if (!g0.vis) continue;
     const col = tok[sat.tok] || tok.txt3;
-    const fx = cx + (g0.x - cx) * SAT_ALT, fy = cy + (g0.y - cy) * SAT_ALT; // orbit position
+    const fx = cx + (g0.x - cx) * SAT_ALT, fy = cy + (g0.y - cy) * SAT_ALT;
     // riser + sub-point tick
     ctx.strokeStyle = col; ctx.globalAlpha = 0.35; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(g0.x, g0.y); ctx.lineTo(fx, fy); ctx.stroke();
@@ -879,7 +871,7 @@ export function drawGlobe(canvas, tok, g) {
     ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = sat.used === false ? 6 : 10;
     ctx.beginPath(); ctx.arc(fx, fy, sat.used === false ? 2.4 : 3.4, 0, TAU); ctx.fill();
     ctx.shadowBlur = 0;
-    if (g.opts.labels) { ctx.fillStyle = tok.txt3; ctx.fillText(sat.key, fx + 5, fy + 3); }
+    over.push([sat.key, fx, fy]); say.keep(fx, fy, 4);
   }
 
   // subsolar warm glow (unclipped so the bloom spills over the limb)
@@ -887,7 +879,7 @@ export function drawGlobe(canvas, tok, g) {
     const sp = proj(g.sun.subLat, g.sun.subLon);
     if (sp.vis) {
       ctx.fillStyle = 'rgba(255,220,120,0.95)'; ctx.shadowColor = 'rgba(255,210,90,0.9)'; ctx.shadowBlur = 20;
-      ctx.beginPath(); ctx.arc(sp.x, sp.y, 4.5, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, 4.5, 0, TAU); ctx.fill(); ctx.shadowBlur = 0; say.keep(sp.x, sp.y, 5);
     }
   }
 
@@ -898,7 +890,7 @@ export function drawGlobe(canvas, tok, g) {
     if (mp.vis) {
       const r = 3 + 1.8 * (g.moon.illum || 0);
       ctx.fillStyle = 'rgba(200,210,230,0.92)'; ctx.shadowColor = 'rgba(159,176,208,0.85)'; ctx.shadowBlur = 10;
-      ctx.beginPath(); ctx.arc(mp.x, mp.y, r, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.beginPath(); ctx.arc(mp.x, mp.y, r, 0, TAU); ctx.fill(); ctx.shadowBlur = 0; say.keep(mp.x, mp.y, 5);
     }
   }
 
@@ -907,9 +899,14 @@ export function drawGlobe(canvas, tok, g) {
   if (o && o.vis) {
     ctx.strokeStyle = tok.lock; ctx.lineWidth = 1.4;
     ctx.beginPath(); ctx.arc(o.x, o.y, 5, 0, TAU); ctx.stroke();
-    ctx.fillStyle = tok.lock; ctx.beginPath(); ctx.arc(o.x, o.y, 1.7, 0, TAU); ctx.fill();
-    if (g.opts.labels) { ctx.fillStyle = tok.lock; ctx.fillText('OBS', o.x + 8, o.y - 6); }
+    ctx.fillStyle = tok.lock; ctx.beginPath(); ctx.arc(o.x, o.y, 1.7, 0, TAU); ctx.fill(); say.keep(o.x, o.y, 6);
   }
+  if (g.opts.labels) {
+    if (o && o.vis) say.beside('OBSERVER', o.x, o.y, 8, tok.lock);
+    for (const [body, text, ink] of [[g.sun, 'SUN', tok.acq], [g.moon, 'MOON', tok.txt2]]) { const p = body && proj(body.subLat, body.subLon); if (p && p.vis) say.beside(text, p.x, p.y, 8, ink); }
+    for (const [key, x, y] of over) say.beside(key, x, y, 6, tok.txt3);
+  }
+  tag(ctx, tok, { m: { l: 0, t: 0 }, iw: w, ih: h }, 'tl', g.opts.time, tok.txtHi);
 }
 
 function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
@@ -920,9 +917,9 @@ function norm(a) { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, 
 // point, the observer, coastlines and a graticule (design pcc-lib.js drawMap). The design was a
 // decorative stand-in — it drew no real satellites and faked its trails from az/el. We keep its look
 // (muted land, no POI clutter) but wire it to the app's REAL geometry: satellites at their true
-// sub-points (geo, now populated on sim AND hardware), real ground tracks from gtrails, the sun from
-// SIM.sunPos, and a soft day/night terminator (the design left a gradient created-but-unused — this
-// completes that intent and matches the globe's terminator).
+// sub-points (geo), real ground tracks from gtrails, the sun from astro-fw.js, and a soft day/night
+// terminator (the design left a gradient created-but-unused — this completes that intent and matches
+// the globe's terminator).
 export function drawMap(canvas, tok, g) {
   const { ctx, w, h } = c2d(canvas);
   const D2R = Math.PI / 180;
@@ -976,18 +973,16 @@ export function drawMap(canvas, tok, g) {
   // trailBreak splits at disconnect gaps AND the ±180° seam — no chords, no full-width streaks)
   if (g.opts.trails && g.gtrails) {
     ctx.lineWidth = 1.3;
-    const nowS = Date.now() / 1000;
-    const span = g.opts.trailAge || 1800;   // fade over the actual TRAIL window
+    const span = g.opts.trailAge || 1800;
     for (const [key, tr] of g.gtrails) {
       if (tr.length < 2) continue;
       const col = trackColor(tok, key);
-      const refT = tr[tr.length - 1].t || nowS;
       let prev = null, pq = null;
       for (const p of tr) {
         const q = P(p.lon, p.lat);
         // age-faded per segment (newest brightest), matching the globe + polar plot
         if (prev && pq && !trailBreak(prev, p, true)) {
-          const age = Math.min(1, Math.max(0, (refT - (p.t || refT)) / span));
+          const age = Math.min(1, Math.max(0, (g.now - (p.t ?? g.now)) / span));
           ctx.globalAlpha = 0.45 * (1 - age) + 0.05; ctx.strokeStyle = col;
           ctx.beginPath(); ctx.moveTo(pq.x, pq.y); ctx.lineTo(q.x, q.y); ctx.stroke();
         }
@@ -997,32 +992,29 @@ export function drawMap(canvas, tok, g) {
     ctx.globalAlpha = 1;
   }
 
-  // satellites at their true sub-points — the overlay the design lacked. Used sats brighter/larger.
-  ctx.font = FONT; ctx.textAlign = 'left';
-  for (const sat of g.sats) {
-    if (!sat.geo || !Number.isFinite(sat.geo.lat) || !Number.isFinite(sat.geo.lon)) continue;
+  // the satellites, each at the point on the ground that is under it: large and bright = used
+  const say = names(ctx, w, h), sats = onGround(g.sats);
+  if (g.opts.time) say.keep(5 + g.opts.time.length * LETTER / 2, 9.5, g.opts.time.length * LETTER / 2 + 2, 7);
+  for (const sat of sats) {
     const p = P(sat.geo.lon, sat.geo.lat), col = tok[sat.tok] || tok.txt3;
     ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = sat.used === false ? 4 : 8;
     ctx.globalAlpha = sat.used === false ? 0.6 : 1;
     ctx.beginPath(); ctx.arc(p.x, p.y, sat.used === false ? 2.2 : 3, 0, TAU); ctx.fill();
-    ctx.shadowBlur = 0; ctx.globalAlpha = 1;
-    if (g.opts.labels) { ctx.fillStyle = tok.txt3; ctx.fillText(sat.key, p.x + 5, p.y + 3); }
+    ctx.shadowBlur = 0; ctx.globalAlpha = 1; say.keep(p.x, p.y, 4);
   }
 
   // sub-solar glyph — warm bloom
   if (g.sun) {
     const sp = P(g.sun.subLon, g.sun.subLat);
     ctx.fillStyle = tok.acq; ctx.shadowColor = tok.acq; ctx.shadowBlur = 16;
-    ctx.beginPath(); ctx.arc(sp.x, sp.y, 6, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.beginPath(); ctx.arc(sp.x, sp.y, 6, 0, TAU); ctx.fill(); ctx.shadowBlur = 0; say.keep(sp.x, sp.y, 7);
   }
 
-  // sub-lunar glyph — cool, dimmer than the sun, so celestial markers are symmetric with the
-  // polar plot (which was the only view drawing the moon). Radius tracks illuminated fraction.
+  // the point under the moon, cool and smaller. Its radius grows with the lit part.
   if (g.moon) {
     const mp = P(g.moon.subLon, g.moon.subLat), r = 3.5 + 2 * (g.moon.illum || 0);
     ctx.fillStyle = '#c8d2e6'; ctx.shadowColor = '#9fb0d0'; ctx.shadowBlur = 8;
-    ctx.beginPath(); ctx.arc(mp.x, mp.y, r, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
-    if (g.opts.labels) { ctx.fillStyle = tok.txt3; ctx.fillText('☾', mp.x + 6, mp.y + 3); }
+    ctx.beginPath(); ctx.arc(mp.x, mp.y, r, 0, TAU); ctx.fill(); ctx.shadowBlur = 0; say.keep(mp.x, mp.y, 6);
   }
 
   // observer — cross-haired ring
@@ -1031,8 +1023,13 @@ export function drawMap(canvas, tok, g) {
     ctx.strokeStyle = tok.lock; ctx.lineWidth = 1.4;
     ctx.beginPath(); ctx.arc(op.x, op.y, 5, 0, TAU); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(op.x - 8, op.y); ctx.lineTo(op.x + 8, op.y); ctx.moveTo(op.x, op.y - 8); ctx.lineTo(op.x, op.y + 8); ctx.stroke();
-    if (g.opts.labels) { ctx.fillStyle = tok.lock; ctx.fillText('OBS', op.x + 9, op.y - 7); }
+    say.keep(op.x, op.y, 8);
   }
+  if (g.opts.labels) {
+    for (const [at, text, gap, ink] of [[g.obs && P(g.obs.lon, g.obs.lat), 'OBSERVER', 10, tok.lock], [g.sun && P(g.sun.subLon, g.sun.subLat), 'SUN', 9, tok.acq], [g.moon && P(g.moon.subLon, g.moon.subLat), 'MOON', 8, tok.txt2]]) if (at) say.beside(text, at.x, at.y, gap, ink);
+    for (const sat of sats) { const p = P(sat.geo.lon, sat.geo.lat); say.beside(sat.key, p.x, p.y, 6, tok.txt3); }
+  }
+  tag(ctx, tok, { m: { l: 0, t: 0 }, iw: w, ih: h }, 'tl', g.opts.time, tok.txtHi);
 }
 
 // ---------------------------------------------------------------- brightness

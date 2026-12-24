@@ -21,6 +21,7 @@ async function simulation({ orbits = true, ...opts } = {}) {
     return { app, go, S: app.session.S, sec: () => now / 1000 };
 }
 const sigma = (v) => { const m = v.reduce((a, b) => a + b, 0) / v.length; return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length); };
+const firstFix = (app) => app.rv().posRows.find((r) => r.k === 'First fix after connecting').v;
 const sentences = (S, kind) => S.nmeaLog.map((l) => l.text).filter((l) => l.slice(3, 6) === kind || l.startsWith(kind));
 const heardIn = (lines) => new Set(lines.flatMap((l) => l.split('*')[0].split(',').slice(4).reduce((a, v, i, f) => (i % 4 === 0 && f[i + 3] !== undefined ? [...a, 'G' + v] : a), [])));
 
@@ -31,13 +32,13 @@ test('it starts like a clock that was switched on: searching first, then locked,
     go(3);
     assert.deepEqual(shown(), ['NO FIX', 'NO FIX', 'NO FIX', 'NO PULSE YET', 'absent', false]);
     assert.match(app.rv().connSub, /^SIMULATION/);
-    assert.equal(app.rv().ttffLabel, '—');
+    assert.equal(firstFix(app), '—');
     go(3);
     const few = S.sats.length;
     go(6);
     assert.deepEqual(shown(), ['LOCKED', '3D · HDOP ' + S.fix.hdop.toFixed(2), '3D FIX', 'GPS DISCIPLINED', 'sim', true]);
     assert.ok(few > 0 && few < S.sats.length, `the satellites come one after the other: ${few}, then ${S.sats.length}`);
-    assert.match(app.rv().ttffLabel, /^[678] s$/, 'the time to the first fix is measured');
+    assert.match(firstFix(app), /^[678] s$/, 'the time to the first fix is measured');
     assert.equal(app.rv().rkFresh, 'live');
 });
 
@@ -64,7 +65,7 @@ test('each room marks a simulation as one', async (t) => {
     go(12);
     const rv = app.rv();
     assert.deepEqual(['Satellites', 'Fix age', 'PPS edges', 'Significant to', 'Stream'].map((k) => readout(app, k)[2]), Array(5).fill('sim'), 'amber readouts in every room');
-    assert.deepEqual([rv.gSrc, rv.starSrc, rv.ppsBanner], ['SIMULATED', 'SIMULATED', 'SIMULATED PULSES']);
+    assert.deepEqual([rv.fFixSt, rv.ppsState, rv.ppsBanner], ['sim', 'sim', 'SIMULATED PULSES']);
     assert.ok(Object.entries(rv).every(([k, v]) => typeof v !== 'string' || !/\bLIVE\b/.test(v) || k === 'hwJsonStatus'), 'nothing is called live');
     assert.doesNotMatch(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), />LIVE</);
 });
@@ -77,9 +78,7 @@ test('the counts of the session start with it', async (t) => {
     assert.equal(S.passes, S.sats.filter((s) => s.cn0 != null).length);
     assert.ok(S.obsCount <= 5 * S.sats.length, 'observations of these 20 s: ' + S.obsCount);
     assert.equal(app.rv().tSeq !== '—' && Number(app.rv().tSeq) < 20, true, 'the pulses since the clock was switched on');
-    const { eFixes, eCsvN } = app.rv();
-    assert.ok(eFixes > 10 && eFixes <= 20, `EXPORT counts the fixes of the session: ${eFixes}`);
-    assert.match(eCsvN, /^15\d\d ROWS/, 'and the file has the half hour before it too');
+    assert.match(app.rv().sesItems[0].size, /^15\d\d rows, \d+ KB$/, 'and a file has the half hour before it too');
 });
 
 test('without orbits there are no satellites, and their number is a dash', async (t) => {
@@ -146,9 +145,9 @@ test('a download holds one source and has it in its name', async (t) => {
     const { app, go } = await simulation({ orbits: false });
     go(10);
     const files = []; app.dl = (name, type, text) => files.push([name, text]);
-    const all = () => { files.length = 0; const rv = app.rv(); rv.onDlCsv(); rv.onDlJson(); rv.onDlGpx(); rv.onDlNmea(); rv.onDlSat(); return Object.fromEntries(files); };
+    const all = () => { files.length = 0; for (const r of app.rv().sesItems) r.save(); return Object.fromEntries(files); };
     let got = all();
-    assert.deepEqual(Object.keys(got), ['pcc-simulation.csv', 'pcc-simulation.json', 'pcc-simulation.gpx', 'pcc-simulation.nmea', 'pcc-simulation-sats.csv']);
+    assert.deepEqual(Object.keys(got), ['pcc-simulation.csv', 'pcc-simulation.json', 'pcc-simulation.gpx', 'pcc-simulation-sats.csv', 'pcc-simulation.nmea']);
     assert.equal(JSON.parse(got['pcc-simulation.json']).source, 'simulation');
     assert.match(got['pcc-simulation.gpx'], /<name>PCC simulation<\/name>/);
     assert.ok(got['pcc-simulation.nmea'].split('\n').every((l) => /^\$(G|PM)/.test(l)), 'sentences, and no notes of the app');
@@ -171,7 +170,7 @@ test('after CONNECT nothing of the simulation is left', async (t) => {
     assert.ok(sentences(S, 'RMC').length === 3 && !S.nmeaLog.some((l) => /SIMULATION/.test(l.text)), 'the monitor has the clock\'s lines');
     assert.deepEqual([S.posHist.length <= 3, S.trails.size, S.pps.list.length <= 3, S.stab, S.star], [true, 0, true, null, null]);
     const files = []; app.dl = (name, type, text) => files.push([name, text]);
-    app.rv().onDlNmea(); app.rv().onDlJson();
+    for (const name of ['NMEA', 'SESSION JSON']) app.rv().sesItems.find((r) => r.name === name).save();
     assert.equal(files[0][0], 'pcc-clock.nmea'); assert.equal(JSON.parse(files[1][1]).source, 'clock');
     assert.equal(files[0][1].split('\n').filter((l) => /RMC/.test(l)).length, 3);
     await app.realdev.disconnect();

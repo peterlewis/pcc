@@ -183,6 +183,12 @@ export function createRealDevice(session, opts = {}) {
         S.fix.type = !S.fix.valid ? 0 : u && u.type > 1 ? u.type : null;
         S.fix.sats = !S.fix.valid ? 0 : Math.max(ggaUsed ?? 0, u ? u.used.size : 0) || ggaUsed;
     }
+    /// The last second of the histories. The receiver names the satellites and the DOP of a second after its GGA, so the
+    /// second is complete when they have come.
+    function thisSecond() {
+        const { type, sats, hdop, pdop, vdop } = S.fix;
+        Object.assign(S.fixHist.at(-1) ?? {}, { type, sats }); Object.assign(S.dopHist.at(-1) ?? {}, { h: hdop, p: pdop, v: vdop });
+    }
 
     // ---- $PMTXTS → S.pps: the clock sends one for each pulse of the receiver (`pps = on`), and none without a pulse.
     let ppsLastSeq = null;
@@ -259,7 +265,7 @@ export function createRealDevice(session, opts = {}) {
         const news = fromGnss ? sky.push(text, lastRxT) : null;
         if (held) return;   // REVIEW owns S: the clock is still alive (watchdog stamped), its telemetry waits
         S.lastRxT = lastRxT;
-        if (news === 'used') solution(lastRxT);
+        if (news === 'used') { solution(lastRxT); if (lastHistT === Math.floor(lastRxT / 1000)) thisSecond(); }
         if (news) showSky(lastRxT, news === 'list');
 
         // GGA — position + fix quality → S.fix

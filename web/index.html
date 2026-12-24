@@ -405,306 +405,122 @@
         </sc-if>
 
         <sc-if value="{{sec_satellites}}" hint-placeholder-val="{{false}}">
-          <div data-screen-label="Satellites" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:minmax(430px,1.5fr) minmax(300px,1fr);gap:14px;align-items:start;max-width:1560px">
-            <section class="mod">
-              <div class="panelhead">
-                <span class="lbl">03 · SKY PLOT</span>
-                <span class="lbl lbl--nano">N UP · RINGS 30°/60° · SIZE = C/N₀ · FILLED = USED</span>
-              </div>
-              <div style="padding:12px">
-                <canvas ref="{{refSky}}" style="width:100%;height:520px;display:block"></canvas>
-              </div>
-              <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:10px 12px;border-top:1px solid var(--line)">
-                <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-                  <span class="lbl">LAYERS</span>
-                  <button onClick="{{oTrails}}" class="cbtn cbtn--tight"><span style="{{cbTrails}}"></span>TRAILS</button>
-                  <button onClick="{{oHeat}}" class="cbtn cbtn--tight"><span style="{{cbHeat}}"></span>HEATMAP</button>
-                  <button onClick="{{oHoriz}}" class="cbtn cbtn--tight"><span style="{{cbHoriz}}"></span>HORIZON</button>
-                  <button onClick="{{oLabels}}" class="cbtn cbtn--tight"><span style="{{cbLabels}}"></span>LABELS</button>
-                </div>
-                <span class="spacer"></span>
-                <div style="display:flex;align-items:center;gap:10px;transition:opacity .15s;{{spanDim}}">
-                  <span class="lbl" title="Span of TRAILS and HEATMAP. Shared with GROUND TRACK. Connected: up to 24 h from the pccd recorder.">SPAN</span>
-                  <div class="seg">
-                    <button onClick="{{oTrail45}}" style="{{ssTrail45}}">45M</button>
-                    <button onClick="{{oTrail1h}}" style="{{ssTrail1h}}">1H</button>
-                    <button onClick="{{oTrail3h}}" style="{{ssTrail3h}}">3H</button>
-                    <button onClick="{{oTrail6h}}" style="{{ssTrail6h}}">6H</button>
-                    <button onClick="{{oTrail12h}}" style="{{ssTrail12h}}">12H</button>
-                    <button onClick="{{oTrail24h}}" style="{{ssTrail24h}}">24H</button>
-                  </div>
-                </div>
-              </div>
-            </section>
-            <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="room" data-screen-label="Satellites">
+            <div class="split">
               <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">GPS FIX</span>
-                  <span class="lbl lbl--nano">{{fFix}}</span>
+                <div class="mod__head"><h2 class="mod__title">Sky plot</h2><div class="mod__tools"><div class="seg" role="group" aria-label="Span of the trails and the heat map"><sc-for list="{{skySpans}}" as="s" hint-placeholder-count="6"><button class="seg__btn" aria-pressed="{{s.on}}" disabled="{{s.off}}" onClick="{{s.pick}}">{{s.name}}</button></sc-for></div></div></div>
+                <div class="mod__body">
+                  <figure class="plot plot--4" data-theme="dark"><canvas role="img" aria-label="The satellites, the sun and the moon in the sky above the clock" ref="{{refSky}}"></canvas><figcaption class="keys"><span class="key" data-key="gps">GPS</span><span class="key" data-key="glo">GLO</span><span class="key" data-key="gal">GAL</span><span class="key" data-key="bds">BDS</span></figcaption></figure>
+                  <div class="line" role="group" aria-label="Layers"><sc-for list="{{skyLayers}}" as="l" hint-placeholder-count="4"><button class="switch" role="switch" aria-checked="{{l.on}}" onClick="{{l.set}}">{{l.name}}</button></sc-for></div>
                 </div>
-                <div class="row"><span class="sub">Latitude</span><span class="val">{{fLat}}</span></div>
-                <div class="row"><span class="sub">Longitude</span><span class="val">{{fLon}}</span></div>
-                <div class="row"><span class="sub">Altitude</span><span class="val">{{fAlt}}</span></div>
-                <div class="row"><span class="sub">HDOP</span><span class="val">{{fHdop}}</span></div>
-                <div class="row"><span class="sub">Satellites used / in view</span><span class="val">{{fSatsUV}}</span></div>
-                <div class="row row--plain"><span class="sub">Maidenhead grid</span><span class="val">{{fGrid}}</span></div>
+                <div class="mod__foot"><p class="legend">{{skyLegend}}</p></div>
               </section>
-              <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">CELESTIAL</span>
-                  <span class="lbl lbl--nano">OBSERVER FRAME</span>
-                </div>
-                <div class="row"><span class="sub">Sun alt / az</span><span class="val">{{cSunAlt}} / {{cSunAz}}</span></div>
-                <div class="row"><span class="sub">Moon alt / az</span><span class="val">{{cMoonAlt}} / {{cMoonAz}}</span></div>
-                <div class="row"><span class="sub">Moon phase</span><span class="val">{{cMoonPhase}} · {{cMoonIllum}}</span></div>
-                <div class="row"><span class="sub">Sunrise</span><span class="val">{{cRise}}</span></div>
-                <div class="row row--plain"><span class="sub">Sunset</span><span class="val">{{cSet}}</span></div>
-              </section>
-              <sc-if value="{{starShow}}" hint-placeholder-val="{{false}}">
+              <div class="stack">
                 <section class="mod">
-                  <div class="panelhead">
-                    <span class="lbl">NEXT TRANSITS</span>
-                    <span class="lbl lbl--nano">{{starSrc}} · $PMSTAR</span>
+                  <div class="mod__head"><h2 class="mod__title">GPS fix</h2><span class="mod__stat" data-state="{{fFixSt}}">{{fFix}}</span></div>
+                  <dl class="rows"><sc-for list="{{fixRows}}" as="r" hint-placeholder-count="3"><div class="row"><dt class="row__k">{{r.k}}</dt><dd class="row__v" data-state="{{r.st}}">{{r.v}}</dd></div></sc-for></dl>
+                </section>
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Sun and moon</h2></div>
+                  <div class="mod__body">
+                    <div class="table" role="table" aria-label="Where the sun and the moon stand">
+                      <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">Altitude</span><span class="table__h" role="columnheader">Azimuth</span></div>
+                      <div class="table__rows" role="rowgroup"><sc-for list="{{skyBodies}}" as="b" hint-placeholder-count="2"><div class="table__row" role="row"><span class="table__k" role="rowheader">{{b.k}}</span><span class="table__v" role="cell" data-state="{{b.st}}">{{b.el}}</span><span class="table__v" role="cell" data-state="{{b.st}}">{{b.az}}</span></div></sc-for></div>
+                    </div>
                   </div>
-                  <div style="padding:10px 12px">
-                    <sc-for list="{{starRows}}" as="b" hint-placeholder-count="4">
-                      <div style="display:grid;grid-template-columns:52px 1fr 44px 22px;gap:8px;align-items:center;padding:2.5px 0">
-                        <span style="font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt2)">{{b.name}}</span>
-                        <span style="font-family:var(--mono);font-size:var(--fs-label);color:var(--txt-hi);text-align:right">{{b.eta}}</span>
-                        <span style="font-family:var(--mono);font-size:var(--fs-label);color:var(--txt);text-align:right">{{b.alt}}</span>
-                        <span style="font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt3);text-align:right">{{b.dir}}</span>
+                  <dl class="rows"><sc-for list="{{skyRows}}" as="r" hint-placeholder-count="3"><div class="row"><dt class="row__k">{{r.k}}</dt><dd class="row__v" data-state="{{r.st}}">{{r.v}}</dd></div></sc-for></dl>
+                </section>
+                <sc-if value="{{starShow}}" hint-placeholder-val="{{false}}">
+                  <section class="mod">
+                    <div class="mod__head"><h2 class="mod__title">Next star transits</h2></div>
+                    <div class="mod__body">
+                      <div class="table" role="table" aria-label="The next stars to cross the meridian">
+                        <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">In</span><span class="table__h" role="columnheader">Altitude</span><span class="table__h" role="columnheader">Towards</span></div>
+                        <div class="table__rows" role="rowgroup"><sc-for list="{{starRows}}" as="b" hint-placeholder-count="4"><div class="table__row" role="row"><span class="table__k" role="rowheader">{{b.k}}</span><span class="table__v" role="cell">{{b.in}}</span><span class="table__v" role="cell">{{b.alt}}</span><span class="table__v" role="cell">{{b.dir}}</span></div></sc-for></div>
                       </div>
-                    </sc-for>
+                    </div>
+                  </section>
+                </sc-if>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+        <sc-if value="{{sec_signal}}" hint-placeholder-val="{{false}}">
+          <div class="room" data-screen-label="Signal">
+            <div class="split">
+              <div class="stack">
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">C/N₀ against elevation</h2></div>
+                  <div class="mod__body">
+                    <figure class="plot plot--3" data-theme="dark"><canvas role="img" aria-label="Signal strength of each satellite against its elevation" ref="{{refCn0elev}}"></canvas><figcaption class="keys"><span class="key" data-key="gps">GPS</span><span class="key" data-key="glo">GLO</span><span class="key" data-key="gal">GAL</span><span class="key" data-key="bds">BDS</span></figcaption></figure>
+                    <div class="line"><button class="switch" role="switch" aria-checked="{{sigMedian}}" onClick="{{onMedian}}">Median of each 10°</button></div>
                   </div>
                 </section>
-              </sc-if>
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">C/N₀ over time</h2><div class="mod__tools"><div class="seg" role="group" aria-label="Satellite system"><sc-for list="{{sigSystems}}" as="s" hint-placeholder-count="5"><button class="seg__btn" aria-pressed="{{s.on}}" onClick="{{s.pick}}">{{s.name}}</button></sc-for></div><div class="seg" role="group" aria-label="Time span"><sc-for list="{{posWindows}}" as="s" hint-placeholder-count="5"><button class="seg__btn" aria-pressed="{{s.on}}" onClick="{{s.pick}}">{{s.name}}</button></sc-for></div></div></div>
+                  <div class="mod__body"><figure class="plot plot--3" data-theme="dark"><canvas role="img" aria-label="Signal strength over time" ref="{{refCn0time}}"></canvas><figcaption class="keys"><span class="key" data-key="gps">GPS</span><span class="key" data-key="glo">GLO</span><span class="key" data-key="gal">GAL</span><span class="key" data-key="bds">BDS</span></figcaption></figure></div>
+                  <div class="mod__foot"><p class="legend">The eight satellites with the strongest signal now. The time span is also that of POSITION.</p></div>
+                </section>
+              </div>
               <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">SESSION</span>
-                  <span class="lbl lbl--nano">RECORDED PASSES</span>
-                </div>
-                <div class="row"><span class="sub">Started</span><span class="val">{{sStarted}}</span></div>
-                <div class="row"><span class="sub">Passes</span><span class="val">{{sPasses}}</span></div>
-                <div class="row"><span class="sub">Observations</span><span class="val">{{sObs}}</span></div>
-                <div class="row"><span class="sub">Peak elevation</span><span class="val">{{sPeak}}</span></div>
-                <div class="row"><span class="sub">Sky coverage</span><span class="val">{{sCover}}</span></div>
-                <div style="display:flex;align-items:center;gap:14px;padding:8px 12px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt2)">
-                  <span style="display:flex;align-items:center;gap:5px"><span style="width:9px;height:9px;background:var(--gps)"></span>GPS {{nGps}}</span>
-                  <span style="display:flex;align-items:center;gap:5px"><span style="width:9px;height:9px;background:var(--glo)"></span>GLO {{nGlo}}</span>
-                  <span style="display:flex;align-items:center;gap:5px"><span style="width:9px;height:9px;background:var(--gal)"></span>GAL {{nGal}}</span>
-                  <span style="display:flex;align-items:center;gap:5px"><span style="width:9px;height:9px;background:var(--bds)"></span>BDS {{nBds}}</span>
-                </div>
-              </section>
-            </div>
-          </div>
-        </sc-if>
-
-        <sc-if value="{{sec_signal}}" hint-placeholder-val="{{false}}">
-          <div data-screen-label="Signal" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:flex;flex-direction:column;gap:14px;max-width:1560px">
-            <div style="display:grid;grid-template-columns:minmax(420px,1.4fr) minmax(300px,1fr);gap:14px;align-items:stretch">
-              <section class="mod mod--col">
-                <div class="panelhead">
-                  <span class="lbl">04 · C/N₀ VS ELEVATION</span>
-                  <span class="lbl lbl--nano">ANTENNA / MULTIPATH QC</span>
-                </div>
-                <div style="padding:12px;flex:1">
-                  <canvas ref="{{refCn0elev}}" style="width:100%;height:320px;display:block"></canvas>
-                </div>
-                <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 12px;border-top:1px solid var(--line)">
-                  <button onClick="{{oMedian}}" class="cbtn cbtn--tight"><span style="{{cbMedian}}"></span>BINNED MEDIAN</button>
-                  <span class="spacer"></span>
-                  <span style="display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt2)"><span style="width:9px;height:9px;background:var(--gps)"></span>GPS</span>
-                  <span style="display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt2)"><span style="width:9px;height:9px;background:var(--glo)"></span>GLO</span>
-                  <span style="display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt2)"><span style="width:9px;height:9px;background:var(--gal)"></span>GAL</span>
-                  <span style="display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt2)"><span style="width:9px;height:9px;background:var(--bds)"></span>BDS</span>
-                </div>
-              </section>
-              <section class="mod mod--col">
-                <div class="panelhead">
-                  <span class="lbl">SIGNAL BARS</span>
-                  <span class="lbl lbl--nano">dB-Hz · DIM = UNUSED</span>
-                </div>
-                <div style="padding:10px 12px;overflow-y:auto;max-height:378px">
-                  <sc-for list="{{barRows}}" as="b" hint-placeholder-count="8">
-                    <div style="display:grid;grid-template-columns:42px 1fr 44px 30px;gap:8px;align-items:center;padding:2.5px 0;opacity:{{b.dim}}">
-                      <span style="font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt2)">{{b.key}}</span>
-                      <span style="position:relative;display:block;height:8px;background:var(--well);border:1px solid var(--line-soft)">
-                        <span style="position:absolute;left:0;top:0;bottom:0;width:{{b.w}};background:{{b.color}}"></span>
-                      </span>
-                      <span style="font-family:var(--mono);font-size:var(--fs-label);color:{{b.valColor}};text-align:right">{{b.val}}</span>
-                      <span style="font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt3);text-align:right">{{b.el}}</span>
+                <div class="mod__head"><h2 class="mod__title">Satellites in view</h2></div>
+                <div class="mod__body">
+                  <sc-if value="{{barsNone}}" hint-placeholder-val="{{false}}"><p class="note">No satellites.</p></sc-if>
+                  <sc-if value="{{barsOn}}" hint-placeholder-val="{{true}}">
+                    <div class="table" role="table" aria-label="Signal and elevation of each satellite">
+                      <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">dB-Hz</span><span class="table__h" role="columnheader">Elevation</span></div>
+                      <div class="table__rows" role="rowgroup"><sc-for list="{{barRows}}" as="b" hint-placeholder-count="8"><div class="table__row" role="row"><span class="table__k" role="rowheader">{{b.k}}<span class="only-heard"> {{b.says}}</span></span><span class="table__v table__fill" role="cell"><progress class="bar" data-key="{{b.tok}}" data-hollow="{{b.hollow}}" max="55" value="{{b.cn0}}" aria-hidden="true"></progress></span><span class="table__v" role="cell" data-state="{{b.st}}">{{b.val}}</span><span class="table__v" role="cell">{{b.el}}</span></div></sc-for></div>
                     </div>
-                  </sc-for>
-                </div>
-              </section>
-            </div>
-            <section class="mod">
-              <div class="panelhead">
-                <span class="lbl">C/N₀ OVER TIME — PER PRN</span>
-                <span class="lbl lbl--nano">TOP 8 BY SIGNAL</span>
-              </div>
-              <div style="padding:12px">
-                <canvas ref="{{refCn0time}}" style="width:100%;height:250px;display:block"></canvas>
-              </div>
-              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-top:1px solid var(--line)">
-                <span class="lbl">CONSTELLATION</span>
-                <div class="seg">
-                  <button onClick="{{oFilAll}}" style="{{ssFilAll}}">ALL</button>
-                  <button onClick="{{oFilG}}" style="{{ssFilG}}">GPS</button>
-                  <button onClick="{{oFilR}}" style="{{ssFilR}}">GLO</button>
-                  <button onClick="{{oFilE}}" style="{{ssFilE}}">GAL</button>
-                  <button onClick="{{oFilC}}" style="{{ssFilC}}">BDS</button>
-                </div>
-                <span class="spacer"></span>
-                <span class="lbl" title="Shared with POSITION">WINDOW</span>
-                <div class="seg">
-                  <button onClick="{{oPwin15}}" style="{{ssPwin15}}">15M</button>
-                  <button onClick="{{oPwin30}}" style="{{ssPwin30}}">30M</button>
-                  <button onClick="{{oPwin1h}}" style="{{ssPwin1h}}">1H</button>
-                  <button onClick="{{oPwin6h}}" style="{{ssPwin6h}}">6H</button>
-                  <button onClick="{{oPwin24h}}" style="{{ssPwin24h}}">24H</button>
-                </div>
-              </div>
-            </section>
-          </div>
-        </sc-if>
-
-        <sc-if value="{{sec_position}}" hint-placeholder-val="{{false}}">
-          <div data-screen-label="Position" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:minmax(430px,1.2fr) minmax(330px,1fr);gap:14px;align-items:start;max-width:1560px">
-            <section class="mod">
-              <div class="panelhead">
-                <span class="lbl">05 · STATIC-POSITION SCATTER</span>
-                <span class="lbl lbl--nano">E/N OFFSET FROM RUNNING MEAN</span>
-              </div>
-              <div style="padding:12px">
-                <canvas ref="{{refPosScatter}}" style="width:100%;height:500px;display:block"></canvas>
-              </div>
-              <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line)">
-                <span class="lbl" title="Shared with SIGNAL C/N₀ over time">WINDOW</span>
-                <div class="seg">
-                  <button onClick="{{oPwin15}}" style="{{ssPwin15}}">15M</button>
-                  <button onClick="{{oPwin30}}" style="{{ssPwin30}}">30M</button>
-                  <button onClick="{{oPwin1h}}" style="{{ssPwin1h}}">1H</button>
-                  <button onClick="{{oPwin6h}}" style="{{ssPwin6h}}">6H</button>
-                  <button onClick="{{oPwin24h}}" style="{{ssPwin24h}}">24H</button>
-                </div>
-                <span class="meta">ONE DOT PER FIX · AGE-FADED · 6H / 24H FROM pccd</span>
-              </div>
-            </section>
-            <div style="display:flex;flex-direction:column;gap:14px">
-              <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">PRECISION</span>
-                  <span class="lbl lbl--nano">FROM POSITION SCATTER</span>
-                </div>
-                <div class="pcc-cards" style="display:grid;grid-template-columns:1fr 1fr">
-                  <div style="padding:var(--pad-panel-y) var(--pad-panel-x);border-right:1px solid var(--line-soft)">
-                    <div class="lbl lbl--stack">CEP 50%</div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-heading);font-weight:700;color:var(--txt)">{{pCep}}</div>
-                  </div>
-                  <div style="padding:12px">
-                    <div class="lbl lbl--stack">2DRMS 95%</div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-heading);font-weight:700;color:var(--txt)">{{pDrms}}</div>
-                  </div>
-                </div>
-                <div style="display:flex;justify-content:space-between;gap:16px;padding:5px 12px;border-top:1px solid var(--line)"><span class="sub">σ east / σ north</span><span class="val">{{pSigE}} / {{pSigN}}</span></div>
-                <div style="display:flex;justify-content:space-between;gap:16px;padding:5px 12px;border-top:1px solid var(--line)"><span class="sub">Mean latitude</span><span class="val">{{pMeanLat}}</span></div>
-                <div style="display:flex;justify-content:space-between;gap:16px;padding:5px 12px;border-top:1px solid var(--line)"><span class="sub">Mean longitude</span><span class="val">{{pMeanLon}}</span></div>
-                <div style="display:flex;justify-content:space-between;gap:16px;padding:5px 12px;border-top:1px solid var(--line)"><span class="sub">Fixes in window</span><span class="val">{{pN}}</span></div>
-                <div style="display:flex;justify-content:space-between;gap:16px;padding:5px 12px;border-top:1px solid var(--line)"><span class="sub">First fix after connect</span><span class="val">{{ttffLabel}}</span></div>
-              </section>
-              <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">DOP HISTORY</span>
-                  <span class="lbl lbl--nano">HDOP — · PDOP – – · VDOP · ·</span>
-                </div>
-                <div style="padding:12px">
-                  <canvas ref="{{refDop}}" style="width:100%;height:170px;display:block"></canvas>
-                </div>
-              </section>
-              <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">FIX CONTINUITY</span>
-                  <span class="lbl lbl--nano">TYPE BAND + SATS USED</span>
-                </div>
-                <div style="padding:12px">
-                  <canvas ref="{{refCont}}" style="width:100%;height:160px;display:block"></canvas>
-                </div>
-              </section>
-            </div>
-          </div>
-        </sc-if>
-
-        <sc-if value="{{sec_ground}}" hint-placeholder-val="{{false}}">
-          <div data-screen-label="Ground track" class="pcc-cards" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:1fr minmax(280px,330px);gap:14px;align-items:start;max-width:1560px">
-            <section class="mod">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:var(--pad-panel-y) var(--pad-panel-x) 0">
-                <span class="lbl">07 · GROUND TRACK</span>
-                <div style="display:flex;align-items:center;gap:10px">
-                  <sc-if value="{{gtGlobeOn}}" hint-placeholder-val="{{true}}"><span class="lbl lbl--nano">ORTHOGRAPHIC · DRAG TO ROTATE</span></sc-if>
-                  <sc-if value="{{gtFlatOn}}" hint-placeholder-val="{{false}}"><span class="lbl lbl--nano">WORLD · EQUIRECTANGULAR</span></sc-if>
-                  <span class="lbl">PROJECTION</span>
-                  <div class="seg">
-                    <button onClick="{{onProjGlobe}}" style="{{ssProjGlobe}}">GLOBE</button>
-                    <button onClick="{{onProjFlat}}" style="{{ssProjFlat}}">FLAT</button>
-                  </div>
-                </div>
-              </div>
-              <sc-if value="{{gtGlobeOn}}" hint-placeholder-val="{{true}}">
-                <div style="position:relative;padding:10px">
-                  <canvas ref="{{refGlobe}}" style="width:100%;height:560px;display:block;cursor:grab"></canvas>
-                  <sc-if value="{{globeClockOn}}" hint-placeholder-val="{{false}}">
-                    <div style="position:absolute;top:20px;right:22px;font-family:var(--mono);font-size:var(--fs-data-sm);letter-spacing:.1em;color:var(--txt2)">{{gClock}}</div>
                   </sc-if>
                 </div>
-              </sc-if>
-              <sc-if value="{{gtFlatOn}}" hint-placeholder-val="{{false}}">
-                <div style="position:relative;padding:10px">
-                  <canvas ref="{{refMap}}" style="width:100%;aspect-ratio:2/1;display:block"></canvas>
-                  <div style="position:absolute;top:20px;right:22px;font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.1em;color:var(--txt2)">{{gSub}}</div>
-                </div>
-              </sc-if>
-              <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 12px;border-top:1px solid var(--line)">
-                <button onClick="{{oGTerm}}" class="cbtn cbtn--tight"><span style="{{cbGTerm}}"></span>TERMINATOR</button>
-                <button onClick="{{oGTrails}}" class="cbtn cbtn--tight"><span style="{{cbGTrails}}"></span>TRAILS</button>
-                <button onClick="{{oGLabels}}" class="cbtn cbtn--tight"><span style="{{cbGLabels}}"></span>LABELS</button>
-                <button onClick="{{oGGrat}}" class="cbtn cbtn--tight"><span style="{{cbGGrat}}"></span>GRATICULE</button>
-                <sc-if value="{{gtGlobeOn}}" hint-placeholder-val="{{true}}">
-                  <button onClick="{{oGRot}}" class="cbtn cbtn--tight"><span style="{{cbGRot}}"></span>AUTO-ROTATE</button>
-                  <button onClick="{{oGClock}}" class="cbtn cbtn--tight"><span style="{{cbGClock}}"></span>CLOCK OVERLAY</button>
-                </sc-if>
-                <span class="spacer"></span>
-                <span class="lbl" title="Span of the ground-track trails. Shared with SKY PLOT.">SPAN</span>
-                <div class="seg">
-                  <button onClick="{{oTrail45}}" style="{{ssTrail45}}">45M</button>
-                  <button onClick="{{oTrail1h}}" style="{{ssTrail1h}}">1H</button>
-                  <button onClick="{{oTrail3h}}" style="{{ssTrail3h}}">3H</button>
-                  <button onClick="{{oTrail6h}}" style="{{ssTrail6h}}">6H</button>
-                  <button onClick="{{oTrail12h}}" style="{{ssTrail12h}}">12H</button>
-                  <button onClick="{{oTrail24h}}" style="{{ssTrail24h}}">24H</button>
-                </div>
-              </div>
-            </section>
-            <div style="display:flex;flex-direction:column;gap:14px">
-              <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">READOUTS</span>
-                  <span class="lbl lbl--nano">{{gSrc}}</span>
-                </div>
-                <div class="row"><span class="sub">Sub-solar point</span><span class="val">{{gSub}}</span></div>
-                <div class="row"><span class="sub">In view at observer</span><span class="val">{{gVis}}</span></div>
-                <div class="row row--plain"><span class="sub">Observer grid</span><span class="val">{{fGrid}}</span></div>
-              </section>
-              <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">NOTES</span>
-                </div>
-                <div style="padding:10px 12px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.7">DOT = SUB-SATELLITE POINT · TRAIL = GROUND TRACK<br>SUN GOLD · MOON COOL · OBSERVER GREEN<br>{{landNote}}</div>
+                <div class="mod__foot"><p class="legend">Filled: used in the fix.</p></div>
               </section>
             </div>
           </div>
         </sc-if>
-
+        <sc-if value="{{sec_position}}" hint-placeholder-val="{{false}}">
+          <div class="room" data-screen-label="Position">
+            <div class="split">
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Position</h2><div class="mod__tools"><div class="seg" role="group" aria-label="Time span"><sc-for list="{{posWindows}}" as="s" hint-placeholder-count="5"><button class="seg__btn" aria-pressed="{{s.on}}" onClick="{{s.pick}}">{{s.name}}</button></sc-for></div></div></div>
+                <div class="mod__body fill"><figure class="plot plot--fill" data-theme="dark"><canvas role="img" aria-label="Each fix, in metres east and north of the mean" ref="{{refPosScatter}}"></canvas></figure></div>
+                <div class="mod__foot"><p class="legend">Each dot is a fix, in metres from the mean, and it fades with age. The time span is that of all charts here, and of C/N₀ over time in SIGNAL.</p></div>
+              </section>
+              <div class="stack">
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Precision</h2><span class="mod__stat">{{pN}}</span></div>
+                  <div class="mod__body"><div class="half">
+                    <div><h3 class="name">CEP, 50 %</h3><div class="big">{{pCep}}<span class="unit">{{pCepU}}</span></div></div>
+                    <div><h3 class="name">2DRMS, 95 %</h3><div class="big">{{pDrms}}<span class="unit">{{pDrmsU}}</span></div></div>
+                  </div></div>
+                  <dl class="rows"><sc-for list="{{posRows}}" as="r" hint-placeholder-count="5"><div class="row"><dt class="row__k">{{r.k}}</dt><dd class="row__v" data-state="{{r.st}}">{{r.v}}</dd></div></sc-for></dl>
+                  <div class="mod__foot"><p class="legend">Half of the fixes are within CEP of the mean, 95 % within 2DRMS.</p></div>
+                </section>
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">DOP</h2></div>
+                  <div class="mod__body"><figure class="plot plot--1" data-theme="dark"><canvas role="img" aria-label="HDOP, PDOP and VDOP over time" ref="{{refDop}}"></canvas><figcaption class="keys"><span class="key" data-key="lock">HDOP</span><span class="key">PDOP</span><span class="key" data-key="gps">VDOP</span></figcaption></figure></div>
+                </section>
+                <section class="mod">
+                  <div class="mod__head"><h2 class="mod__title">Fix continuity</h2></div>
+                  <div class="mod__body"><figure class="plot plot--1" data-theme="dark"><canvas role="img" aria-label="Type of the fix and number of satellites used, over time" ref="{{refCont}}"></canvas></figure></div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+        <sc-if value="{{sec_ground}}" hint-placeholder-val="{{false}}">
+          <div class="room" data-screen-label="Ground track">
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Ground track</h2><div class="mod__tools"><div class="seg" role="group" aria-label="View"><sc-for list="{{groundViews}}" as="g" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{g.on}}" onClick="{{g.pick}}">{{g.name}}</button></sc-for></div><div class="seg" role="group" aria-label="Span of the trails"><sc-for list="{{trackSpans}}" as="s" hint-placeholder-count="6"><button class="seg__btn" aria-pressed="{{s.on}}" disabled="{{s.off}}" onClick="{{s.pick}}">{{s.name}}</button></sc-for></div></div></div>
+              <div class="mod__body">
+                <sc-if value="{{gtGlobeOn}}" hint-placeholder-val="{{true}}"><figure class="plot plot--4" data-theme="dark"><canvas role="img" aria-label="The satellites over a globe" ref="{{refGlobe}}"></canvas><figcaption class="keys"><sc-for list="{{groundKeys}}" as="y" hint-placeholder-count="7"><span class="key" data-key="{{y.k}}">{{y.name}}</span></sc-for></figcaption></figure></sc-if>
+                <sc-if value="{{gtFlatOn}}" hint-placeholder-val="{{false}}"><figure class="plot plot--map" data-theme="dark"><canvas role="img" aria-label="The satellites over a map of the world" ref="{{refMap}}"></canvas><figcaption class="keys"><sc-for list="{{groundKeys}}" as="y" hint-placeholder-count="7"><span class="key" data-key="{{y.k}}">{{y.name}}</span></sc-for></figcaption></figure></sc-if>
+                <div class="line" role="group" aria-label="Layers"><sc-for list="{{groundLayers}}" as="l" hint-placeholder-count="6"><button class="switch" role="switch" aria-checked="{{l.on}}" disabled="{{l.off}}" onClick="{{l.set}}">{{l.name}}</button></sc-for></div>
+              </div>
+              <div class="mod__foot"><p class="legend">{{groundLegend}}</p></div>
+            </section>
+          </div>
+        </sc-if>
         <sc-if value="{{sec_archive}}" hint-placeholder-val="{{false}}">
           <div class="room" data-screen-label="Archive">
             <section class="mod">
@@ -718,157 +534,43 @@
           </div>
         </sc-if>
         <sc-if value="{{sec_export}}" hint-placeholder-val="{{false}}">
-          <div data-screen-label="Export" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:minmax(320px,1fr) minmax(380px,1.4fr);gap:14px;align-items:start;max-width:1180px">
-            <!-- RECORDER — one record of the clock: pccd's flight recorder when it runs (the full stream
-                 30 d + summaries), else this browser's log (the stream 24 h + 1-minute summaries). The
-                 header's REC lamp opens this panel. -->
-            <section class="mod" data-recorder="1" style="grid-column:1/-1">
-              <div class="mod__strip">RECORDER<span class="mod__stat mod__stat--case" data-state="{{recStatState}}">{{recStat}}</span></div>
-              <div class="mod__field mod__field--col">
-                <div class="well">
-                  <div class="kv"><span class="kv__k">SOURCE</span><span class="kv__v">{{recSource}}</span></div>
-                  <div class="kv"><span class="kv__k">STREAM</span><span class="kv__v">{{recStream}}</span></div>
-                  <div class="kv"><span class="kv__k">SUMMARY</span><span class="kv__v">{{recSummary}}</span></div>
-                  <sc-if value="{{recPccd}}" hint-placeholder-val="{{false}}">
-                    <div class="kv"><span class="kv__k">KEEP</span><span class="kv__v">{{recKeep}}</span></div>
-                  </sc-if>
+          <div class="room" data-screen-label="Export">
+            <sc-if value="{{recOn}}" hint-placeholder-val="{{true}}">
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Rewind</h2><span class="badge">BETA</span></div>
+                <div class="mod__body">
+                  <figure class="plot" data-theme="dark"><canvas role="slider" tabindex="0" aria-label="Moment of the recording" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="{{rvAt}}" aria-valuetext="{{rvTime}}" onKeydown="{{onRvKey}}" ref="{{refReviewCanvas}}"></canvas></figure>
+                  <div class="rack" role="list" aria-label="What the clock said then"><sc-for list="{{rvRack}}" as="c" hint-placeholder-count="6"><div class="rack__cell" role="listitem" data-state="{{c.state}}"><div class="rack__k">{{c.k}}</div><div class="rack__v" data-size="{{c.size}}">{{c.v}}<span class="unit">{{c.u}}</span></div><div class="rack__s">{{c.s}}</div></div></sc-for></div>
+                  <div class="line"><button class="btn" disabled="{{rvOff}}" onClick="{{onReviewPlayPause}}">{{rvPlay}}</button><button class="btn" aria-pressed="{{reviewing}}" disabled="{{rvOff}}" onClick="{{onReviewDrive}}">Review in all rooms</button></div>
                 </div>
-                <sc-if value="{{recBrowser}}" hint-placeholder-val="{{true}}">
-                  <div class="ctl">
-                    <button onClick="{{onTelLog}}" class="cbtn"><span style="{{cbTelLog}}"></span>LOG MY CLOCK'S DATA</button>
-                    <span class="spacer"></span>
-                    <span class="ctl__k">KEEP SUMMARY</span>
-                    <select class="inp" onChange="{{onTelRet}}" value="{{telRetVal}}">
-                      <option value="86400">1 DAY</option>
-                      <option value="604800">7 DAYS</option>
-                      <option value="2592000">30 DAYS</option>
-                      <option value="31536000">365 DAYS</option>
-                      <option value="315360000">FOREVER</option>
-                    </select>
+                <div class="mod__foot"><p class="legend">{{rvNote}}</p></div>
+              </section>
+            </sc-if>
+            <div class="half">
+              <section class="mod" data-recorder="1">
+                <div class="mod__head"><h2 class="mod__title">Recorder</h2><span class="mod__stat" data-state="{{recStatSt}}">{{recStat}}</span></div>
+                <sc-if value="{{recSim}}" hint-placeholder-val="{{false}}"><div class="mod__body"><p class="note">The recordings are of the real clock. End the simulation to see them.</p></div></sc-if>
+                <sc-if value="{{recOn}}" hint-placeholder-val="{{true}}">
+                  <dl class="rows"><sc-for list="{{recRows}}" as="r" hint-placeholder-count="3"><div class="row"><dt class="row__k">{{r.k}}</dt><dd class="row__v" data-state="{{r.st}}">{{r.v}}</dd></div></sc-for></dl>
+                  <div class="mod__body">
+                    <sc-if value="{{recBrowser}}" hint-placeholder-val="{{true}}">
+                      <div class="line"><button class="switch" role="switch" aria-checked="{{telOn}}" onClick="{{onTelLog}}">Log the clock in this browser</button></div>
+                      <div class="line line--ends"><label class="fld">Keep the summary for<select class="inp" aria-label="Keep the summary for" value="{{telRetVal}}" onChange="{{onTelRet}}"><option value="86400">1 day</option><option value="604800">7 days</option><option value="2592000">30 days</option><option value="31536000">365 days</option><option value="315360000">Always</option></select></label><button class="btn btn--danger" disabled="{{telClearOff}}" onClick="{{onTelClear}}">Clear log</button></div>
+                      <sc-if value="{{recNoteOn}}" hint-placeholder-val="{{false}}"><p class="note" data-state="warn">{{recNote}}</p></sc-if>
+                    </sc-if>
+                    <h3 class="name">Downloads of the recording</h3>
                   </div>
+                  <div class="rows"><sc-for list="{{recItems}}" as="r" hint-placeholder-count="4"><div class="item"><div><div class="item__k">{{r.name}}</div><div class="item__s">{{r.says}}</div></div><span class="item__n">{{r.size}}</span><button class="btn" disabled="{{r.off}}" aria-label="{{r.label}}" onClick="{{r.save}}">Download</button></div></sc-for></div>
                 </sc-if>
-                <div class="ctl">
-                  <span class="ctl__k">EXPORT</span>
-                  <sc-if value="{{recPccd}}" hint-placeholder-val="{{false}}">
-                    <span class="ctl">
-                      <sc-if value="{{recHasStream}}" hint-placeholder-val="{{true}}"><button class="btn" onClick="{{onRecNmea}}" title="The stream as plain NMEA">NMEA</button></sc-if>
-                      <button class="btn" onClick="{{onRecCsv}}" title="pccd timing rows">CSV</button>
-                      <button class="btn" onClick="{{onRecStable32}}" title="Fractional frequency, 1 s">STABLE32</button>
-                      <button class="btn" onClick="{{onRecChrony}}" title="refclocks.log layout">CHRONY</button>
-                    </span>
-                  </sc-if>
-                  <sc-if value="{{recBrowser}}" hint-placeholder-val="{{true}}">
-                    <span class="ctl">
-                      <button class="btn" onClick="{{onRecNmeaBrowser}}" title="The stream as plain NMEA">NMEA</button>
-                      <button class="btn" onClick="{{onRecCsvBrowser}}" title="One row a minute">CSV</button>
-                      <button class="btn btn--danger" onClick="{{onTelClear}}">CLEAR LOG</button>
-                    </span>
-                  </sc-if>
-                  <span class="spacer"></span>
-                  <button class="btn btn--primary" aria-pressed="{{recReviewOn}}" onClick="{{onRecReview}}">{{recReviewLabel}}</button>
-                </div>
-              </div>
-            </section>
-            <section style="background:var(--panel);border:1px solid var(--line);grid-column:1/-1">
-              <div style="display:flex;align-items:center;gap:9px;height:27px;padding:0 11px;background:var(--strip);border-bottom:1px solid var(--line)">
-                <span class="lbl">REWIND · SCRUB</span>
-                <span class="badge">BETA</span>
-                <span class="lbl lbl--nano" style="margin-left:auto">{{rvSrc}}</span>
-                <span style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.04em;color:var(--face-led,#ff3b2e)">{{rvTime}}</span>
-              </div>
-              <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:11px">
-                <canvas ref="{{refReviewCanvas}}" style="width:100%;height:224px;display:block;cursor:crosshair;touch-action:none;background:var(--inset);border:1px solid var(--line)"></canvas>
-                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                  <button onClick="{{onReviewPlayPause}}" style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.06em;color:var(--txt);background:var(--well);border:1px solid var(--line2);border-radius:var(--r-1);padding:7px 15px;cursor:pointer;min-width:100px">{{rvPlayLabel}}</button>
-                  <button onClick="{{onReviewDrive}}" title="Replay this moment across every room" style="{{reviewDriveStyle}}">{{reviewDriveLabel}}</button>
-                  <button onClick="{{onReviewReload}}" title="Reload from the log" style="font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.06em;color:var(--txt2);background:transparent;border:1px solid var(--line2);border-radius:var(--r-1);padding:7px 12px;cursor:pointer">RELOAD</button>
-                  <span style="flex:1;min-width:20px"></span>
-                  <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2);max-width:300px;line-height:1.5;text-align:right">Drag the timeline to scrub. Hatched spans have no data.</span>
-                </div>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:1px;background:var(--line);border:1px solid var(--line)">
-                  <div style="background:var(--panel);padding:8px 11px"><div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)">POSITION</div><div style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);margin-top:3px">{{rvPos}}</div></div>
-                  <div style="background:var(--panel);padding:8px 11px"><div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)">FIX</div><div style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);margin-top:3px">{{rvFix}}</div></div>
-                  <div style="background:var(--panel);padding:8px 11px"><div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)">SATS</div><div style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);margin-top:3px">{{rvSats}}</div></div>
-                  <div style="background:var(--panel);padding:8px 11px"><div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)">TEMPERATURE</div><div style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);margin-top:3px">{{rvTemp}}</div></div>
-                  <div style="background:var(--panel);padding:8px 11px"><div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)">PULSE PHASE</div><div style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);margin-top:3px">{{rvSkew}}</div></div>
-                </div>
-                <sc-if value="{{rvNoData}}" hint-placeholder-val="{{false}}">
-                  <span style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.04em;color:var(--txt3);line-height:1.6">No record yet. Connect the clock.</span>
-                </sc-if>
-              </div>
-            </section>
-            <section class="mod">
-              <div class="panelhead">
-                <span class="lbl">10 · SESSION</span>
-                <span class="lbl lbl--nano">IN-MEMORY</span>
-              </div>
-              <div class="row"><span class="sub">Started</span><span class="val">{{eStarted}}</span></div>
-              <div class="row"><span class="sub">Duration</span><span class="val">{{eDur}}</span></div>
-              <div class="row"><span class="sub">Position fixes</span><span class="val">{{eFixes}}</span></div>
-              <div class="row"><span class="sub">Satellite observations</span><span class="val">{{eObs}}</span></div>
-              <div class="row"><span class="sub">NMEA lines held</span><span class="val">{{eLines}}</span></div>
-              <div class="row row--plain"><span class="sub">Pulses held</span><span class="val">{{ePps}}</span></div>
-              <div style="padding:8px 12px;border-top:1px solid var(--line);font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.08em;color:var(--txt3)">CLEARED ON RELOAD.</div>
-            </section>
-            <section class="mod">
-              <div class="panelhead">
-                <span class="lbl">RECORDED DATA</span>
-                <span class="lbl lbl--nano">DOWNLOADS</span>
-              </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 12px;border-bottom:1px solid var(--line)">
-                <div>
-                  <div style="font-family:var(--mono);font-size:var(--fs-data-sm);font-weight:700;letter-spacing:.04em;color:var(--txt)">POSITION CSV</div>
-                  <div style="font-size:var(--fs-label);color:var(--txt3);margin-top:2px">lat/lon/alt · E/N offset · DOP · sats · fix type</div>
-                </div>
-                <div style="display:flex;align-items:center;gap:10px;flex:none">
-                  <span class="meta">{{eCsvN}}</span>
-                  <button onClick="{{onDlCsv}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">DOWNLOAD</button>
-                </div>
-              </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 12px;border-bottom:1px solid var(--line)">
-                <div>
-                  <div style="font-family:var(--mono);font-size:var(--fs-data-sm);font-weight:700;letter-spacing:.04em;color:var(--txt)">SESSION JSON</div>
-                  <div style="font-size:var(--fs-label);color:var(--txt3);margin-top:2px">Observer · stats · satellite snapshot · PPS fit</div>
-                </div>
-                <div style="display:flex;align-items:center;gap:10px;flex:none">
-                  <span class="meta">STRUCTURED</span>
-                  <button onClick="{{onDlJson}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">DOWNLOAD</button>
-                </div>
-              </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 12px;border-bottom:1px solid var(--line)">
-                <div>
-                  <div style="font-family:var(--mono);font-size:var(--fs-data-sm);font-weight:700;letter-spacing:.04em;color:var(--txt)">TRACK GPX</div>
-                  <div style="font-size:var(--fs-label);color:var(--txt3);margin-top:2px">Fix track · 1 point / 5 s</div>
-                </div>
-                <div style="display:flex;align-items:center;gap:10px;flex:none">
-                  <span class="meta">{{eGpxN}}</span>
-                  <button onClick="{{onDlGpx}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">DOWNLOAD</button>
-                </div>
-              </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 12px">
-                <div>
-                  <div style="font-family:var(--mono);font-size:var(--fs-data-sm);font-weight:700;letter-spacing:.04em;color:var(--txt)">SATELLITE CSV</div>
-                  <div style="font-size:var(--fs-label);color:var(--txt3);margin-top:2px">az/el per satellite · C/N&#8320; · 1 point / 30 s</div>
-                </div>
-                <div style="display:flex;align-items:center;gap:10px;flex:none">
-                  <span class="meta">{{eSatN}}</span>
-                  <button onClick="{{onDlSat}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">DOWNLOAD</button>
-                </div>
-              </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 12px;border-top:1px solid var(--line)">
-                <div>
-                  <div style="font-family:var(--mono);font-size:var(--fs-data-sm);font-weight:700;letter-spacing:.04em;color:var(--txt)">RAW NMEA</div>
-                  <div style="font-size:var(--fs-label);color:var(--txt3);margin-top:2px">As received · checksums intact</div>
-                </div>
-                <div style="display:flex;align-items:center;gap:10px;flex:none">
-                  <span class="meta">{{eNmeaN}}</span>
-                  <button onClick="{{onDlNmea}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--line2);color:var(--txt);cursor:pointer" style-hover="border-color:var(--txt3)">DOWNLOAD</button>
-                </div>
-              </div>
-            </section>
+              </section>
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Downloads of this session</h2></div>
+                <div class="rows"><sc-for list="{{sesItems}}" as="r" hint-placeholder-count="5"><div class="item"><div><div class="item__k">{{r.name}}</div><div class="item__s">{{r.says}}</div></div><span class="item__n">{{r.size}}</span><button class="btn" disabled="{{r.off}}" aria-label="{{r.label}}" onClick="{{r.save}}">Download</button></div></sc-for></div>
+                <div class="mod__foot"><p class="legend">{{sesNote}}</p></div>
+              </section>
+            </div>
           </div>
         </sc-if>
-
         <sc-if value="{{sec_timing}}" hint-placeholder-val="{{false}}">
           <div class="room" data-screen-label="Timing">
             <div class="half">
@@ -916,7 +618,7 @@
                 <sc-if value="{{spOn}}" hint-placeholder-val="{{false}}">
                   <div class="rack" role="list" aria-label="What the filter does"><sc-for list="{{spRack}}" as="c"><div class="rack__cell" role="listitem"><div class="rack__k">{{c.k}}</div><div class="rack__v">{{c.v}}<span class="unit">{{c.u}}</span></div><div class="rack__s">{{c.s}}</div></div></sc-for></div>
                   <div class="split">
-                    <div class="stack stack--fill">
+                    <div class="stack fill">
                       <figure class="plot plot--fill" data-theme="dark"><canvas role="img" aria-label="Raw offsets, the gate, and the filtered offsets" ref="{{refSignalPath}}"></canvas></figure>
                       <div class="line line--ends"><p class="legend">{{spCaption}}</p><button class="btn" onClick="{{onSpRefresh}}">{{spRefreshLabel}}</button></div>
                     </div>

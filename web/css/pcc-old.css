@@ -86,12 +86,8 @@
 .mod__stat { margin-left: auto; font-size: var(--fs-nano); color: var(--txt3); }
 .mod__stat[data-state="live"]  { color: var(--lock); }
 .mod__stat[data-state="sim"]   { color: var(--acq); }
-.mod__stat[data-state="alert"] { color: var(--none); }
-.mod__stat--case { text-transform: none; }   /* a stat that names something in its own case (pccd) */
+.mod__stat[data-state="alert"] { color: var(--none); }   /* a stat that names something in its own case (pccd) */
 .mod__field { padding: var(--pad-panel-y) var(--pad-panel-x); }
-/* The working field's usual shape: groups stacked down the panel with room between them.
-   Retyped 11x as `display:flex;flex-direction:column;gap:14px` — same decision, given a name. */
-.mod__field--col { display: flex; flex-direction: column; gap: 16px; }
 .mod__legend {                         /* silkscreen. Two lines MAX — enforced in build */
   border-top: 1px solid var(--line-soft);
   padding: 8px var(--pad-panel-x);
@@ -109,14 +105,7 @@
 }
 .kv { display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
   padding: 4px 0; font-family: var(--mono); font-size: var(--fs-data-sm); }
-.kv + .kv { border-top: 1px solid var(--line-soft); }
-.kv__k { color: var(--txt3); letter-spacing: var(--ls-micro); text-transform: uppercase;
-  font-size: var(--fs-nano); }
-.kv__v { color: var(--txt-hi); white-space: nowrap; }
-.kv__v[data-state="absent"] { color: var(--txt3); }
-.kv__v[data-state="ready"]  { color: var(--lock); }    /* this transport can be used right now */
-.kv__v[data-state="warn"]   { color: var(--acq); }     /* usable, but something must change first */
-.kv__v[data-state="live"]   { color: var(--led); }     /* this transport is the one currently carrying the clock */
+.kv + .kv { border-top: 1px solid var(--line-soft); }     /* this transport is the one currently carrying the clock */
 
 /* ---- the control face: depth 2. You operate these. ------------------------- */
 .ctl { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -186,18 +175,6 @@
   display: flex; justify-content: space-between; gap: 16px;
   padding: 5px 12px; border-bottom: 1px solid var(--line);
 }
-.panelhead {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: var(--pad-panel-y) var(--pad-panel-x) 0;
-}
-/* A tick-box control: the checkbox span carries the state, the label is the hit area. */
-.cbtn {
-  display: flex; align-items: center; gap: 8px;
-  background: transparent; border: 0; padding: 2px 0; cursor: pointer;
-  font-family: var(--sans); font-size: var(--fs-data-sm); color: var(--txt);
-}
-.cbtn--tight { gap: 7px; padding: 0; }
-.cbtn[disabled] { opacity: .4; cursor: not-allowed; }
 .spacer { flex: 1; }
 
 /* ---- the type primitives --------------------------------------------------
@@ -227,10 +204,7 @@
    naming a one-off is just moving it somewhere harder to read. */
 .meta { font-family: var(--mono); font-size: var(--fs-nano); color: var(--txt3); }
 .between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.col { display: flex; flex-direction: column; gap: 7px; }
-.mod--col { display: flex; flex-direction: column; }
-.row--plain { border-bottom: 0; }        /* a .row that is the last of its group */
-.lbl--stack { margin-bottom: 4px; }      /* label sitting above its value, not beside it */
+.col { display: flex; flex-direction: column; gap: 7px; }      /* label sitting above its value, not beside it */
 .badge {                                  /* BETA / COMING SOON — a status marker, not a control.
                                              fs-meta, not fs-pico: a badge is a word to be read;
                                              pico is for unit ticks that annotate, not inform */
@@ -287,9 +261,6 @@
 .band .btn { text-decoration: none; }
 .btn--go { color: var(--lock); border-color: var(--lock); }
 .btn--go:hover { color: var(--lock); border-color: var(--lock); background: var(--led-fill); }
-/* A button that erases: the none (orange) accent, as the old CLEAR LOG wore it inline. */
-.btn--danger { color: var(--none); border-color: var(--none); }
-.btn--danger:hover { color: var(--none); border-color: var(--none); background: var(--led-fill); }
 
 /* ---- On-device MENU button strip (FACE room) ------------------------------------------------
    Stand-ins for the two physical Mk IV switches now that the board furniture is hidden. Tactile

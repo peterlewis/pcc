@@ -178,7 +178,7 @@ test('the plots leave out what was not measured', () => {
     const data = { sats: [sat('G01', 45, 40, true), sat('G02', null, 33, false), sat('G03', 20, null, false), sat('G04', 60, 8, null)], trails: new Map(), now: T0 };
     const sky = fakeCanvas(), drawn = (c, name) => c.calls.filter((a) => a[0] === name);
     drawSky(sky, {}, data, { labels: true, heatmap: true, trails: true });
-    assert.deepEqual(drawn(sky, 'fillText').map((a) => a[1]).filter((t) => /^G\d/.test(t)), ['G01', 'G03', 'G04']);
+    assert.deepEqual(drawn(sky, 'fillText').map((a) => a[1]).filter((t) => /^G\d/.test(t)).sort(), ['G01', 'G03', 'G04']);
     assert.equal(drawn(sky, 'strokeRect').length, 1, 'only the satellite that is known to be unused is hollow');
     const cn0 = fakeCanvas();
     drawCn0Elev(cn0, {}, data.sats, false);
@@ -193,8 +193,8 @@ test('SIGNAL lists every satellite, and a dash where there is no signal', async 
     for (const l of [...report(), ...USED]) app.bridge.line(l);
     const rows = app.rv().barRows;
     assert.equal(rows.length, 29);
-    assert.deepEqual([rows[0].key, rows[0].val, rows[0].dim], ['G10', '39', '0.45']);
-    assert.deepEqual([rows.at(-1).val, rows.at(-1).w], ['—', '0%']);
+    assert.deepEqual([rows[0].k, rows[0].val, rows[0].hollow], ['G10', '39', true]);
+    assert.deepEqual([rows.at(-1).val, rows.at(-1).cn0], ['—', 0]);
     assert.deepEqual([app.rv().fixTypeLabel, app.rv().cSats, app.rv().fFix, app.rv().fSatsUV], ['3D', '14 / 29', '3D FIX', '14 / 29']);
     for (const l of [...second(t), gsa(1, [1, 2, 4], { mode: 2 }), LAST]) app.bridge.line(l);
     assert.deepEqual([app.rv().fixTypeLabel, app.rv().fFix, app.rv().cFix], ['2D', '2D FIX', '2D · HDOP 0.90']);
@@ -204,5 +204,5 @@ test('a fix without a height or a precision shows dashes', async () => {
     const app = await startApp(), hms = new Date().toISOString().slice(11, 19).replace(/:/g, '');
     app.bridge.line(frame(`GNGGA,${hms}.00,5128.6740,N,00000.0900,W,1,04,,,M,,M,,`));
     const v = app.rv();
-    assert.deepEqual([v.fAlt, v.fHdop, v.fFix, v.cFix], ['—', '—', 'FIX', 'FIX']);
+    assert.deepEqual([v.fixRows[2].v, v.fHdop, v.fFix, v.cFix], ['—', '—', 'FIX', 'FIX']);
 });

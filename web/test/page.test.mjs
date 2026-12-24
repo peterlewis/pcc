@@ -18,7 +18,7 @@ test('every name in the page has a value', async () => {
     const rv = { ...(await startApp({ pccd: false })).rv(), ...(await startApp({ clock: false, health: recorder })).rv() }, body = html.slice(html.indexOf('<body'));
     const rows = new Set([...body.matchAll(/<sc-for\b[^>]*\bas="(\w+)"/g)].map((m) => m[1]));
     const names = new Set([...body.matchAll(/\{\{\s*([^}]+?)\s*\}\}/g)].map((m) => m[1]).filter((n) => !rows.has(n.split('.')[0]) && !/^ref[A-Z]/.test(n)));   // ref…: the page's elements
-    assert.ok(names.size > 500, names.size + ' names');
+    assert.ok(names.size > 300, names.size + ' names');
     assert.deepEqual([...names].filter((n) => rv[n] === undefined), []);
 });
 

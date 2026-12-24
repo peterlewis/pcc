@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { run, setTime, startApp } from './app.mjs';
 import { fakeCanvas, tick } from './fakes.mjs';
-import { drawArchiveOffset, drawContinuity, drawDop, drawCn0Elev, drawCn0Time, drawPosScatter, drawSky } from '../js/charts.js';
+import { drawArchiveOffset, drawContinuity, drawDop, drawCn0Elev, drawCn0Time, drawGlobe, drawMap, drawPosScatter, drawSky } from '../js/charts.js';
 import { horizon } from '../js/horizon.js';
 import { landFrom, onGlobe, onMap } from '../js/land.js';
 
@@ -84,8 +84,8 @@ test('POSITION without fixes is a dash and a text', async () => {
     const c = drawn((c) => drawPosScatter(c, TOK, [], { n: 0, span: 900 }, NOW), 500, 500);
     assert.deepEqual(texts(c), ['NO FIX IN THE LAST 15 MIN']);
     const app = await startApp({ clock: false, left: true });
-    const values = () => { app.onTickStats(); const v = app.rv(); return [v.pCep, v.pDrms, v.pSigE, v.pSigN, v.pMeanLat, v.pN]; };
-    assert.deepEqual(values(), ['—', '—', '—', '—', '—', '0']);
+    const values = () => { app.onTickStats(); const v = app.rv(); return [v.pN, v.pCep, v.pDrms, ...v.posRows.map((r) => r.v)]; };
+    assert.deepEqual(values(), ['', ...Array(7).fill('—')]);
 });
 
 test('POSITION needs some fixes before it says how good they are', async (t) => {
@@ -94,9 +94,9 @@ test('POSITION needs some fixes before it says how good they are', async (t) => 
     for (let i = 0; i < 200 && app.appMode() !== 'connected'; i++) await tick(10);
     let at = Math.floor(Date.now() / 1000);
     const live = (n) => { for (let i = 0; i < n; i++) { setTime(at * 1000 + 300); at = run(app, 1, { from: at, lat: 51.4779 + (i % 3) * 1e-5 }); } app.onTickStats(); return app.rv(); };
-    assert.deepEqual([live(3)].map((v) => [v.pCep, v.pN])[0], ['—', '3']);
+    assert.deepEqual([live(3)].map((v) => [v.pCep, v.pN])[0], ['—', '3 FIXES']);
     const v = live(20);
-    assert.match(v.pCep, /^\d\.\d\d m$/); assert.notEqual(v.pCep, '0.00 m');
+    assert.match(v.pCep, /^\d\.\d\d$/); assert.notEqual(v.pCep, '0.00');
 });
 
 test('the numbers on POSITION are those of the window that is chosen', async (t) => {
@@ -104,7 +104,7 @@ test('the numbers on POSITION are those of the window that is chosen', async (t)
     const app = await startApp({ clock: false, left: true }), now = NOW;
     app.session.S.posHist = every(10, now - 3000, now, (i) => ({ e: i % 4, n: i % 3, lat: 51.4779, lon: -0.0015 }));
     let page; const values = app.renderVals; app.renderVals = function () { const v = values.call(this); page = v.pN; return v; };      // what the page got last
-    for (const [seconds, fixes] of [[900, '91'], [3600, '301'], [900, '91']]) {
+    for (const [seconds, fixes] of [[900, '91 FIXES'], [3600, '301 FIXES'], [900, '91 FIXES']]) {
         app.setPosWindow(seconds); await tick(20);
         assert.equal(page, fixes);
     }
@@ -116,6 +116,15 @@ test('the position chart has a few rings, however far the fixes are apart', () =
         const rings = texts(c).filter((s) => /^[\d.]+ m$/.test(s));
         assert.ok(rings.length >= 2 && rings.length <= 6, `${drms} m: ${rings.join(' ')}`);
     }
+});
+
+test('a track fades with its age, on each picture', () => {
+    // Two satellites with the same track: one still in the sky, the other one set 80 minutes ago.
+    const way = (end) => every(120, end - 600, end, (i) => ({ az: 40 + i, el: 40, lat: 40 + i / 9, lon: 5 + i / 9 })), tracks = new Map([['G01', way(NOW)], ['R02', way(NOW - 4800)]]);
+    const opts = { trails: true, trailAge: 5400 }, view = { rot: { lon: 0, lat: 20 }, sats: [], now: NOW, sun: null, moon: null, obs: null, opts };
+    const strength = (paint, key) => { const c = drawn(paint, 500, 500); return Math.max(...c.calls.filter((a) => a[0] === 'stroke' && a.ink.stroke === TOK[key]).map((a) => a.ink.alpha)); };
+    for (const [name, paint] of [['sky', (c) => drawSky(c, TOK, { sats: [], trails: tracks, now: NOW }, opts)], ['globe', (c) => drawGlobe(c, TOK, { ...view, gtrails: tracks })], ['map', (c) => drawMap(c, TOK, { ...view, gtrails: tracks })]])
+        assert.ok(strength(paint, 'gps') > 3 * strength(paint, 'glo'), name);
 });
 
 test('SIGNAL without satellites says so', () => {
@@ -173,8 +182,7 @@ test('the sky plot draws the measured horizon, or says what it needs', async (t)
     const sky = (o) => drawn((c) => drawSky(c, TOK, { sats: [], trails: new Map(), now: NOW }, o), 500, 500);
     const wedges = (c) => c.calls.filter((a) => a[0] === 'closePath').length;
     const h = horizon(readings(20000));
-    assert.deepEqual([wedges(sky({ horizon: { heights: h, note: 'HORIZON · LAST 7 DAYS' } })), wedges(sky({ horizon: { heights: null, note: 'x' } })), wedges(sky({}))], [36, 0, 0]);
-    assert.ok(texts(sky({ horizon: { heights: h, note: 'HORIZON · LAST 7 DAYS' } })).includes('HORIZON · LAST 7 DAYS'));
+    assert.deepEqual([wedges(sky({ horizon: { heights: h } })), wedges(sky({ horizon: { heights: null } })), wedges(sky({}))], [36, 0, 0]);
 
     // In the app: a week of rows from pccd, one day after another.
     const rows = (from, to) => { const all = readings(40 * 288, 40); let s = 't,sats\n'; for (let i = 0; i < 288; i++) s += `${from + i * 300},${all.slice(i * 40, i * 40 + 40).map((r, k) => `GP${k + 1}:${Math.floor(r.az)}:${Math.round(r.el)}:${r.heard ? 40 : -1}`).join(';')}\n`; return to - from === 86400 ? s : 't,sats\n'; };
@@ -188,12 +196,12 @@ test('the sky plot draws the measured horizon, or says what it needs', async (t)
     };
     await app.horizonNow();
     const o = app.horizonOf();
-    assert.deepEqual([o.heights?.length, o.note, most], [36, 'HORIZON · LAST 7 DAYS', 1], 'one request at a time');
+    assert.deepEqual([o.heights?.length, o.note, most], [36, 'Horizon: from the recordings of the last 7 days.', 1], 'one request at a time');
     assert.ok(Math.abs(o.heights[12] - 40) <= 2);
     // A simulation has no recordings.
     const sim = await startApp({ clock: false, left: true });
     sim.rv().onStandbyExplore();
-    assert.deepEqual(sim.horizonOf(), { heights: null, note: 'HORIZON · NEEDS RECORDINGS FROM pccd' });
+    assert.deepEqual(sim.horizonOf(), { heights: null, note: 'The horizon needs recordings from pccd.' });
 });
 
 // ---- the land ----

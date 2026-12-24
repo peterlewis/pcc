@@ -30,7 +30,7 @@ class Element extends Node {
     setAttribute(n, v) { const a = this.attributes.find((x) => x.name === n); if (a) a.value = String(v); else this.attributes.push({ name: n, value: String(v) }); }
     removeAttribute(n) { this.attributes = this.attributes.filter((a) => a.name !== n); }
     addEventListener(t, fn) { (this.listeners[t] ??= []).push(fn); }
-    fire(t) { for (const fn of this.listeners[t] || []) fn({ type: t, target: this }); }
+    fire(t, more = {}) { for (const fn of this.listeners[t] || []) fn({ type: t, target: this, ...more }); }
     cloneNode() { const e = new Element(this.tagName.toLowerCase()); for (const a of this.attributes) e.setAttribute(a.name, a.value); return e.copyChildren(this); }
 }
 

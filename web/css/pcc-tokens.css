@@ -23,7 +23,7 @@
   /* Longer measures */
   --w-field-1:89px; --w-field-2:144px; --w-field-3:233px;
   --w-rail:183px; --w-pop:296px; --w-text:610px; --w-page:1597px;
-  --h-plot-1:144px; --h-plot-2:233px; --h-plot-3:377px; --h-text:610px;
+  --h-plot-1:144px; --h-plot-2:233px; --h-plot-3:377px; --h-plot-4:610px;
 
   /* Corners are square. Only what you press or type into, and what floats, is rounded. */
   --r-1:3px; --r-2:5px;

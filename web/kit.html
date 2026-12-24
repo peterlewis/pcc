@@ -89,7 +89,13 @@
               <div class="mod__head"><h2 class="mod__title">Chart</h2><span class="mod__stat" data-state="live">Live</span></div>
               <div class="mod__body">
                 <figure class="plot" data-theme="dark"><canvas data-draw role="img" aria-label="A sample chart"></canvas>
-                <figcaption class="keys"><span class="key" data-key="gps">GPS 9</span><span class="key" data-key="glo">GLO 7</span><span class="key" data-key="gal">GAL 7</span><span class="key" data-key="bds">BDS 6</span><span class="key" data-key="led">Mean</span><span class="key" data-key="acq">Fit</span></figcaption></figure>
+                <figcaption class="keys"><span class="key" data-key="gps">GPS 9</span><span class="key" data-key="glo">GLO 7</span><span class="key" data-key="gal">GAL 7</span><span class="key" data-key="bds">BDS 6</span><span class="key" data-key="led">Mean</span><span class="key" data-key="acq">Fit</span><span class="key" data-key="lock">Clock</span><span class="key">Other</span></figcaption></figure>
+                <div class="table" role="table" aria-label="Values as bars">
+                  <div class="table__rows" role="rowgroup">
+                    <div class="table__row" role="row"><span class="table__k" role="rowheader">G05</span><span class="table__v table__fill" role="cell"><progress class="bar" data-key="gps" max="55" value="44" aria-hidden="true"></progress></span><span class="table__v" role="cell">44</span></div>
+                    <div class="table__row" role="row"><span class="table__k" role="rowheader">R09<span class="only-heard"> not used</span></span><span class="table__v table__fill" role="cell"><progress class="bar" data-key="glo" data-hollow="true" max="55" value="31" aria-hidden="true"></progress></span><span class="table__v" role="cell">31</span></div>
+                  </div>
+                </div>
               </div>
               <div class="mod__foot"><p class="legend">Time stamp of the firmware, 12.5 ns</p></div>
             </section>
@@ -144,10 +150,11 @@ corrtimeratio 10</pre>
           </div>
           <div class="half">
             <figure class="plot plot--1" data-theme="dark"><canvas data-draw role="img" aria-label="A low chart"></canvas></figure>
-            <figure class="plot plot--square" data-theme="dark"><canvas data-draw role="img" aria-label="A square chart"></canvas></figure>
+            <figure class="plot plot--map" data-theme="dark"><canvas data-draw role="img" aria-label="A map, twice as wide as high"></canvas></figure>
           </div>
+          <figure class="plot plot--4" data-theme="dark"><canvas data-draw role="img" aria-label="The main picture of a room"></canvas></figure>
           <figure class="plot plot--3" data-theme="dark"><canvas data-draw role="img" aria-label="A high chart"></canvas></figure>
-          <div class="split"><div class="stack stack--fill"><figure class="plot plot--fill" data-theme="dark"><canvas data-draw role="img" aria-label="A chart as high as its neighbour"></canvas></figure><p class="legend">plot--fill, in a stack--fill</p></div><pre class="code">as high
+          <div class="split"><div class="stack fill"><figure class="plot plot--fill" data-theme="dark"><canvas data-draw role="img" aria-label="A chart as high as its neighbour"></canvas></figure><p class="legend">plot--fill, in a stack with fill</p></div><pre class="code">as high
 as
 this
 well,

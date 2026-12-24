@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { run, second, setTime, startApp } from './app.mjs';
-import { fakeCanvas, frame, gsv, tick } from './fakes.mjs';
+import { fakeCanvas, frame, gsa, gsv, tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 import { filled } from '../js/readings.js';
-import { drawArchiveSky, drawGlobe, drawMap } from '../js/charts.js';
+import { drawArchiveSky, drawContinuity, drawGlobe, drawMap } from '../js/charts.js';
 
 process.env.TZ = 'UTC';
 const NOW = Date.UTC(2026, 11, 20, 12) / 1000, HOUR = 3600, LAT = 51.4779, LON = -0.0015;
@@ -39,6 +39,35 @@ test('recorded points go into the gaps of the live ones, and not beside them', (
     assert.deepEqual(filled([], rows), rows);
     assert.deepEqual(filled(own, []), own);
     assert.deepEqual(filled([{ t: 100 }, { t: 104 }], [{ t: 96, step: 10 }, { t: 95, step: 10 }].reverse()).map((p) => p.t), [95, 100, 104], 'a row stands for the time around it');
+});
+
+test('a gap that is shorter than the steps of the recording is filled too', () => {
+    // The page was loaded again: its own points stop for eight seconds, or for most of a minute.
+    const own = (from, to, step) => every(step, from, to, (t) => ({ t, type: 3, sats: 22, own: true }));
+    const added = (a, b, step) => filled([...own(1000, a, step), ...own(b, 1400, step)], every(60 * step / 5, 900, 1500, (t) => ({ t, type: 3, sats: 22, step: 60 * step / 5 }))).filter((p) => !p.own && p.t > 1000 && p.t < 1400).map((p) => p.t);
+    assert.deepEqual(added(1196, 1204, 1), [1200]);
+    assert.deepEqual(added(1180, 1230, 5), [1200]);
+    assert.deepEqual(added(1200, 1201, 1), [], 'no point twice');
+    assert.deepEqual(added(1200, 1212, 1), [], 'nor beside the ends of a gap');
+    // One bar for the fix, and one line for the satellites.
+    globalThis.window ??= { devicePixelRatio: 1 };
+    const TOK = new Proxy({}, { get: (_, name) => String(name) });
+    const parts = (hist) => { const c = fakeCanvas(300, 150); drawContinuity(c, TOK, hist, 600, 1500, null); return [c.calls.filter((a) => a[0] === 'fillRect' && a.ink.fill === 'lock').length, c.calls.filter((a) => a[0] === 'moveTo' && a.ink.stroke === 'txt').length]; };
+    const again = [...own(1000, 1196, 1), ...own(1204, 1400, 1)];
+    assert.deepEqual(parts(again), [2, 2], 'nobody knows what was in between');
+    assert.deepEqual(parts(filled(again, every(10, 1000, 1400, (t) => ({ t, type: 3, sats: 22, step: 10 })))), [1, 1]);
+});
+
+test('a second has the satellites, the kind of fix and the precision that came with it', async (t) => {
+    const app = await connected(t), { S } = app.session;
+    setTime(NOW * 1000 + 200);
+    // The first seconds after connecting: the receiver names the satellites of a second after its GGA, which has room for 12.
+    for (const [i, n] of [5, 6].entries()) {
+        const names = every(1, 1, n, (p) => p), report = [...second(NOW + i, { lat: LAT, lon: LON, sats: 12 }), ...[1, 2, 3, 4].map((system) => gsa(system, names, { pdop: 1.4 + i, vdop: 1.1 + i, hdop: 0.8 + i }))];
+        setTime((NOW + i) * 1000 + 200);
+        for (const l of [...report, frame('GNGLL,,,,,,A,A')]) app.bridge.line(l);
+        assert.deepEqual([S.fixHist.at(-1), S.dopHist.at(-1)], [{ t: NOW + i, type: 3, sats: 4 * n }, { t: NOW + i, h: 0.8 + i, p: 1.4 + i, v: 1.1 + i }]);
+    }
 });
 
 test('the sky that the page kept does not hide what pccd recorded since', async (t) => {
@@ -89,16 +118,17 @@ test('a clock without a fix: nothing is worked out for a place that nobody knows
     const listed = (at) => { setTime(at * 1000 + 500); for (const l of sky) app.bridge.line(l); app.frame(1000); app.onTick(); };
     const next = run(app, 6, { from: NOW, fix: false });
     listed(next);
-    let v = app.rv();
-    assert.deepEqual([v.cSunAlt, v.cSunAz, v.cMoonAlt, v.cMoonAz, v.cRise, v.cSet], Array(6).fill('—'));
-    assert.match(v.cMoonPhase + v.cMoonIllum, /^[A-Z ]+\d+%$/, 'the moon\'s phase is the same everywhere');
+    const page = () => { const { skyBodies, skyRows } = app.rv(); return [...skyBodies.flatMap((b) => [b.el, b.az]), ...skyRows.map((r) => r.v)]; };
+    let [phase, ...rest] = page().reverse();
+    assert.deepEqual(rest, Array(6).fill('—'));
+    assert.match(phase, /^[A-Z ]+, \d+ %$/, 'the moon\'s phase is the same everywhere');
     const { S } = app.session, seen = S.sats.filter((x) => x.visible);
     assert.equal(seen.length, 4);
     assert.ok(seen.every((x) => Number.isNaN(x.geo.lat)), 'nor where on earth its satellites stand');
     assert.equal(S.gtrails.size, 0);
     listed(run(app, 6, { from: next + 1, lat: LAT, lon: LON }));
-    v = app.rv();
-    assert.match(v.cSunAlt, /^-?\d+\.\d°$/); assert.match(v.cRise, /^\d\d:\d\d UTC$/);
+    const [sun, , , , rise] = page();
+    assert.match(sun, /^-?\d+\.\d°$/); assert.match(rise, /^\d\d:\d\d UTC$/);
     assert.ok(S.sats.filter((x) => x.visible).every((x) => Number.isFinite(x.geo.lat)));
 });
 
@@ -107,8 +137,8 @@ test('the globe and the map are drawn without the clock\'s place', () => {
     const g = { rot: { lat: 0, lon: 0 }, land: null, sats: [], gtrails: new Map(), sun, moon, opts: { labels: true, graticule: true, trails: true, terminator: true }, dark: true };
     for (const draw of [drawGlobe, drawMap]) {
         const texts = (obs) => { const c = fakeCanvas(300, 300); draw(c, TOK, { ...g, obs }); return c.calls.filter(([op]) => op === 'fillText').map(([, text]) => text); };
-        assert.ok(texts({ lat: 0, lon: 0 }).includes('OBS'), draw.name);
-        assert.ok(!texts(null).includes('OBS'), draw.name);
+        assert.ok(texts({ lat: 0, lon: 0 }).includes('OBSERVER'), draw.name);
+        assert.ok(!texts(null).includes('OBSERVER'), draw.name);
     }
 });
 

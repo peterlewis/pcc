@@ -26,7 +26,6 @@
 .stack { display:grid; gap:var(--sp-4); align-content:start; min-width:0; }
 /* A few controls under a small name of their own. */
 .group { display:grid; gap:var(--sp-1); min-width:0; }
-.stack--fill { grid-template-rows:1fr; align-content:stretch; }
 .wide { grid-column:1 / -1; }
 @container room (max-width: 776px) { .split, .half { grid-template-columns:minmax(0,1fr); } }
 @container room (max-width: 610px) { .page { padding:var(--sp-4); } }
@@ -84,6 +83,8 @@
 .mod__stat + .mod__tools { margin-left:0; }
 .mod__body { flex:1; display:grid; gap:var(--sp-4); align-content:start; min-width:0; padding:var(--sp-4); }
 .mod__foot { padding:var(--sp-3) var(--sp-4); border-top:1px solid var(--line-soft); }
+/* On a stack or a body: its first part, a plot--fill, takes the height that the others leave. */
+.fill { grid-template-rows:1fr; align-content:stretch; }
 
 .mod__body .split, .mod__body .half { gap:var(--sp-5); }
 
@@ -103,13 +104,15 @@
 .table__rows { display:table-row-group; }
 .table__row { display:table-row; }
 .table__h, .table__k, .table__v { display:table-cell; padding:var(--sp-2) 0 var(--sp-2) var(--sp-4); border-bottom:1px solid var(--line-soft); text-align:right; vertical-align:baseline; }
-.table__h { font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); color:var(--txt2); }
+.table__h { font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); white-space:nowrap; color:var(--txt2); }
 .table__k { padding-left:0; font:400 var(--fs-2)/var(--lh-1) var(--sans); text-align:left; color:var(--txt2); }
 .table__v { font:400 var(--fs-2)/var(--lh-1) var(--mono); color:var(--txt-hi); }
+.table__fill { width:100%; vertical-align:middle; }
 .table__v[data-state="live"] { color:var(--lock); }
 .table__v[data-state="warn"] { color:var(--acq); }
 .table__v[data-state="absent"] { color:var(--txt3); }
-@container room (max-width: 610px) { .table__k, .table__v { font-size:var(--fs-1); } }
+/* A phone has no room for four columns of the larger text. */
+@container room (max-width: 610px) { .table:has(.table__h:nth-child(4)) :is(.table__k, .table__v) { font-size:var(--fs-1); } }
 
 /* The recess: what the clock or the app says, inside a module that also has controls. */
 .well { min-width:0; background:var(--well); border:1px solid var(--line-soft); }
@@ -166,7 +169,7 @@
 .inp[aria-invalid="true"] { border-color:var(--none); }
 .inp[disabled] { color:var(--txt3); border-color:var(--line); cursor:not-allowed; }
 textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); white-space:pre; overflow:auto; resize:vertical; }
-.inp--tall { width:100%; height:var(--h-text); }
+.inp--tall { width:100%; height:var(--h-plot-4); }
 @container room (max-width: 776px) { .inp--tall { height:var(--h-plot-3); } }
 
 /* A slider: its name, its value, the track, a line about it. */
@@ -185,20 +188,34 @@ textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); whit
 .plot canvas { display:block; width:100%; height:var(--h-plot-2); }
 .plot--1 canvas { height:var(--h-plot-1); }
 .plot--3 canvas { height:var(--h-plot-3); }
-.plot--square canvas { height:auto; aspect-ratio:1; }
+/* The main picture of a room, and a map of the world, which is twice as wide as it is high. */
+.plot--4 canvas { height:min(62vh,var(--h-plot-4)); }
+@container room (max-width: 776px) { .plot--4 canvas { height:auto; aspect-ratio:1; max-height:min(62vh,var(--h-plot-4)); } }
+.plot--map canvas { width:min(100%,calc(2 * min(62vh,var(--h-plot-4)))); height:auto; margin:0 auto; aspect-ratio:2; }
 /* As high as the parts beside it, but no lower than --3. Its canvas has no height of its own, so it cannot push the frame. */
 .plot--fill { min-height:var(--h-plot-3); }
 .plot--fill canvas { position:absolute; inset:0; height:100%; }
+.plot canvas:focus-visible { outline-offset:-2px; }
 .keys { display:flex; flex-wrap:wrap; gap:var(--sp-1) var(--sp-4); }
 .plot .keys { padding:0 var(--sp-4) var(--sp-3); }
 .key { display:inline-flex; align-items:center; gap:var(--sp-2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); color:var(--txt2); }
-.key::before { content:""; width:var(--sp-3); height:var(--sp-3); background:var(--txt3); }
-.key[data-key="gps"]::before { background:var(--gps); }
-.key[data-key="glo"]::before { background:var(--glo); }
-.key[data-key="gal"]::before { background:var(--gal); }
-.key[data-key="bds"]::before { background:var(--bds); }
-.key[data-key="led"]::before { background:var(--led); }
-.key[data-key="acq"]::before { background:var(--acq); }
+.key::before { content:""; width:var(--sp-3); height:var(--sp-3); background:var(--key); }
+/* A value as a bar, in the colour of what it belongs to. Hollow: heard, but not in use. */
+.bar { display:block; appearance:none; width:100%; height:var(--sp-3); border:0; background:var(--well); }
+.bar::-webkit-progress-bar { background:transparent; }
+.bar::-webkit-progress-value { background:var(--key); }
+.bar::-moz-progress-bar { background:var(--key); }
+.bar[data-hollow]::-webkit-progress-value { background:transparent; border:1px solid var(--key); }
+.bar[data-hollow]::-moz-progress-bar { background:transparent; border:1px solid var(--key); }
+/* The colour of a key, a bar and their lines in the pictures. */
+.key, .bar { --key:var(--txt3); }
+[data-key="gps"] { --key:var(--gps); }
+[data-key="glo"] { --key:var(--glo); }
+[data-key="gal"] { --key:var(--gal); }
+[data-key="bds"] { --key:var(--bds); }
+[data-key="led"] { --key:var(--led); }
+[data-key="acq"] { --key:var(--acq); }
+[data-key="lock"] { --key:var(--lock); }
 .code { margin:0; padding:var(--sp-3) var(--sp-4); background:var(--well); border:1px solid var(--line-soft); color:var(--txt-hi); font:400 var(--fs-2)/var(--lh-2) var(--mono); white-space:pre; overflow-x:auto; }
 
 /* ---- small signs ----------------------------------------------------------------------------------------------- */
