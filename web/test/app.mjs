@@ -21,10 +21,10 @@ const bytes = (v) => (typeof v === 'string' ? new TextEncoder().encode(v) : new 
 /// pccd it stores a file only over the version that was read. `app.bridge.drive` holds it, `app.bridge.text(name)` reads it.
 /// `clock: false` starts pccd without a clock on USB, `pccd: false` without pccd. `left`: the user pressed
 /// DISCONNECT in this tab before, so the app does not connect by itself.
-/// `health` is added to what pccd answers on /health.
+/// `health` is added to what pccd answers on /health. `lost(path, n)`: does the nth question for that path get no answer?
 /// `web` holds pages of the network that a data source may read: { url: () => answer }.
 /// `app.geo` answers the browser's question for the location: app.geo.answer(lat, lon) or app.geo.refuse().
-export async function startApp({ files = {}, clock = true, pccd = true, local = {}, left = false, health = {}, web: pages = {} } = {}) {
+export async function startApp({ files = {}, clock = true, pccd = true, local = {}, left = false, health = {}, lost, web: pages = {} } = {}) {
     const listeners = () => ({ addEventListener() {}, removeEventListener() {} });
     const page = { protocol: 'http:', hostname: 'localhost', host: 'localhost:4192', port: '4192', pathname: '/', search: '', hash: '', origin: 'http://localhost:4192', href: 'http://localhost:4192/', reload() {}, replace() {}, assign() {} };
     const bar = { content: '' };                     // <meta name="theme-color">
@@ -49,7 +49,7 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     }
     const drive = { ...files }, version = (name) => 'v' + createHash('sha1').update(bytes(drive[name])).digest('hex').slice(0, 12);
     const bridge = fakeBridge({
-        running: pccd,
+        running: pccd, lost,
         health: { ...(files['config.txt'] == null ? {} : { drive: '/Volumes/CLOCK' }), ...health },
         routes: {
             '/drive': (u, init) => {

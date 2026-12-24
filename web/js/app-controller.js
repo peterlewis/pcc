@@ -143,7 +143,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=111'), import('./charts.js?v=117'), import('./realdev.js?v=135'), import('./emu-driver.js?v=54'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=111'), import('./charts.js?v=117'), import('./realdev.js?v=135'), import('./emu-driver.js?v=55'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -179,6 +179,7 @@ class Component extends DcLite {
       };
       try { this._localDismissed = sessionStorage.getItem('pcc.localDismissed') === '1'; } catch (e) { this._localDismissed = false; }
       try { this._left = sessionStorage.getItem('pcc.left') === '1'; } catch (e) { this._left = false; }
+      this._tries = 0;
       probeBridge();
       this.bridgeTimer = setInterval(probeBridge, 15000);
       // The WASM firmware emulator draws every clock face. It loads in the background, and the render loop
@@ -2980,7 +2981,7 @@ class Component extends DcLite {
     this.goHome();
     this.retryLater();
   }
-  retryLater() { clearTimeout(this._retry); this._retry = setTimeout(() => this.keepConnected(), retryDelay(this._tries++)); }
+  retryLater() { clearTimeout(this._retry); this._retry = setTimeout(() => (this.state.linkLost ? this.keepConnected() : this.askPccd()), retryDelay(this._tries++)); }
   // `health` is a /health answer that is already here; without it this asks pccd.
   async keepConnected(health) {
     const S = this.session && this.session.S, rd = this.realdev;
@@ -2989,7 +2990,10 @@ class Component extends DcLite {
     const device = h ? rd.bridgeHasClock(h) : await rd.knownPortReady();
     if (shouldConnect({ ownPage: !!h && this.ownPage(), device, left: this._left, lost: !!this.state.linkLost, sim: this.state.sim,
       connected: S.connected, busy: this._connecting || this._reviewing || this._pccdUpdating })) await this.connectRealDevice({ quiet: true });
-    if (this.state.linkLost && !this._left && !S.connected && !this.state.sim) this.retryLater();
+    if (this._left || S.connected || this.state.sim) return;
+    // pccd serves this page, so it is there. With many questions at once it can drop one (0.11.0 has room for 8
+    // connections, and the page loads at the same time): four more soon, and then every 15 s as always.
+    if (this.state.linkLost || (this.ownPage() && (!h || device) && this._tries < 4)) this.retryLater();
   }
   // The clock, the wait for one, or an attempt to connect: it ends here, and the app has its own settings again.
   async stopWaiting() {

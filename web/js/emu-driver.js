@@ -133,18 +133,21 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // AND on Pages (…/pcc/emu/<f>). The runtime .mjs/.wasm are bundled (SINGLE_FILE) so only these fetch.
   const emuAsset = (name) => new URL('emu/' + name, document.baseURI);
   let tzBytes = null, tzZoneLoaded = null, tzMapReady = false, tzMapPromise = null;
+  // The file's bytes, or null. Without an answer it asks once more: a pccd that has many questions at once can drop one.
+  async function bring(name) {
+    for (let last = false; ; last = true) {
+      try { const r = await fetch(emuAsset(name)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }
+      catch (e) { if (last) return null; await new Promise((r) => setTimeout(r, 500)); }
+    }
+  }
   async function initTzEngine() {
-    try {
-      const resp = await fetch(emuAsset('tzrules.bin'));
-      if (resp.ok) { tzBytes = new Uint8Array(await resp.arrayBuffer()); registerFile('/TZRULES.BIN', tzBytes); }
-    } catch (e) { /* offline / missing -> offset-shim fallback */ }
+    tzBytes = await bring('tzrules.bin');          // null: the offset shim
+    if (tzBytes) registerFile('/TZRULES.BIN', tzBytes);
     // Star catalogue: MODE_STAR requires /STARS.BIN (the firmware has NO baked fallback by design) —
     // ship the same 93-star catalogue the physical CLOCK drive carries and load it through the
     // firmware's own loadStars(). Offline/missing -> the mode honestly shows "STAr ----".
-    try {
-      const resp = await fetch(emuAsset('stars.bin'));
-      if (resp.ok) { registerFile('/STARS.BIN', new Uint8Array(await resp.arrayBuffer())); E._loadStars(); }
-    } catch (e) { /* mode stays honestly empty */ }
+    const stars = await bring('stars.bin');
+    if (stars) { registerFile('/STARS.BIN', stars); E._loadStars(); }
   }
   // Lazily fetch + register the 12 MB /TZMAP.BIN (ZoneDetect) — only when a manually-observed
   // position needs its own zone, so the common case (observer ≈ browser) never pays the download.

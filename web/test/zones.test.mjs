@@ -10,6 +10,15 @@ test('the clock knows every zone that a browser can name', async () => {
     assert.deepEqual(['Europe/Kiev', 'Asia/Calcutta', 'Europe/London'].map(clockZone), ['Europe/Kyiv', 'Asia/Kolkata', 'Europe/London']);
 });
 
+test('a file that gets lost on its way is fetched once more', async () => {
+    for (const times of [1, 9]) {                    // it comes the second time, or never
+        const asked = {}, emu = await nodeEmu('MODE_ISO8601_STD = on', (name) => (asked[name] = (asked[name] || 0) + 1) <= times);
+        assert.deepEqual(asked, { 'tzrules.bin': 2, 'stars.bin': 2 });
+        assert.equal(emu.zones().length > 300, times === 1);
+        assert.match(emu.frame().dateRow, /^\d{4}-\d\d-\d\d/, 'the clock runs in any case');
+    }
+});
+
 test('a zone has its offset and its summer time', () => {
     const jan = Date.UTC(2026, 0, 15), jul = Date.UTC(2026, 6, 15), at = (zone, t) => { const z = zoneAt(zone, t); return z && [z.offset / 3600, z.summer]; };
     assert.deepEqual([at('Europe/London', jan), at('Europe/London', jul)], [[0, false], [1, true]]);

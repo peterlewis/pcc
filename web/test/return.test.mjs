@@ -135,6 +135,21 @@ test('the clock comes back without GPS: the app waits three seconds for a pulse,
     assert.deepEqual(list(app), [['colon_mode', 'solid', 'both']], 'it may have started again, so this is an edit');
 });
 
+// pccd 0.11.0 has room for 8 connections. What comes on top while the page loads, it drops.
+test('the page that pccd serves asks again soon when an answer gets lost', async () => {
+    for (const [nth, what] of [[1, 'is pccd there'], [2, 'is its clock still there, before it connects']]) {
+        const app = await startApp({ files, lost: (path, n) => path === '/health' && n === nth });
+        await until(() => app.appMode() === 'connected' && app.state.bridgeInfo, what);
+    }
+});
+
+test('without pccd it asks four times soon, and then as often as always', async () => {
+    const app = await startApp({ pccd: false });
+    for (let i = 0; i < 9; i++) await app.keepConnected(null);
+    assert.equal(app._tries, 4);
+    app.setLeft(true); clearTimeout(app._retry);
+});
+
 test('DISCONNECT and SIMULATE stop an attempt that is on its way', async () => {
     for (const click of ['onDisconnect', 'onConnect']) {              // onConnect: SIMULATE
         const app = await start();

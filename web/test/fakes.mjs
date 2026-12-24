@@ -128,13 +128,14 @@ export function fakeSocket({ device = '/dev/cu.usbmodem1', refuse = false } = {}
 
 /// pccd as the app meets it: `fetch` answers its pages and the WebSocket carries the lines.
 /// `routes` maps a path (without the query) to a function (url, init) => Response; /health is built in.
-export function fakeBridge({ running = true, health = {}, routes = {}, ...rest } = {}) {
+/// `lost(path, n)`: does the nth question for that path get no answer?
+export function fakeBridge({ running = true, health = {}, routes = {}, lost = () => false, ...rest } = {}) {
     const me = fakeSocket(rest);
     Object.assign(me, { running, health, routes, asked: [], plugged: true });
     globalThis.fetch = async (url, init = {}) => {
         const u = new URL(String(url), 'http://127.0.0.1:4192');
         me.asked.push({ path: u.pathname, query: Object.fromEntries(u.searchParams), init });
-        if (!me.running) throw new TypeError('Failed to fetch');
+        if (!me.running || lost(u.pathname, me.asked.filter((a) => a.path === u.pathname).length)) throw new TypeError('Failed to fetch');
         if (me.routes[u.pathname]) return me.routes[u.pathname](u, init);
         if (u.pathname === '/health') return Response.json({ pccd: 1, version: '0.11.0', device: me.device, serial_open: me.plugged, chrony: true, ...me.health });
         return new Response('not found', { status: 404 });
@@ -173,11 +174,12 @@ export async function firmware() {
 }
 
 /// The app's emulator (js/emu-driver.js) in Node, with the files that the page would fetch. No satellites.
-export async function nodeEmu(config) {
+/// `lost(name)`: does this question for a file get no answer?
+export async function nodeEmu(config, lost = () => false) {
     const web = new URL('../', import.meta.url);
     globalThis.document ??= { baseURI: web.href };
     const fetch = globalThis.fetch;
-    globalThis.fetch = async (url) => { const bytes = readFileSync(new URL(url)); return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) }; };
+    globalThis.fetch = async (url) => { if (lost(String(url).split('/').pop())) throw new TypeError('Failed to fetch'); const bytes = readFileSync(new URL(url)); return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) }; };
     try { return await (await import('../js/emu-driver.js')).createEmuDriver({ config, sats: false }); }
     finally { globalThis.fetch = fetch; }
 }
