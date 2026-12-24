@@ -7,7 +7,7 @@ import * as ASTRO from './astro-fw.js?v=90';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=8';
 import { prepReview, drawReview, tAtX } from './review.js?v=3';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=9';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=10';
 import { subSatellitePoint } from './satpass.js?v=3';
 import { parsePMSTAR, parsePMADEV } from './pmext.mjs?v=2';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=11';
@@ -134,7 +134,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=105'), import('./charts.js?v=114'), import('./realdev.js?v=129'), import('./emu-driver.js?v=48'), import('./ppsts.js?v=17'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=106'), import('./charts.js?v=115'), import('./realdev.js?v=130'), import('./emu-driver.js?v=48'), import('./ppsts.js?v=17'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession({ preroll: 1560 });
@@ -476,7 +476,9 @@ class Component extends DcLite {
     const src = this.placeName();
     // Sat data is CelesTrak-only now — no synthetic fallback. Honest tag: the real count when we have
     // TLEs (live or cached), else why we don't (policy block vs simply no data yet).
-    const sats = s.satsReal ? (this.emu.sats().length + ' REAL SATS IN VIEW')
+    const S = this.session && this.session.S, own = this.appMode() === 'connected' || this._reviewing;     // the clock's receiver says it
+    const sats = own ? S.sats.filter((x) => x.visible).length + ' SATELLITES IN VIEW'
+      : s.satsReal ? this.emu.sats().length + ' SATELLITES IN VIEW'
       : (s.satBlocked ? 'SAT DATA BLOCKED (CELESTRAK)' : 'NO SAT DATA');
     return s.lat.toFixed(3) + ', ' + s.lon.toFixed(3) + ' · ' + src + ' · ' + sats;
   }
@@ -1913,7 +1915,7 @@ class Component extends DcLite {
     }
     if (name === 'posScatter') return CH.drawPosScatter(el, T, this._pos.pts, { ...this._pos, note: (this._hist || this.histSeries()).notePos }, nowS);
     if (name === 'dop') { const H = this._hist || this.histSeries(); return CH.drawDop(el, T, H.dopHist, st.posWindow, nowS, H.notePos); }
-    if (name === 'cont') { const H = this._hist || this.histSeries(); return CH.drawContinuity(el, T, H.fixHist, st.posWindow, nowS, S.ttff, S.t0, H.notePos); }
+    if (name === 'cont') { const H = this._hist || this.histSeries(); return CH.drawContinuity(el, T, H.fixHist, st.posWindow, nowS, S.ttff == null ? null : S.t0 + S.ttff, H.notePos); }
     // Standby draws the ABSENT state, never a leftover buffer — same rule (and reason) as rvTiming's
     // `standby` gate. adevData() already gates itself on appMode; these three read S.pps directly.
     // REVIEW is the one legitimate "data with no live state": the stream replay rebuilds S.pps from the
@@ -2466,6 +2468,13 @@ class Component extends DcLite {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
 
+  // The lines that come in each second, over the last ten.
+  linesPerSecond() {
+    const S = this.session && this.session.S, now = this.viewNowMs();
+    if (!S || !(S.connected || this._reviewing)) return 0;
+    const span = Math.min(10, Math.max(1, now / 1000 - S.t0));
+    return Math.round(S.nmeaLog.filter((l) => l.dir === 'rx' && now - l.t < span * 1000).length / span);
+  }
   connInfo() {
     const S = this.session && this.session.S;
     if (!S) return { led: 'var(--txt3)', glow: 'transparent', state: 'INITIALISING', sub: 'LOADING MODULES' };
@@ -2476,7 +2485,7 @@ class Component extends DcLite {
     if (S.real) {
       // Real device: status comes from the actual NMEA, never the sim scenario.
       if (S.fix.valid) return { led: 'var(--lock)', glow: 'rgba(54,201,139,.55)', state: 'LOCKED', sub: fixName(S.fix) + ' · STREAM OK' };
-      if (S.sats && S.sats.length) return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', state: 'ACQUIRING', sub: 'SEARCHING SKY' };
+      if (S.sats && S.sats.length) return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', state: 'NO FIX', sub: 'SEARCHING SKY' };
       if (S.deviceTimeMs) return { led: 'var(--none)', glow: 'rgba(255,106,61,.55)', state: 'NO FIX', sub: 'GNSS TIME — NO FIX' };
       const waiting = S.realConnectedAt && Date.now() - S.realConnectedAt < 6000;
       return waiting
@@ -3494,7 +3503,7 @@ class Component extends DcLite {
     return {
       cPort: this.portName(S),
       cDevice: conn ? (S.real ? 'Precision Clock Mk IV · STM32 CDC' : 'Emulated Mk IV · no hardware') : '—',
-      cSession: S ? this.fmtDur(this.viewNowMs() / 1000 - S.t0) : '—',
+      cSession: S && S.t0 && !this._reviewing ? this.fmtDur(Date.now() / 1000 - S.t0) : '—',
       cFix: S && S.fix.valid ? fixKind(S.fix) + (S.fix.hdop == null ? '' : ' · HDOP ' + S.fix.hdop.toFixed(2)) : (conn ? (S.scenario === 'acquiring' ? 'ACQUIRING' : 'NO FIX') : '—'),
       cSats: S && conn ? S.fix.sats + ' / ' + S.sats.filter((x) => x.visible).length : '—',
       cAge: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
@@ -3677,7 +3686,7 @@ class Component extends DcLite {
       cMoonPhase: moon.phaseName, cMoonIllum: Math.round(moon.illum * 100) + '%',
       cRise: times ? this.hhmm(times.rise) + ' UTC' : '—',
       cSet: times ? this.hhmm(times.set) + ' UTC' : '—',
-      sStarted: new Date(S.t0 * 1000).toISOString().slice(11, 19) + ' UTC',
+      sStarted: S.t0 ? new Date(S.t0 * 1000).toISOString().slice(11, 19) + ' UTC' : '—',
       sPasses: String(S.passes),
       sObs: S.obsCount > 1000 ? (S.obsCount / 1000).toFixed(1) + 'k' : String(S.obsCount),
       sPeak: S.passes ? num(S.peakEl, 0, '°') : '—',
@@ -3774,7 +3783,7 @@ class Component extends DcLite {
       // Past the hour the live buffers hold, the window reads pccd's recorder (histSeries) — a connected
       // clock's C/N0 and position reach back through the night, whether or not a tab was open.
       oPwin6h: () => this.setPosWindow(21600), oPwin24h: () => this.setPosWindow(86400),
-      ttffLabel: S ? S.ttff.toFixed(1) + ' s' : '—',
+      ttffLabel: num(S && S.ttff, 0, ' s'),
     };
   }
 
@@ -3928,7 +3937,7 @@ class Component extends DcLite {
           text: l.text,
         };
       }),
-      monRate: S && S.connected ? S.nmeaRate + ' LINES/S' : '0 LINES/S',
+      monRate: this.linesPerSecond() + ' LINES/S',
       cbPaused: this.cb(st.monPaused),
       oPaused: () => { if (!st.monPaused && S) this._monFrozen = S.nmeaLog.slice(); this.setState({ monPaused: !st.monPaused }); },
       cbAuto: this.cb(st.monAutoscroll), oAuto: () => this.setState({ monAutoscroll: !st.monAutoscroll }),
@@ -4647,8 +4656,8 @@ class Component extends DcLite {
     const fx = S ? S.posHist.length : 0;
     const rx = S ? S.nmeaLog.filter((l) => l.dir === 'rx').length : 0;
     return {
-      eStarted: S ? new Date(S.t0 * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' UTC' : '—',
-      eDur: S ? this.fmtDur(this.viewNowMs() / 1000 - S.t0) : '—',
+      eStarted: S && S.t0 ? new Date(S.t0 * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' UTC' : '—',
+      eDur: S && S.t0 ? this.fmtDur(this.viewNowMs() / 1000 - S.t0) : '—',
       eFixes: String(fx),
       eObs: S ? String(S.obsCount) : '0',
       eLines: rx + ' (RING BUFFER 420)',

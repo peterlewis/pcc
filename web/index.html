@@ -1325,7 +1325,7 @@
                 <div style="display:flex;justify-content:space-between;gap:16px;padding:5px 12px;border-top:1px solid var(--line)"><span class="sub">Mean latitude</span><span class="val">{{pMeanLat}}</span></div>
                 <div style="display:flex;justify-content:space-between;gap:16px;padding:5px 12px;border-top:1px solid var(--line)"><span class="sub">Mean longitude</span><span class="val">{{pMeanLon}}</span></div>
                 <div style="display:flex;justify-content:space-between;gap:16px;padding:5px 12px;border-top:1px solid var(--line)"><span class="sub">Fixes in window</span><span class="val">{{pN}}</span></div>
-                <div style="display:flex;justify-content:space-between;gap:16px;padding:5px 12px;border-top:1px solid var(--line)"><span class="sub">Time to first fix</span><span class="val">{{ttffLabel}}</span></div>
+                <div style="display:flex;justify-content:space-between;gap:16px;padding:5px 12px;border-top:1px solid var(--line)"><span class="sub">First fix after connect</span><span class="val">{{ttffLabel}}</span></div>
               </section>
               <section class="mod">
                 <div class="panelhead">
@@ -1841,7 +1841,7 @@
               <div class="row"><span class="sub">Position fixes</span><span class="val">{{eFixes}}</span></div>
               <div class="row"><span class="sub">Satellite observations</span><span class="val">{{eObs}}</span></div>
               <div class="row"><span class="sub">NMEA lines held</span><span class="val">{{eLines}}</span></div>
-              <div class="row row--plain"><span class="sub">PPS samples</span><span class="val">{{ePps}}</span></div>
+              <div class="row row--plain"><span class="sub">Pulses held</span><span class="val">{{ePps}}</span></div>
               <div style="padding:8px 12px;border-top:1px solid var(--line);font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.08em;color:var(--txt3)">CLEARED ON RELOAD.</div>
             </section>
             <section class="mod">
@@ -1918,6 +1918,6 @@
   </div>
 </div>
 </div>
-<script type="module" src="js/app-controller.js?v=310"></script>
+<script type="module" src="js/app-controller.js?v=311"></script>
 </body>
 </html>

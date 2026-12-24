@@ -215,11 +215,12 @@ export function createSession(opts = {}) {
   const t0 = Math.floor(Date.now() / 1000) - preroll;
 
   const S = {
-    obs, sats: [], t0, scenario: 'locked', connected: false,
+    obs, sats: [], scenario: 'locked', connected: false,
+    t0: null, ttff: null,      // when this session began, and how long the first fix took (seconds; null: none, not known)
     fix: { valid: false, lat: obs.lat, lon: obs.lon, alt: obs.alt, hdop: 1.0, pdop: 1.7, vdop: 1.4, sats: 0, type: 0 },
     posHist: [], dopHist: [], fixHist: [], cn0Hist: new Map(), trails: new Map(), gtrails: new Map(),
     pps: noPulses(),
-    nmeaLog: [], nmeaRate: 0, ttff: 26.8, passes: 0, obsCount: 0, peakEl: 0,
+    nmeaLog: [], passes: 0, obsCount: 0, peakEl: 0,
     bins: new Set(), stats: {},
     weather: { temp: 18.6, app: 17.4, rh: 64, mslp: 1013.4, wind: 4.2, gust: 7.1, dir: 238, precip: 0.0, cloud: 83, code: 'OVERCAST', offline: false, asOf: 0 },
     rebooting: false,
@@ -379,9 +380,8 @@ export function createSession(opts = {}) {
       if (csSats.length) lines.push(...nmea.gsv(cs.talker, csSats).slice(0, 2));
       if (tAbs % 10 === 0) lines.push(nmea.zda(dt));
       if (pkt) lines.push(nmea.pmtxts(pkt));
-      S.nmeaRate = lines.length;
       for (const l of lines) log('rx', l);
-    } else S.nmeaRate = 0;
+    }
 
     // weather drift
     if (tAbs % 60 === 0) {
@@ -435,16 +435,14 @@ export function createSession(opts = {}) {
     setScenario(s) { S.scenario = s; },
     connect() {
       S.connected = true;
-      // Each simulation is its own session: recorder counters restart, and Started
-      // reflects THIS run (minus the preroll the charts are seeded with) — a stopped
-      // and restarted sim must not inherit the last run's passes or page-load epoch.
-      S.t0 = Math.floor(Date.now() / 1000) - preroll;
+      doPreroll();
+      // Each simulation is its own session, and its counts start with it: the half hour before is only for the charts.
+      S.t0 = Math.floor(Date.now() / 1000); S.ttff = null;
       S.passes = 0; S.obsCount = 0; S.peakEl = 0;
       S.bins.clear(); risenPrev.clear();
-      doPreroll();
     },
     disconnect() {
-      S.connected = false; S.fix.valid = false; S.fix.type = 0; S.fix.sats = 0; S.sats = [];
+      S.connected = false; S.t0 = null; S.fix.valid = false; S.fix.type = 0; S.fix.sats = 0; S.sats = [];
       // Clear every history buffer the sim populated, so LEAVING a simulation doesn't leave ghost
       // sat trails in the SKY/globe rooms or stale scalars in the TIMING room (mirrors realdev.disconnect).
       if (S.gtrails && S.gtrails.clear) S.gtrails.clear();
@@ -485,7 +483,7 @@ export function createSession(opts = {}) {
     toJSON() {
       const round1 = (v) => (v == null ? null : +v.toFixed(1));
       return JSON.stringify({
-        session: { started: new Date(t0 * 1000).toISOString(), observer: obs, grid: maidenhead(obs.lat, obs.lon) },
+        session: { started: S.t0 ? new Date(S.t0 * 1000).toISOString() : null, observer: obs, grid: maidenhead(obs.lat, obs.lon) },
         stats: { passes: S.passes, observations: S.obsCount, peakEl: +S.peakEl.toFixed(1), fixes: S.posHist.length },
         pps: { samples: S.pps.samples.length, jitterSeries: S.pps.list.length, fit: driftFit(S.pps.samples) },
         satellites: S.sats.filter((s) => s.visible).map((s) => ({ id: s.key, az: round1(s.az), el: round1(s.el), cn0: round1(s.cn0), used: s.used })),

@@ -110,6 +110,7 @@ export function createRealDevice(session, opts = {}) {
         wipeTelemetry();
     }
     function wipeTelemetry() {
+        S.t0 = null; S.ttff = null;
         S.fix.valid = false;
         S.fix.type = 0;
         S.sats = []; sky.clear(); inView.clear();
@@ -169,6 +170,12 @@ export function createRealDevice(session, opts = {}) {
         S.obsCount += 1;
         if (!pass.heard) { pass.heard = true; S.passes += 1; }
         if (el > 0) { S.peakEl = Math.max(S.peakEl, el); S.bins.add(Math.floor(az / 10) + ':' + Math.floor(el / 10)); }
+    }
+    /// How long the clock took to its first fix, from the connection. It is only known when the clock came without one.
+    let firstFix = null;              // null: no GGA yet; 'none': it had no fix; 'done'
+    function timeFirstFix() {
+        if (S.fix.valid && firstFix === 'none') S.ttff = Math.round(now() / 1000 - S.t0);
+        if (firstFix !== 'done') firstFix = S.fix.valid ? 'done' : 'none';
     }
     /// 2D or 3D, and how many satellites are used: GSA says it. Without it the kind is not known (null), and the number
     /// is GGA's. GGA has room for 12, GSA for 12 of each system, so the larger number is the right one.
@@ -293,6 +300,7 @@ export function createRealDevice(session, opts = {}) {
                     S.fix.valid = false;                   // fix === 0 → no position
                 }
                 solution(lastRxT);
+                if (!replay) timeFirstFix();
                 // Sample POSITION-scatter / DOP / continuity history once per whole
                 // second (GGA is ~1 Hz; guard against faster emitters), mirroring
                 // sim.tick so the POSITION room populates on hardware. ENU east/north
@@ -439,6 +447,7 @@ export function createRealDevice(session, opts = {}) {
         if (S.bins && S.bins.clear) S.bins.clear();
         obsSeeded = false;
         S.deviceTimeMs = 0;             // no device time until an RMC lands
+        S.ttff = null; firstFix = null;
 
         // Nothing of the simulator's pulses, nor of another clock's.
         S.pps = noPulses();
@@ -607,6 +616,7 @@ export function createRealDevice(session, opts = {}) {
             // Back to live: the clock left meanwhile → its buffers go now; else the traffic that came in
             // during REVIEW joins the monitor and the RX clock catches up.
             if (clearOnRelease) { clearOnRelease = false; heldLog = []; wipeTelemetry(); return; }
+            ppsLastSeq = null;      // the pulses that came meanwhile were not dropped
             if (heldLog.length) { S.nmeaLog.push(...heldLog); if (S.nmeaLog.length > 420) S.nmeaLog.splice(0, S.nmeaLog.length - 420); heldLog = []; }
             if (lastRxT) { S.lastRxT = lastRxT; showSky(now(), false); }
         },

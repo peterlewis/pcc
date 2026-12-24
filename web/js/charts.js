@@ -401,7 +401,7 @@ export function drawDop(canvas, tok, hist, spanSec, now, note) {
 }
 
 // ---------------------------------------------------------------- fix continuity strip
-export function drawContinuity(canvas, tok, hist, spanSec, now, ttffSec, t0, note) {
+export function drawContinuity(canvas, tok, hist, spanSec, now, firstFix, note) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
   const fr = frame(ctx, w, h, tok, { ml: 30, mb: 18 });
@@ -434,15 +434,15 @@ export function drawContinuity(canvas, tok, hist, spanSec, now, ttffSec, t0, not
     started ? ctx.lineTo(x, y) : ctx.moveTo(x, y); started = true;
   }
   ctx.stroke();
-  // TTFF marker
-  const fT = 1 - (now - (t0 + ttffSec)) / spanSec;
+  // The first fix of this connection, when the app saw it come (else null).
+  const fT = firstFix == null ? -1 : 1 - (now - firstFix) / spanSec;
   if (fT > 0 && fT < 1) {
     const x = fr.X(fT);
     ctx.strokeStyle = tok.acq; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(x, fr.m.t + 2); ctx.lineTo(x, fr.m.t + fr.ih - 2); ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = tok.acq; ctx.textAlign = 'left';
-    ctx.fillText('TTFF ' + ttffSec.toFixed(1) + 's', x + 4, fr.m.t + fr.ih - 8);
+    ctx.fillText('FIRST FIX', x + 4, fr.m.t + fr.ih - 8);
   }
   xTimeTicks(ctx, tok, fr, h, spanSec);
   depthNote(ctx, tok, fr, h, note);
