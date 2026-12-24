@@ -28,7 +28,7 @@ A.bootCold(1783627200);
 
 // SKIP if this firmware branch has no ADEV engine (the #else stubs return noct 0).
 A.reset(); for (let i = 0; i < 200; i++) A.push(i); A.reduce();
-if (A.noct() === 0) { console.log('SKIP — firmware has no ADEV engine (not the sof-timestamp/adev branch)'); process.exit(0); }
+if (A.noct() === 0) { console.log('SKIP — firmware has no ADEV engine (not the sof-timestamp/adev branch)'); process.exit(77); }
 
 function run(kind, scale, expSlope) {
   const raw = series(kind, N, 0xA5 + kind.length);
@@ -176,4 +176,4 @@ check(`display: empty ring shows "${rf}"`, rf.startsWith('Adev') && rf.includes(
 let fail = 0;
 for (const r of results) { if (!r.pass) fail++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); }
 console.log(fail ? `\n${fail} FAIL` : `\nALL PASS`);
-process.exit(fail ? 1 : 0);
+process.exitCode = fail ? 1 : 0;

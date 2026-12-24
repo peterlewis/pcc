@@ -50,9 +50,8 @@ clang -c native_stubs.c       -o stubs_native.o   "${CFLAGS[@]}" -Wno-strict-pro
 clang -c runner_native.c      -o runner_native.o  "${INCS[@]}" "${DEFS[@]}" "${CFLAGS[@]}"
 
 echo "[native] linking -> conform_native"
-# native_stubs.o mirrors the WASM JS no-op set; dynamic_lookup is the safety net for anything
-# reachable that isn't in either (a fault then names exactly what to add).
+# native_stubs.o mirrors the WASM JS no-op set. A name that is in neither stops the link and is named there.
 clang main_native.o $ASTRO_O zone_native.o shim_native.o data_native.o hal_native.o \
-      stubs_native.o runner_native.o -o conform_native -Wl,-undefined,dynamic_lookup
+      stubs_native.o runner_native.o -o conform_native -lm
 
 echo "OK -> conform_native"

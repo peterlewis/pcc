@@ -1,5 +1,5 @@
 // Step-6 check: prove the firmware's OWN IANA timezone engine works in WASM. Registers the REAL
-// qspi/output/tzrules.bin into the emulator's FATFS shim, loads a zone through the firmware's own
+// tzrules.bin, the page's and the clock's, into the emulator's FATFS shim, loads a zone through the firmware's own
 // loadRulesSingle()->loadRules() (populating the 162-entry rules[] DST table), then asks the
 // firmware (via setNextTimestamp/currentOffset) for the UTC offset at a battery of epochs — and
 // checks EACH against an INDEPENDENT oracle (JS Intl). Exact match across DST boundaries proves the
@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
-const TZRULES = process.argv[2] || (HERE + '../../../../clock4-megabuild/qspi/output/tzrules.bin');
+const TZRULES = process.argv[2] || (HERE + '../../tzrules.bin');
 
 // Independent truth: the UTC offset (seconds) a zone has at an instant, from JS Intl — computed a
 // completely different way from the firmware's binary rules table.
@@ -61,4 +61,4 @@ for (const [z, v] of Object.entries(byZone))
   console.log(`  ${z.padEnd(20)} ${v.loaded ? `${v.pass}/${v.pass + v.fail} ${v.fail ? '✗' : '✓'}` : 'NOT LOADED ✗'}`);
 console.log(`  ${''.padEnd(20)} TOTAL ${pass}/${pass + fail} ${fail ? '✗ ' + fail + ' FAIL' : '✓ ALL PASS'}`);
 if (fails.length) { console.log('\n  first divergences:'); for (const f of fails) console.log('   ', JSON.stringify(f)); }
-process.exit(fail ? 1 : 0);
+process.exitCode = fail ? 1 : 0;

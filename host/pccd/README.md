@@ -491,8 +491,8 @@ name is refused.
 ## Releasing (maintainer note)
 
 Push an annotated version tag and CI does the rest — [`.github/workflows/release.yml`](../../.github/workflows/release.yml)
-builds the web app once, then all three tarballs (`dist.sh` per runner) + `SHA256SUMS`,
-and publishes the GitHub release:
+builds the web app once and runs every test ([`test.yml`](../../.github/workflows/test.yml)), then packs that app in all
+three tarballs (`dist.sh` per runner) + `SHA256SUMS`, and publishes the GitHub release. A test that fails stops it:
 
     git tag -a pccd-vX.Y.Z -m 'pccd vX.Y.Z' && git push origin pccd-vX.Y.Z
 
@@ -506,7 +506,8 @@ to come from the same team as before.
 To build the tarballs locally (needs macOS for the universal binary + Docker for
 the Linux musl builds), the same recipe runs by hand:
 
-    node web/build.mjs          # docs/ — the app the tarballs bundle
+    (cd web && npm ci && npm run build && npm test && npm run test:emulator)   # docs/ — the app the tarballs bundle
+    make -C host/pccd -j8 test
     export PCCD_SIGN_ID='Developer ID Application: …'
     bash host/pccd/dist.sh      # → host/pccd/dist/*.tar.gz + SHA256SUMS
     gh release create pccd-vX.Y.Z host/pccd/dist/*.tar.gz host/pccd/dist/SHA256SUMS \

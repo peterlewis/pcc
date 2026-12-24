@@ -33,14 +33,14 @@ const darkFlags= w('emu_dark_flags', 'number');
 const row = () => { const p = rowPtr(); let s = ''; for (let i = 1; i <= 10; i++) { const c = M.HEAPU8[p + i]; if (c < 32 || c > 126) break; s += String.fromCharCode(c); } return s; };
 const results = [];
 const check = (n, pass) => results.push({ n, pass: !!pass });
-const done = () => { let f = 0; for (const r of results) { if (!r.pass) f++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); } console.log(f ? `\n${f} FAIL` : `\nALL PASS`); process.exit(f ? 1 : 0); };
+const done = () => { let f = 0; for (const r of results) { if (!r.pass) f++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); } console.log(f ? `\n${f} FAIL` : `\nALL PASS`); process.exitCode = f ? 1 : 0; };
 
 const MODE_DARK = modeId('MODE_DARK');
 const setup = (t, lat, lon) => { bootCold(t); setTz(0); setPos(lat, lon); cfg('page_ms = 250'); renderM(MODE_DARK); poll(); };
 const pages = () => { const seen = new Set(); for (let k = 0; k < 1600; k++) { tick(); if (k % 60 === 0) { renderM(MODE_DARK); seen.add(row()); } } return [...seen]; };
 
 check('MODE_DARK exists and is ordinal 27', MODE_DARK === 27);
-if (MODE_DARK < 0) done();
+if (MODE_DARK < 0) { done(); process.exit(); }
 
 // (b)+(c) Winter, London (51.5 N, 0 E), an evening in late December -> deep, unambiguous night.
 setup(Date.UTC(2025, 11, 21, 20, 0, 0) / 1000, 51.5, 0.0);

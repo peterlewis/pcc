@@ -1,0 +1,71 @@
+name: Test
+
+# Every test there is: the app, the emulator's suites, and pccd on Linux and macOS. The deploy (pages.yml) and the
+# release (release.yml) call this file, wait for it, and ship the app that it has built and tested.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+    inputs:
+      ref:
+        description: What to test. Empty is the commit that started the run.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    # A branch of this repository is tested when it is pushed; a pull request adds the ones from a fork.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          lfs: true              # the real tzmap.bin (12 MB), not the pointer to it
+          submodules: recursive  # web/emu/firmware, the clock4 source that the build compiles
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+      - uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984   # v16
+        with:
+          version: 7.0.2         # the one compiler that makes the app people use
+          actions-cache-folder: emsdk-cache
+      - name: Build
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Test the app
+        working-directory: web
+        run: npm test
+      - name: Test the emulator
+        working-directory: web
+        run: npm run test:emulator
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pcc-web
+          path: docs
+          retention-days: 1
+
+  pccd:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: ubuntu-latest, test: 'sudo apt-get install -y -qq dosfstools && make && sudo make -j4 test' }   # root: usb_test makes mounts of its own
+          - { on: macos-latest, test: 'make && make -j3 test' }
+          # The Linux programs people download are made on Alpine.
+          - { on: ubuntu-latest, name: alpine, test: 'docker run --rm --init --privileged -v "$PWD:/src:ro" alpine:3 sh -c "apk add -q --no-cache build-base python3 bash curl git && cp -R /src /pccd && cd /pccd && make && make -j4 test"' }
+    name: pccd (${{ matrix.name || matrix.on }})
+    runs-on: ${{ matrix.on }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Build and test pccd
+        working-directory: host/pccd
+        run: ${{ matrix.test }}

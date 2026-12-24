@@ -103,7 +103,7 @@ function boot() {
 boot();
 if (!line().startsWith('$PMBRIT')) {
   console.log('SKIP — firmware has no $PMBRIT (brightness_report arrives with the segment-balance tier)');
-  process.exit(0);
+  process.exit(77);
 }
 
 // 1. Off by default: a configured host, 3 s of main loop, nothing on the wire. And the dimmer boots
@@ -282,4 +282,4 @@ check('reboot: back off (the switch is power-on state, not persisted)', drive(30
 let all = true;
 for (const r of results) { if (!r.pass) all = false; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}${r.x ? '  [' + r.x + ']' : ''}`); }
 console.log(all ? '\nALL PASS' : '\nSOME FAILED');
-process.exit(all ? 0 : 1);
+process.exitCode = all ? 0 : 1;

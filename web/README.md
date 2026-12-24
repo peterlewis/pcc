@@ -19,8 +19,17 @@ bash serve.sh          # http://localhost:8765 — live source, no build step
 `file://` won't work — the modules need HTTP(S). To produce the deployed static bundle:
 
 ```bash
-npm install && node build.mjs      # → ../docs/ (needs emscripten to compile the firmware)
+npm ci && npm run build      # → ../docs/ (needs emscripten to compile the firmware)
 ```
+
+## Test
+
+```bash
+npm test                     # the app, with a pretend clock and a pretend pccd
+npm run test:emulator        # every suite in emu/, all at once: the compiled firmware against reference values
+```
+
+Both need the compiled firmware, so build once first. Every push runs them, together with the tests of [`pccd`](../host/pccd/README.md#build-from-source), before anything is deployed or released ([`test.yml`](../.github/workflows/test.yml)).
 
 ## Structure
 
@@ -29,10 +38,12 @@ web/
 ├── index.html          # the UI: a dc-lite template with {{binding}} placeholders
 ├── css/                # base.css + pcc-tokens.css (inlined at build; light/dark via CSS vars)
 ├── build.mjs           # bundles the app + compiles the firmware WASM → ../docs/
+├── test/               # the app's tests, with their stand-ins for the clock, pccd and the page
 ├── local/              # pcc.ptrl.ws/local — bounces to the local copy pccd serves (localhost:4192)
 ├── emu/                # the firmware emulator
 │   ├── firmware/       #   clock4 submodule (@ rollup) — the real C source
-│   ├── phase1/         #   emscripten shim (main_wrap.c + HAL stubs) + build.sh + conformance suite
+│   ├── phase1/         #   emscripten shim (main_wrap.c + HAL stubs) + build.sh + the suites
+│   ├── test.mjs        #   runs every suite
 │   └── clock-fw.mjs    #   compiled WASM (gitignored; built from source)
 └── js/
     ├── app-controller.js   # the app: state machine, rooms, the rAF drive loop, all bindings

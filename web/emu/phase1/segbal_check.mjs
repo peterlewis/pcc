@@ -106,7 +106,7 @@ drive(1200);   // >1 s: seconds latch + ms cascade + many segbal_poll refills
 {
   let mirrored = false;
   for (let i = 5; i < 80 && !mirrored; i++) if (E.bufb(i) || E.bufcLo(i) || E.bufcHi(i)) mirrored = true;
-  if (!mirrored) { console.log('SKIP — firmware has no seg_balance (not the seg-balance branch)'); process.exit(0); }
+  if (!mirrored) { console.log('SKIP — firmware has no seg_balance (not the seg-balance branch)'); process.exit(77); }
 }
 
 const d100 = verify(100, 'strength 100');
@@ -256,4 +256,4 @@ verify(100, 're-enable');
 let all = true;
 for (const r of results) { if (!r.pass) all = false; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}${r.x ? '  [' + r.x + ']' : ''}`); }
 console.log(all ? '\nALL PASS' : '\nSOME FAILED');
-process.exit(all ? 0 : 1);
+process.exitCode = all ? 0 : 1;

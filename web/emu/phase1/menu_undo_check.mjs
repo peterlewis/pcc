@@ -83,4 +83,4 @@ check(`a deliberate tap 3 s before the chord is kept (mode ${mode()})`, layer() 
 let fail = 0;
 for (const r of results) { if (!r.pass) fail++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); }
 console.log(fail ? `\n${fail} FAIL` : `\nALL PASS`);
-process.exit(fail ? 1 : 0);
+process.exitCode = fail ? 1 : 0;

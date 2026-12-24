@@ -97,4 +97,4 @@ check(`the firmware reads the old file and the laid-out one to the same settings
 let fail = 0;
 for (const r of results) { if (!r.pass) fail++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); }
 console.log(fail ? `\n${fail} FAIL` : `\nALL PASS`);
-process.exit(fail ? 1 : 0);
+process.exitCode = fail ? 1 : 0;

@@ -63,4 +63,4 @@ console.log(`  epoch field == hardware epoch    : ${epochMatch}/${tested} ${epoc
 console.log(`  seq strictly increments          : ${seqMono}/${tested} ${seqMono===tested?'✓':'✗'}`);
 console.log(`\n  emulator vs hardware $PMTXTS (timing/temp fields differ by design — no real oscillator/ADC):`);
 for (const s of samples) { console.log(`    emu: ${s.emu}`); console.log(`    hw : ${s.hw}\n`); }
-process.exit((wellFormed===tested && checksumOk===tested && epochMatch===tested && seqMono===tested) ? 0 : 1);
+process.exitCode = (wellFormed===tested && checksumOk===tested && epochMatch===tested && seqMono===tested) ? 0 : 1;

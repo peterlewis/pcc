@@ -80,5 +80,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (!aok) fail++;
   console.log(`  drift ADEV@64 ${a64.toExponential(3)}  want ${want.toExponential(3)}  ${aok ? 'PASS' : 'FAIL'}`);
   console.log(fail ? `\n${fail} FAIL` : `\nALL PASS`);
-  process.exit(fail ? 1 : 0);
+  process.exitCode = fail ? 1 : 0;
 }

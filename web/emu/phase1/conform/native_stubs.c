@@ -40,6 +40,8 @@ __attribute__((weak)) int HAL_RCCEx_PeriphCLKConfig(){ return 0; }
 __attribute__((weak)) int HAL_RTC_GetDate(){ return 0; }
 __attribute__((weak)) int HAL_RTC_GetTime(){ return 0; }
 __attribute__((weak)) int HAL_RTC_Init(){ return 0; }
+__attribute__((weak)) int HAL_RTC_SetDate(){ return 0; }
+__attribute__((weak)) int HAL_RTC_SetTime(){ return 0; }
 __attribute__((weak)) int HAL_TIM_Base_Init(){ return 0; }
 __attribute__((weak)) int HAL_TIM_Base_Start(){ return 0; }
 __attribute__((weak)) int HAL_TIM_ConfigClockSource(){ return 0; }

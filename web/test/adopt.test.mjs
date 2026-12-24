@@ -6,6 +6,8 @@ import { nodeEmu } from './fakes.mjs';
 import { DEFAULT_CONFIG, configToState } from '../js/default-config.js';
 import { setLines } from '../js/clock-settings.js';
 
+process.env.TZ = 'Europe/London';      // the hours that these tests expect
+
 const CLOCK = setLines(DEFAULT_CONFIG, [['colon_mode', 'toggle'], ['page_ms', '3000'], ['brightness', '2000'], ['MATRIX_FREQUENCY', '40000'],
     ['Tolerance_time_10ms', '20000'], ['MODE_ISO8601_STD', 'disabled'], ['MODE_MOON', 'enabled'], ['MODE_GRID', '1'], ['zone_override', 'Asia/Tokyo']]);
 

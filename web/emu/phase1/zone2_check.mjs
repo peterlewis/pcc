@@ -49,7 +49,7 @@ const digit = (v) => { const i = LUT.indexOf(v & 0x7f); return i >= 0 ? String(i
 const timeRow = () => { const d = [0, 1, 2, 3, 4].map((i) => digit(bufb(i) >> 2)); d.push(digit(bufcLo(0))); return `${d[0]}${d[1]}:${d[2]}${d[3]}:${d[4]}${d[5]}`; };
 const results = [];
 const check = (n, pass) => results.push({ n, pass: !!pass });
-const done = () => { let f = 0; for (const r of results) { if (!r.pass) f++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); } console.log(f ? `\n${f} FAIL` : `\nALL PASS`); process.exit(f ? 1 : 0); };
+const done = () => { let f = 0; for (const r of results) { if (!r.pass) f++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); } console.log(f ? `\n${f} FAIL` : `\nALL PASS`); process.exitCode = f ? 1 : 0; };
 const run = (ms) => { for (let i = 0; i < ms; i++) { tick(); if (pendsvPending()) pendsv(); poll(); } };   // SysTick, PendSV, main loop
 
 const hhmmss = (sec) => { const s = ((sec % 86400) + 86400) % 86400; const p = (n) => String(n).padStart(2, '0'); return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`; };
@@ -62,7 +62,7 @@ const T = Date.UTC(2026, 6, 20, 12, 34, 56) / 1000;   // 2026-07-20 12:34:56 UTC
 bootCold(T);
 const MODE_ZONE2 = modeId('MODE_ZONE2');
 check('MODE_ZONE2 exists and is ordinal 33 (past the old u32 ceiling)', MODE_ZONE2 === 33);
-if (MODE_ZONE2 < 0) done();
+if (MODE_ZONE2 < 0) { done(); process.exit(); }
 
 // (a) honest blank — no zone2 configured: the time row dashes, the date row keeps the civil date.
 show(T, '');

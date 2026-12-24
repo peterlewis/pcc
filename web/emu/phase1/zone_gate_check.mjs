@@ -28,7 +28,7 @@ const subms = w('emu_subms', 'number'), ckActive = w('emu_cuckoo_active', 'numbe
 const results = [];
 const check = (n, pass) => results.push({ n, pass: !!pass });
 
-if (due() === -1) { console.log('this firmware has no zone_lookup_due — skipped'); process.exit(0); }
+if (due() === -1) { console.log('this firmware has no zone_lookup_due — skipped'); process.exit(77); }
 
 const LAT = 51.5, LON = -0.12;
 const start = () => { bootCold(1718971200); boot(1718971200); };
@@ -154,4 +154,4 @@ else {
 let fail = 0;
 for (const r of results) { if (!r.pass) fail++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); }
 console.log(fail ? `\n${fail} FAIL` : `\nALL PASS`);
-process.exit(fail ? 1 : 0);
+process.exitCode = fail ? 1 : 0;

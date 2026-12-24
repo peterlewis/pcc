@@ -42,7 +42,7 @@ tickMs(1500);
 emu.ckSet(0, 98);
 if (emu.ckActive() === -1) {
   console.log('cuckoo engine absent in this build (EMU_HAS_CUCKOO off) — skipped');
-  process.exit(0);
+  process.exit(77);
 }
 while (emu.ckActive() !== -1) tickMs(10);
 
@@ -131,4 +131,4 @@ runPiece();
 emu.cfg('cuckoo = off');
 
 console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+process.exitCode = fail ? 1 : 0;

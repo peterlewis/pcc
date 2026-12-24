@@ -38,4 +38,4 @@ rdfault(0); attach(1, 0, 0xFF); eeLoad();              // leave the module as a 
 let fail = 0;
 for (const r of results) { if (!r.pass) fail++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); }
 console.log(fail ? `\n${fail} FAIL` : `\nALL PASS`);
-process.exit(fail ? 1 : 0);
+process.exitCode = fail ? 1 : 0;

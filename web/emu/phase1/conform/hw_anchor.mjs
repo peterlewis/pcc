@@ -75,4 +75,4 @@ console.log(`  ${matched}/${matched+mism} seconds match exactly ${mism? 'âœ—':'â
 if (mismDetail.length){ console.log('  mismatches:'); for (const m of mismDetail) console.log('   ', JSON.stringify(m)); }
 const sampleT = usable[0].hwTime;
 console.log(`\n  e.g. hardware currentTime ${sampleT} = ${new Date(sampleT*1000).toUTCString()}`);
-process.exit((hwSelfBad===0 && mism===0) ? 0 : 1);
+process.exitCode = (hwSelfBad===0 && mism===0) ? 0 : 1;

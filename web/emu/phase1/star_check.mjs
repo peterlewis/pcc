@@ -36,13 +36,13 @@ const row = () => { const p = rowPtr(); let s = ''; for (let i = 1; i <= 10; i++
 
 const results = [];
 const check = (n, pass) => results.push({ n, pass: !!pass });
-const done = () => { let f = 0; for (const r of results) { if (!r.pass) f++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); } console.log(f ? `\n${f} FAIL` : `\nALL PASS`); process.exit(f ? 1 : 0); };
+const done = () => { let f = 0; for (const r of results) { if (!r.pass) f++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); } console.log(f ? `\n${f} FAIL` : `\nALL PASS`); process.exitCode = f ? 1 : 0; };
 
 const J2000 = 946728000.0, SIDSEC = 3590.1704, D2R = Math.PI / 180;
 const T = 1750000000, LAT = 20.0, LON = 0.0;
 
 bootCold(T);
-if (MODE_STAR < 0) { console.log('SKIP — firmware has no star-transit engine'); process.exit(0); }
+if (MODE_STAR < 0) { console.log('SKIP — firmware has no star-transit engine'); process.exit(77); }
 
 // (a) NO fallback by design: without /STARS.BIN the catalogue stays EMPTY and the mode shows
 // "STAr ----" — it never quietly substitutes lookalike data (user call, 2026-07-12).

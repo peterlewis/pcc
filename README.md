@@ -69,7 +69,7 @@ The face itself runs my [extended firmware](https://github.com/peterlewis/clock4
 <details>
 <summary><b>Where the firmware is tested and tuned</b></summary>
 
-**Tested here.** The firmware's emulator test suites live in [`web/emu/phase1`](web/emu/phase1): 39 suites that drive the real firmware code. A firmware change comes with a test in this repository.
+**Tested here.** The firmware's emulator test suites live in [`web/emu/phase1`](web/emu/phase1) and drive the real firmware code. A firmware change comes with a test in this repository, and every push runs them all.
 
 **Tuned here.** `pccd` records everything a connected clock reports. The firmware's holdover was designed from those recordings, not from estimates: the frequency hold, the bound behind the fading digits, and the discovery that the millisecond count ran one ahead of GPS all came from them.
 
@@ -109,7 +109,8 @@ Build the static site that CI deploys (needs the firmware submodule, and [emscri
 
 ```bash
 git submodule update --init
-cd web && npm install && node build.mjs   # → ../docs/
+cd web && npm ci && npm run build   # → ../docs/
+npm test && npm run test:emulator    # the app, and the firmware in the emulator
 ```
 
 | Path | What |
@@ -117,7 +118,7 @@ cd web && npm install && node build.mjs   # → ../docs/
 | [`web/`](web/) | The app. Built to `docs/` by CI and served on Pages. See [`web/README.md`](web/README.md). |
 | [`web/emu/`](web/emu/) | The firmware emulator: the `clock4` submodule, the emscripten shim and the test suites. |
 | [`host/pccd/`](host/pccd/) | `pccd`, the background program. |
-| [`.github/workflows/pages.yml`](.github/workflows/pages.yml) | Compiles the firmware, builds `web/` and deploys on every push to `main`. |
+| [`.github/workflows/`](.github/workflows/) | `test.yml` compiles the firmware, builds `web/` and runs every test on every push. `pages.yml` then deploys, and `release.yml` releases `pccd`. |
 
 The original macOS menu-bar app is paused and preserved on the [`macos-app`](https://github.com/peterlewis/pcc/tree/macos-app) branch.
 

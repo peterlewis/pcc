@@ -245,4 +245,4 @@ check('round trip: MODE_ZONE2 enabled', modeEnabled(zone2) === 1);
 
 const pass = results.filter((r) => r.pass).length;
 console.log(`${pass}/${results.length} ${pass === results.length ? 'ALL PASS' : 'FAILURES ABOVE'}`);
-process.exit(pass === results.length ? 0 : 1);
+process.exitCode = pass === results.length ? 0 : 1;

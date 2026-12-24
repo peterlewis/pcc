@@ -33,7 +33,7 @@ const zoneFromPos = w('emu_zone_from_pos', 'string', ['number', 'number']);
 
 const results = [];
 const check = (n, pass) => results.push({ n, pass: !!pass });
-const done = () => { let f = 0; for (const r of results) { if (!r.pass) f++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); } console.log(f ? `\n${f} FAIL` : `\nALL PASS`); process.exit(f ? 1 : 0); };
+const done = () => { let f = 0; for (const r of results) { if (!r.pass) f++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); } console.log(f ? `\n${f} FAIL` : `\nALL PASS`); process.exitCode = f ? 1 : 0; };
 // the app's registerFile: copy the bytes into the wasm heap and hand the firmware's FATFS shim the pointer
 const file = (name, rel) => { const b = readFileSync(new URL(rel, import.meta.url)); const p = M._malloc(b.length); M.HEAPU8.set(b, p); reg(name, p, b.length); };
 const decodes = (label, fn, ok) => {

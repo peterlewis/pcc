@@ -5,13 +5,12 @@
 // against JS Intl. ZoneDetect streams the 12 MB map through the firmware's 512-byte mapCache — it is
 // never loaded whole into RAM.
 import { loadEmu } from './harness.mjs';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
-const QSPI = HERE + '../../../../clock4-megabuild/qspi/output/';
-const TZMAP = process.argv[2] || (QSPI + 'tzmap.bin');
-const TZRULES = process.argv[3] || (QSPI + 'tzrules.bin');
+const TZMAP = process.argv[2] || (HERE + '../../tzmap.bin');
+const TZRULES = process.argv[3] || (HERE + '../../tzrules.bin');
 
 function truthOffset(zone, epochSec) {
   const p = {};
@@ -59,4 +58,4 @@ for (const [name, lat, lon, want] of CITIES) {
 console.log(`\n  zone resolved correctly : ${zoneOk}/${CITIES.length} ${zoneOk === CITIES.length ? '✓' : '✗'}`);
 console.log(`  offset == Intl          : ${offOk}/${CITIES.length} ${offOk === CITIES.length ? '✓' : '✗'}`);
 if (fails.length) { console.log('\n  divergences:'); for (const f of fails) console.log('   ', JSON.stringify(f)); }
-process.exit((zoneOk === CITIES.length && offOk === CITIES.length) ? 0 : 1);
+process.exitCode = (zoneOk === CITIES.length && offOk === CITIES.length) ? 0 : 1;

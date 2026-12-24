@@ -1,8 +1,8 @@
 name: Release pccd
 
-# Push a tag like `pccd-v0.4` → this builds all three tarballs (each = the pccd binary next to a copy
-# of the web app) + SHA256SUMS and publishes them as a GitHub Release. No more manual dist.sh + gh
-# release create; the version and the download links stay in lockstep with the tag.
+# Push a tag like `pccd-v0.4` → this runs every test (test.yml), then builds all three tarballs (each = the
+# pccd binary next to a copy of the web app) + SHA256SUMS and publishes them as a GitHub Release. No more
+# manual dist.sh + gh release create; the version and the download links stay in lockstep with the tag.
 #
 #   git tag pccd-v0.4 && git push origin pccd-v0.4
 #
@@ -19,42 +19,22 @@ on:
         required: true
 
 permissions:
-  contents: write     # create the release + upload assets
+  contents: read
 
 jobs:
-  # Build the web app ONCE (it's platform-independent) and share docs/ with the packaging jobs.
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.tag || github.ref }}   # build the TAG's code, not branch HEAD (dispatch could differ)
-          lfs: true              # the real 12 MB tzmap.bin, not the LFS pointer
-          submodules: recursive  # web/emu/firmware = clock4 source → WASM at build time
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: 6.0.2
-          actions-cache-folder: emsdk-cache
-      - working-directory: web
-        run: npm install --no-audit --no-fund
-      - working-directory: web
-        run: node build.mjs      # → docs/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pcc-web
-          path: docs
-          retention-days: 1
+  # Everything is tested first, at the tag. The app that was built and tested there (pcc-web) goes into the archives.
+  test:
+    uses: ./.github/workflows/test.yml
+    with:
+      ref: ${{ github.event.inputs.tag || github.ref }}
 
   macos:
-    needs: web
+    needs: test
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: '${{ github.event.inputs.tag || github.ref }}' }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: pcc-web, path: docs }
       # The Developer ID certificate from repo secrets, into a throwaway keychain. An installed pccd takes an
       # update only with this signature, so a release without it would reach nobody: stop here instead. (It
@@ -78,30 +58,32 @@ jobs:
           rm -f "$RUNNER_TEMP/cert.p12"
           echo "PCCD_SIGN_ID=${MACOS_SIGN_ID:-Developer ID Application}" >> "$GITHUB_ENV"
       - run: bash host/pccd/dist.sh macos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: tar-macos, path: host/pccd/dist/*.tar.gz, retention-days: 1 }
 
   linux:
-    needs: web
+    needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: '${{ github.event.inputs.tag || github.ref }}' }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: pcc-web, path: docs }
-      - uses: docker/setup-qemu-action@v3   # so the arm64 Alpine container can run on an x86_64 runner
+      - uses: docker/setup-qemu-action@v4   # so the arm64 Alpine container can run on an x86_64 runner
       - run: bash host/pccd/dist.sh linux-x86_64
       - run: bash host/pccd/dist.sh linux-aarch64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: tar-linux, path: host/pccd/dist/*.tar.gz, retention-days: 1 }
 
   release:
     needs: [macos, linux]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write     # create the release + upload assets
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: '${{ github.event.inputs.tag || github.ref }}' }   # notes-file must come from the tag, not HEAD
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { pattern: tar-*, path: assets, merge-multiple: true }
       - name: SHA256SUMS
         working-directory: assets
