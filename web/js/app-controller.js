@@ -133,7 +133,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=107'), import('./charts.js?v=116'), import('./realdev.js?v=131'), import('./emu-driver.js?v=49'), import('./ppsts.js?v=18'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=107'), import('./charts.js?v=116'), import('./realdev.js?v=131'), import('./emu-driver.js?v=50'), import('./ppsts.js?v=18'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();

@@ -251,6 +251,13 @@ void emu_poll(void){
 #if EMU_HAS_STAR
   if (displayMode == MODE_STAR) star_update();   /* refresh the transit list, like astro_update */
 #endif
+#if EMU_HAS_TEMPCOMP
+  if (significance_fade) {   /* the last step of tc_housekeeping: once a second, which digits can be trusted */
+    static uint32_t last_fade = 0;
+    uint32_t now = (uint32_t)currentTime;
+    if (now != last_fade) { last_fade = now; computeHoldoverFade(); }
+  }
+#endif
   monitor_vbus();          /* process any VBUS (fold/power) connect/disconnect this pass */
 }
 

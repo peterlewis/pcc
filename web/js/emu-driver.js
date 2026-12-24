@@ -6,7 +6,7 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=14';
+import factory from '../emu/clock-fw.mjs?v=15';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
 import { Pulses, cycles } from './crystals.js?v=1';
 import { createSatTracker } from './sat-tracker.js?v=5';
@@ -181,7 +181,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   let gps, pulses, sent = [];
   let due = 0, seen = 0;       // how far its time should be by now, and the computer's time at the last frame (ms)
   // The picture of a connected clock: did its last second begin with a pulse, and for how long has it waited for the next one?
-  let pulsed = false, held = 0;
+  let pulsed = false, held = 0, fresh = false;      // fresh: a pulse since the last frame
   let bootMs = 1e9;   // ms since (re)boot; huge => already revealed (first paint isn't a "reboot")
 
   // The satellites that are up are the real ones, from CelesTrak's orbits.
@@ -318,8 +318,9 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
       if (state.live) {
         // The pulse ends the clock's second, and the line that tells of it comes some milliseconds later. The picture
         // waits for it at .999. Without one it goes on after 150 ms, and makes up for them.
-        let n = held + Math.round(Math.min(dtMs, 250));
-        for (held = 0; n > 0; n--) {
+        // A slow page draws seldom: a second at most since a pulse, else what has passed, up to a minute.
+        let n = held + Math.round(Math.min(dtMs, fresh ? 1000 : 60e3));
+        for (held = 0, fresh = false; n > 0; n--) {
           if (pulsed && E.subms() === 999) { if (n <= 150) { held = n; break; } pulsed = false; }
           E.tick(); drain();
         }
@@ -331,26 +332,12 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
         for (let n = Math.min(Math.floor(due - gps.time), 60e3); n > 0; n--) if (!gps.tick()) { E.tick(); drain(); }
       }
       dtMs = Math.min(dtMs, 250);
-      // Holdover-fade demo: with GPS dropped and the significance-fade on, the sub-second digits fade
-      // (ms→cs→ds) as their significance is lost. The firmware recomputes the fade once per second, but
-      // the emu runs a reduced loop where that housekeeping doesn't fire — so drive it here each frame
-      // by pinning the holdover age (which also refreshes U(τ) for the panel). Two cadences:
-      //  · time-lapse: the three half-weights are DECADES apart (500 / 5000 / 50000 µs), so grow the age
-      //    EXPONENTIALLY (~one decade per 7 s) — each digit fades at an even, watchable rate.
-      //  · real-time: pin the TRUE holdover age (idempotent on last_pps_time) — the honest ~½-hour fade.
-      // setPrecision's fade overrides the dash ladder either way.
-      if (state.holdoverFade && !state.signal && !state.live) {
-        let age;
-        if (state.lapse) {
-          state.fadeAge = Math.min(3000, (state.fadeAge < 1.2 ? 1.2 : state.fadeAge) * Math.exp(0.33 * dtMs / 1000));
-          age = Math.round(state.fadeAge);
-        } else {
-          age = E.hadPps() ? (E.sincePps() >>> 0) : 0;
-        }
-        E.forceHoldover(age);
-      } else {
-        state.fadeAge = 0;
-      }
+      // The time-lapse of a simulation without GPS. The digits go out at 500, 5000 and 50000 µs, a decade apart, so
+      // the age grows by a decade in 7 s. Without the time-lapse the firmware counts the seconds itself (emu_poll).
+      if (state.holdoverFade && state.lapse && !state.signal && !state.live) {
+        state.fadeAge = Math.min(3000, Math.max(state.fadeAge, 1.2) * Math.exp(0.33 * dtMs / 1000));
+        E.forceHoldover(Math.round(state.fadeAge));
+      } else state.fadeAge = 0;
       E.poll();
       state.tzAge += dtMs;
       if (state.tzAge > 60000) applyTz();     // re-check the offset each minute (catches a DST flip)
@@ -361,7 +348,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // is the elegant half of "one renderer": swap the virtual GPS for the real serial stream. ---
     setLive(on) { if (state.live === !!on) return; state.live = !!on; applyTz(); },   // the virtual GPS stops; the zone is no longer that of a place set by hand
     feedLine(nmea) { if (nmea) { E.feedNmea(nmea); drain(); } },   // one raw $Gx sentence from the device
-    pulsePps() { E.pps(); drain(); pulsed = true; held = 0; },                              // one PPS edge (from $PMTXTS or the RMC second)
+    pulsePps() { E.pps(); drain(); pulsed = fresh = true; held = 0; },                              // one PPS edge (from $PMTXTS or the RMC second)
     frame,
     // Boot reveal 0..1: the display comes up BLANK (all LEDs at the off/ghost floor) for a beat,
     // then fades in quickly — the real board's power-on/reboot feel. Multiplies face brightness.
@@ -428,10 +415,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     colonScale(dac) { return E.colonScale(dac | 0); },
     setLocation(la, lo, src = 'manual') { return setLoc(la, lo, src); },   // returns a promise → resolved zone (manual)
     setSignal(on) {
-      state.signal = !!on; gps.setSignal(state.signal);
-      // Restoring GPS re-locks: clear any accrued significance-fade so the sub-second digits come back
-      // full rather than showing a stale holdover dim once PPS is fresh again.
-      if (state.signal) { state.fadeAge = 0; if (state.holdoverFade) E.forceHoldover(0); }
+      state.signal = !!on; gps.setSignal(state.signal);      // the digits come back with the next pulse
     },
     setVbus(on) { state.vbus = !!on; E.setVbus(state.vbus ? 1 : 0); E.poll(); },
     /// The names of all zones in the clock's zone table, as `zone_override` takes them.
