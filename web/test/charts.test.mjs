@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { run, setTime, startApp } from './app.mjs';
 import { fakeCanvas, tick } from './fakes.mjs';
 import { drawArchiveOffset, drawContinuity, drawDop, drawCn0Elev, drawCn0Time, drawGlobe, drawMap, drawPosScatter, drawSky } from '../js/charts.js';
+import { decimate } from '../js/decimate.js';
 import { horizon } from '../js/horizon.js';
 import { landFrom, onGlobe, onMap } from '../js/land.js';
 
@@ -239,4 +240,11 @@ test('the globe shows the land that is in view, closed along its edge', () => {
         for (const p of globe) for (const l of p.coast) for (let i = 1; i < l.length; i++) assert.ok(Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]) < 0.25, 'no cut across the land');
     }
     assert.ok(wrong / all < 0.01, `${wrong} of ${all} points on the wrong side`);     // some lie right on a coast
+});
+
+test('a long recording is thinned to one point for each pixel, and keeps its peaks', () => {
+    const row = Array.from({ length: 5000 }, (_, i) => ({ t: 1000 + i, v: i === 3210 ? 9 : Math.sin(i / 400) })), few = decimate(row, 610);
+    assert.deepEqual([few.length, few[0], few.at(-1), few.includes(row[3210])], [610, row[0], row.at(-1), true]);
+    assert.ok(few.every((p, i) => row.includes(p) && (!i || p.t > few[i - 1].t)), 'its own points, in their order');
+    assert.equal(decimate(row.slice(0, 600), 610).length, 600);
 });

@@ -8,7 +8,7 @@ import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=9';
 import { prepReview, drawReview, tAtX } from './review.js?v=4';
 import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=11';
-import { subSatellitePoint } from './satpass.js?v=4';
+import { groundPoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=3';
 import { SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=3';
@@ -26,10 +26,7 @@ import { decodeWatch } from './datalink/datalink-decode.mjs?v=1';
 // default-config.js. UI-only state (theme, panels, sim, gamma, marquee) stays app-owned below.
 const CONFIG_DEFAULTS = configToState(DEFAULT_CONFIG);
 
-// A recorded or logged satellite is only an observer-relative az/el plus its constellation, so a ground
-// point comes from subSatellitePoint and the constellation's nominal orbit altitude (km), the one field
-// it reads. pccd's history names each satellite by its GSV talker (GP7, GB13), mapped to the sim's constId.
-const ORBIT_KM = { G: 20200, R: 19100, E: 23222, C: 21528, J: 35786 };
+// pccd's history names each satellite by its GSV talker (GP7, GB13), the app by its system's letter (G07, C13).
 const TALKER_CONST = { GP: 'G', GL: 'R', GA: 'E', GB: 'C', BD: 'C', GQ: 'J' };
 /// The satellites in the rows of pccd's series=sats: `cn0` is null without a signal. Those without a place in the sky are left out.
 function* recordedSats(rows) {
@@ -69,27 +66,18 @@ class Component extends DcLite {
     marqueeSpeed: 'std',
     // The brightness curve that the clock runs: what REVERT TO CLOCK goes back to. null until its file is read.
     deviceCurve: null,
-    // Named curves kept in this browser — macOS UserDefaults["customBrightnessPresets"].
-    // [{ name, pts: [[adc,dac] x5] }]; five points or the entry is dropped, on load AND on apply.
+    // The user's own brightness curves, kept in this browser: [{ name, pts: [[adc, dac] x5] }].
     dacPresets: (() => { try { return (JSON.parse(localStorage.getItem('pccweb.dacPresets') || '[]') || []).filter((p) => p && Array.isArray(p.pts) && p.pts.length === 5); } catch (e) { return []; } })(),
-    // AMBIENT (TEST): the phototransistor code injected into the emulator. 2600 is emu-driver's own
-    // constructor default, so the slider opens where the emulator already sits rather than moving it.
+    // The light on the emulator's sensor. It starts with the same value (emu-driver.js).
     ambientAdc: 2600,
-    // Where the brightness value came from: 'config' (read off the clock drive) or 'slider'. The
-    // rack's provenance sub-line is the only reader — a number is not provenance.
-    // config.txt editor. Write-gate defaults OFF (matches macOS AppSettings.configWriteEnabled),
-    // persisted to localStorage. The textarea is uncontrolled (ref) so editing never fights re-renders.
+    // The editor of config.txt. cfgWrite: may this browser write to the clock's drive? Not before the user says so.
     cfgName: '', cfgSaid: '', cfgWrite: (typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.cfgWrite') === '1'),
-    // REST data sources (persisted to localStorage). dsMode = the add-form's extract mode.
+    // The data sources, kept in this browser. dsMode: how the form for a new one finds the value.
     dataSources: (() => { try { return JSON.parse(localStorage.getItem('pccweb.dataSources') || '[]'); } catch (e) { return []; } })(),
     dsMode: 'json',
-    // The honest-digits panel's GPS-drop / time-lapse are a SIMULATION-ONLY demo ("drill"); folded away
-    // behind a chip by default so the panel leads with the readout, not a party trick. Session-only.
-    // SIGNAL PATH explainer knobs (TIMING room). Defaults = the shipped recommended values (PF_REC);
-    // session-only — this is a tuning explainer, not a persisted preference. seed drives the sample
-    // stream; freeze halts the sweep for inspection. source is DERIVED (spSyncSource), never chosen:
-    // 'real' when a pccd connection streams raw samples, 'model' (sample data) only while a
-    // simulation runs, 'none' otherwise — the panel shows an honest absence instead of a demo.
+    // SIGNAL PATH: the filter's settings, from the recommended ones on; they are not kept. seed gives the model's
+    // samples. source follows the state of the app (spSyncSource): 'real' are the samples of pccd, 'model' made-up ones
+    // for a simulation, 'none' neither.
     sp: { K: PF_REC.k, window: PF_REC.window, group: PF_REC.group, floorUs: PF_REC.floorUs, corrRatio: PF_REC.corrRatio, seed: 0x9e37, source: 'none' },
     skyHeatmap: false, skyHorizon: false, skyTrails: true, skyLabels: true,
     appStale: false,   // the served app moved under this tab (pccd overlay refresh / Pages deploy) — offer a reload
@@ -104,28 +92,25 @@ class Component extends DcLite {
     sigMedian: true, sigFilter: 'all',
     posWindow: 1800,
     globeTerm: true, globeTrails: true, globeLabels: false, globeGrat: true, globeRotate: true, globeClock: true,
-    // GROUND TRACK: one tab, two projections of the same scene — the globe* layer toggles drive
-    // both (the old separate map* set existed only because the views were separate tabs).
+    // GROUND TRACK: a globe or a flat map, with the same layers (globe…).
     groundProj: 'globe',
     monPaused: false, monAutoscroll: true, monFilter: '',
     rebootArm: false,
-    hdrPop: false,   // header connection/status popover (H2 — collapses the dense readout columns)
-    // The three-state model (see [[pcc-web-three-state-model]]). One renderer (clock4 firmware),
-    // one data source at a time. STANDBY (default) = the user's system time, no fix, no telemetry —
-    // an honest empty baseline that puts "connect your clock" front and centre. SIMULATION (opt-in)
-    // = firmware + VIRTUAL GPS, drenched in SIMULATION markers. CONNECTED = a real Mk IV over serial.
-    sim: false,   // is the (clearly-labelled) simulation running? default OFF — never greet an owner with fake data
+    hdrPop: false,   // is the menu of the connection open, in the header?
+    // Does the simulation run? Three states, one at a time, and one firmware draws them all. STANDBY: the time of this
+    // computer, and no measurements. SIMULATION: only when the user starts it, a virtual GPS, and labels that say so.
+    // CONNECTED: a real clock.
+    sim: false,
     btnHeld: null,        // the button under the clock that is held: 1, 2 or 'both'
     placeBad: null,       // which of the two numbers of a place set by hand is none
-    hwCalibrate: false,   // hardware-furniture calibration overlay (drag buttons/screws/sensor)
+    hwCalibrate: false,   // the tool to place the buttons, screws and the sensor on the boards
     tick: 0,
   };
 
   componentDidMount() {
     this.els = this.els || {};
     this.faces = {};
-    // Telemetry log — persists the CONNECTED real stream to IndexedDB for later scrub/rewind.
-    // Opt-in (default off); never records simulation. record() guards on its own _db, so no await.
+    // The browser's recorder, for a real clock without pccd. It never records a simulation.
     try { this.telemetryLog = new TelemetryLog(); } catch (e) { this.telemetryLog = null; }
     // The browser's answer to "keep this log" (navigator.storage.persist) shows in the log's stats line.
     if (this.telemetryLog) this.telemetryLog.addEventListener('persist', () => this.setState({}));
@@ -143,8 +128,8 @@ class Component extends DcLite {
       section: savedSec && this.SECTIONS.includes(savedSec) ? savedSec : 'display',
     }, () => this.paintBar());
     this.reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // Build provenance for the FIRMWARE & DATA panel — written by build.mjs (deploy AND local
-    // builds). Absent (fresh clone, dev server, no build yet) → the panel says so honestly.
+    if (this.reduced) this.state.globeRotate = false;
+    // Where the firmware in this page comes from, for UPDATES. build.mjs writes it; without a build there are dashes.
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
@@ -226,25 +211,9 @@ class Component extends DcLite {
     document.addEventListener('visibilitychange', this.onVis);
   }
 
-  componentWillUnmount() {
-    window.removeEventListener('resize', this.onResize);
-    window.removeEventListener('keydown', this.onKey);
-    document.removeEventListener('pointerdown', this.onPointerDown);
-    document.removeEventListener('visibilitychange', this.onVis);
-    clearTimeout(this.rebootTimer); clearTimeout(this._retry);
-    cancelAnimationFrame(this.raf);
-    cancelAnimationFrame(this._dispRAF);
-    clearInterval(this.hz);
-    Object.values(this.faces).forEach((f) => f && f.destroy && f.destroy());
-  }
-
   // DATALINK is not on the page yet: its light is a preview that no watch can read. DATALINK_SHOW brings the room in.
   get DATALINK_SHOW() { return false; }
-  get SECTIONS() {
-    const s = ['connect', 'devmodes', 'devbright', 'devconfig', 'devadvanced', 'devupdates', 'display', 'satellites', 'signal', 'position', 'timing', 'ground', 'archive', 'monitor', 'export'];
-    if (this.DATALINK_SHOW) s.push('datalink');
-    return s;
-  }
+  get SECTIONS() { return this.RAIL.flatMap((room) => this.ROOMS[room]); }
 
   // ---------- refs ----------
   ref(name) {
@@ -1774,6 +1743,11 @@ class Component extends DcLite {
     el._pccSizeWait = setTimeout(attempt, 0);
   }
 
+  /// The place on the Earth that faces the reader. (A globe that rotates is drawn again by itself.)
+  turnGlobe(lon, lat) {
+    this.globeRot = { lon, lat: Math.max(-80, Math.min(80, lat)) };
+    if (!this.state.globeRotate) this.drawChart('globe');
+  }
   bindGlobe(el) {
     if (el._pccBound) return;
     el._pccBound = 1;
@@ -1784,10 +1758,8 @@ class Component extends DcLite {
     });
     el.addEventListener('pointermove', (e) => {
       if (!this._globeDrag) return;
-      const R = Math.min(el.clientWidth, el.clientHeight) / 2 || 200;
-      this.globeRot.lon = this._globeDrag.lon - (e.clientX - this._globeDrag.x) / R * 70;
-      this.globeRot.lat = Math.max(-80, Math.min(80, this._globeDrag.lat + (e.clientY - this._globeDrag.y) / R * 70));
-      if (!this.state.globeRotate) this.drawChart('globe');
+      const R = Math.min(el.clientWidth, el.clientHeight) / 2 || 200, from = this._globeDrag;
+      this.turnGlobe(from.lon - (e.clientX - from.x) / R * 70, from.lat + (e.clientY - from.y) / R * 70);
     });
     const up = () => { this._globeDrag = null; };
     el.addEventListener('pointerup', up);
@@ -1824,7 +1796,7 @@ class Component extends DcLite {
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
   }
-  // The three factory sensor responses, exact from BrightnessView.swift's CurvePreset. REV D
+  // The three factory sensor responses. REV D
   // (VTT9812FH, R11=470K) is byte-identical to the firmware's baked brightnessCurve[]; REV C and
   // GL5549 are the LDR boards. They are also the ghost curves the editor draws underneath.
   get DAC_PRESETS() {
@@ -2252,10 +2224,18 @@ class Component extends DcLite {
   get RAIL() { return ['display', 'sky', 'timing', 'device', ...(this.DATALINK_SHOW ? ['datalink'] : [])]; }
   // Escape closes what lies on top, and gives the focus back to the button that opened it.
   closeTop() {
-    const back = (key, within) => { const at = document.activeElement; if (this.els[key] && (!within || within.contains(at))) this.els[key].focus(); };
+    const back = (...keys) => { const b = keys.map((k) => this.els[k]).find((el) => el && el.offsetParent !== null); if (b) b.focus(); };
     if (this.state.hdrPop) { this.setState({ hdrPop: false }); back('statusBtn'); return true; }
-    if (this.state.drawerOpen) { this.setState({ drawerOpen: false }); back('monitorBtn', this.els.drawer); return true; }
-    return false;
+    if (!this.state.drawerOpen) return false;
+    const inside = this.els.drawer && this.els.drawer.contains(document.activeElement);
+    this.setState({ drawerOpen: false });
+    if (inside) back('monitorBtn', 'statusBtn');      // on a narrow page the button is in the status menu
+    return true;
+  }
+  /// MONITOR stands at the end of the page, so it takes the focus when it opens.
+  toggleMonitor() {
+    if (this.state.drawerOpen) { this.setState({ hdrPop: false }); this.closeTop(); return; }
+    this.setState({ drawerOpen: true, hdrPop: false }, () => { this.scrollLog(true); if (this.els.drawer) this.els.drawer.focus(); });
   }
   roomOf(sec) { for (const r in this.ROOMS) if (this.ROOMS[r].includes(sec)) return r; return 'display'; }
   goRoom(room) {
@@ -2423,7 +2403,6 @@ class Component extends DcLite {
     if (this.appMode() === 'simulation') return 'sim';
     return (this._adevAsked || 0) >= 2 ? 'no-answer' : 'waiting';
   }
-  adevData() { return ((this.appMode() !== 'standby' || this._reviewing) && this.session.S.stab) || null; }
 
   // Ordinal → 'MODE_XXX' enum-name lookup for the SETTINGS.BIN override decoder. Built by resolving
   // settings-bin's name list through the emulator's modeId export (the emu IS the firmware), so the
@@ -2725,7 +2704,7 @@ class Component extends DcLite {
       // REC lamp: who keeps the clock's record right now. Opens the RECORDER panel.
       ...(() => { const r = this.recorderState(); return { recLamp: r.lamp, recLampState: r.on && 'rec', onRecLamp: () => this.openRecorder() }; })(),
       onExitReview: () => this.exitReview(),
-      entryVisible: st.entryVisible, docked: st.docked,
+      entryVisible: st.entryVisible,
       // One clock, one home: it lives in the Display panel while you're on Display, and
       // collapses into the header (menu bar) on every other section. There is no "close" — closing
       // IS the fold: the date half swings shut over the hinge and the clamshell stays docked as a
@@ -2791,7 +2770,7 @@ class Component extends DcLite {
       datalink: [false, ''],                // programs a watch: it has no state of its own
     };
     for (const [room, [lamp, says]] of Object.entries(lamps)) Object.assign(out, {
-      ['goRoom_' + room]: () => this.goRoom(room), ['roomIs_' + room]: curRoom === room && 'page', ['roomSt_' + room]: lamp, ['roomSays_' + room]: says,
+      ['goRoom_' + room]: () => this.goRoom(room), ['roomIs_' + room]: curRoom === room && 'page', ...(says && { ['roomSt_' + room]: lamp, ['roomSays_' + room]: says }),
     });
     // The tabs of the open room.
     out.roomName = { display: 'FACE', sky: 'SKY', timing: 'TIMING', device: 'DEVICE', datalink: 'DATALINK' }[curRoom];
@@ -2801,14 +2780,11 @@ class Component extends DcLite {
     out.tabs = out.tabsOn ? tabs.map((sec) => ({ k: names[sec], open: st.section === sec && 'page', go: () => this.go(sec) })) : [];
     out.pageName = out.roomName + (out.tabsOn ? ', ' + names[st.section] : '');
     // MONITOR stands under the rooms, whichever is open.
-    out.onToggleDrawer = () => this.setState({ drawerOpen: !this.state.drawerOpen, hdrPop: false }, () => this.scrollLog(true));
+    out.onToggleDrawer = () => this.toggleMonitor();
     out.drawerOpen = !!st.drawerOpen; out.drawerShut = !st.drawerOpen;
     out.dlShow = this.DATALINK_SHOW;        // hidden while the feature is young
     if (!this.DATALINK_SHOW) out.sec_datalink = false;
-    for (const sec of this.SECTIONS) { out['go_' + sec] = () => this.go(sec); out['sec_' + sec] = st.section === sec; }
-    for (const r of ['Tabs', 'StatusMenu', 'StatusBtn', 'MonitorBtn', 'EntryBg', 'FoldStage', 'TimeHalf', 'DateHalf', 'LinkWrap', 'LinkPlate', 'PinTop', 'PinBot', 'EntryTime', 'EntryDate', 'Hint', 'EntryCap', 'FloorShadow', 'DockSlot', 'HdrDate', 'HdrTime', 'Main', 'Drawer', 'DispWrap', 'DispBar', 'DispDateHalf', 'DispTimeHalf', 'DispDate', 'DispTime', 'DispLink', 'DispPinA', 'DispPinB', 'GammaCurve', 'TextInput', 'CdInput', 'LatIn', 'LonIn', 'EmuLat', 'EmuLon', 'CfgFile', 'Sky', 'Cn0elev', 'Cn0time', 'PosScatter', 'Dop', 'Cont', 'Phase', 'Stair', 'Ppmtemp', 'Adev', 'Globe', 'Map', 'MonLog', 'MonFilter', 'Cmd', 'ReviewCanvas', 'Light', 'Tol1In', 'Tol10In', 'Tol100In', 'DacPresetName']) {
-      out['ref' + r] = this.ref(r[0].toLowerCase() + r.slice(1));
-    }
+    for (const sec of this.SECTIONS) out['sec_' + sec] = st.section === sec;
     return out;
   }
 
@@ -2910,7 +2886,7 @@ class Component extends DcLite {
       if (isNaN(t)) this.askFor('cdInput'); else this.set2({ countdownTo: t, mode: 'countdown', standby: false, diag: 'off' });
     };
     return {
-      ...this.rackFresh(),
+      rkFresh: this.rackFresh().rkFresh,
       // ---- the clock
       faceNow: !rv, faceSays: this.faceSays(), faceBtns: this.faceButtons(),
       btnNote: rv ? 'The buttons are off in REVIEW.' : off ? 'Hold 1 + 2 for the menu, and to choose in it. Tap 1 or 2 to move.'
@@ -2964,7 +2940,7 @@ class Component extends DcLite {
       // offered. To have it back: true.
       hwCalShow: false,
       hwCalibrateOn: !!st.hwCalibrate, onHwCalibrate: () => this.toggleHwCalibrate(),
-      refHwJson: this.ref('hwJson'), onHwJsonInput: () => this.onHwJsonInput(),
+      onHwJsonInput: () => this.onHwJsonInput(),
       hwJsonSays: this._hwJsonErr ? 'NOT VALID, NOT USED' : 'IN USE HERE', hwJsonSt: this._hwJsonErr ? 'alert' : 'live',
       hwCopy: this.copyName('hw', 'Copy JSON'), onHwCopy: () => this.copy('hw', JSON.stringify(this.hwConfig, null, 2)),
       onHwReset: () => this.resetHwConfig(),
@@ -3079,7 +3055,6 @@ class Component extends DcLite {
       : bi && 'drive' in bi ? ['NOT MOUNTED', 'warn'] : ['NEEDS pccd 0.8', 'warn'];
     return {
       cSession: S && S.t0 && !this._reviewing ? this.fmtDur(Date.now() / 1000 - S.t0) : '—',
-      cFix: S && S.fix.valid ? fixKind(S.fix) + (S.fix.hdop == null ? '' : ' · HDOP ' + S.fix.hdop.toFixed(2)) : (conn ? 'NO FIX' : '—'),
       cSats: S && conn ? this.satCount().join(' / ') : '—',
       cAge: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
       connReal: real, connNote: note[0], connNoteOn: !!note[0], connNoteSt: note[1] || false,
@@ -3108,9 +3083,9 @@ class Component extends DcLite {
       // ---- the switches of a simulation: the signal goes, time runs fast, and the small digits end
       drillShow: sim && !!this.emu,
       ...(() => {
-        const E = sim && this.emu, act = (f) => () => { if (this.appMode() === 'simulation' && this.emu) { f(this.emu); this.setState({}); } };
+        const emu = sim && this.emu, act = (f) => () => { if (this.appMode() === 'simulation' && this.emu) { f(this.emu); this.setState({}); } };
         return {
-          apGps: !!(E && E.state().signal), apTl: !!(E && E.timelapseOn()), apFade: !!(E && E.holdoverFadeOn()),
+          apGps: !!(emu && emu.state().signal), apTl: !!(emu && emu.timelapseOn()), apFade: !!(emu && emu.holdoverFadeOn()),
           onGpsSignal: act((e) => e.setSignal(!e.state().signal)), onTimelapse: act((e) => e.setTimelapse(!e.timelapseOn())), onHoldoverFade: act((e) => e.setHoldoverFade(!e.holdoverFadeOn())),
         };
       })(),
@@ -3258,7 +3233,7 @@ class Component extends DcLite {
       starShow: !!(star && star.stars.length), starRows: star ? star.stars.map((x) => ({ k: x.name, in: until(x.secToTransit - passed), alt: x.altDeg + '°', dir: x.dir })) : [],
       // for the rack
       fHdop: fix ? num(fix.hdop, 2) : '—', fSatsUV: S ? this.satCount().join(' / ') : '—', sPasses: S ? String(S.passes) : '—',
-      sObs: !S ? '—' : S.obsCount > 1000 ? (S.obsCount / 1000).toFixed(1) + 'k' : String(S.obsCount), sPeak: S && S.passes ? num(S.peakEl, 0, '°') : '—', sCover: S ? Math.round(S.bins.size / (36 * 9) * 100) + '%' : '—',
+      sObs: !S ? '—' : S.obsCount > 1000 ? (S.obsCount / 1000).toFixed(1) + 'k' : String(S.obsCount), sCover: S ? Math.round(S.bins.size / (36 * 9) * 100) + '%' : '—',
     };
   }
   /// How to read the sky plot, how far back its tracks go when that is less than the span, and where the horizon comes from.
@@ -3319,7 +3294,7 @@ class Component extends DcLite {
       tDrift: num(T.ppm, 1), tTemp: num(T.temp), tSeq: num(T.seq),
       tHold: none ? '—' : locked ? '0' : lasted(T.age)[0], tHoldU: none || locked ? 's' : lasted(T.age)[1],
       tHoldSub: off ? 'NO CLOCK' : none ? 'NO PULSE YET' : locked ? 'GPS DISCIPLINED' : 'RUNS FREE',
-      fitStatus: off ? '' : fit.ready ? (fit.lineOnly ? 'READY · LINE' : 'READY · PARABOLA') : 'NEEDS 30 SAMPLES OVER 8 °C',
+      fitStatus: off ? '' : fit.ready ? (fit.lineOnly ? 'READY · LINE' : 'READY · PARABOLA') : !fit.n ? 'NOT MEASURED YET' : fit.spread < 8 ? `SPANS ${num(fit.spread)} OF 8 °C` : fit.n + ' OF 30 SAMPLES',
       fitState: fit.ready ? 'live' : 'warn',
       ...this.rvTempComp(fit),
     };
@@ -3371,10 +3346,14 @@ class Component extends DcLite {
     const over = (name, { subLat, subLon }) => `${name} over ${num(Math.abs(subLat), 1)}° ${subLat < 0 ? 'S' : 'N'}, ${num(Math.abs(subLon), 1)}° ${subLon < 0 ? 'W' : 'E'}`;
     return {
       gtGlobeOn: !flat, gtFlatOn: flat,
+      onGlobeKey: (e) => {
+        const by = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowDown: [0, -10], ArrowUp: [0, 10] }[e.key];
+        if (by) { e.preventDefault(); this.turnGlobe(this.globeRot.lon + by[0], this.globeRot.lat + by[1]); }
+      },
       groundViews: [['globe', 'Globe'], ['flat', 'Flat']].map(([k, name]) => ({ k, name, on: (k === 'flat') === flat, pick: () => this.setState({ groundProj: k }, draw) })),
       groundLayers: [flip('Day and night', 'globeTerm'), flip('Trails', 'globeTrails'), flip('Labels', 'globeLabels'), flip('Grid lines', 'globeGrat'), flip('Time', 'globeClock'), flip('Rotate', 'globeRotate', flat)],
       groundKeys: [['gps', 'GPS'], ['glo', 'GLO'], ['gal', 'GAL'], ['bds', 'BDS'], ['lock', 'Observer'], ['acq', over('Sun', ASTRO.sunPos(at, 0, 0))], ['moon', over('Moon', ASTRO.moonPos(at, 0, 0))]].map(([k, name]) => ({ k, name })),
-      groundLegend: `Each dot is the place on the ground under a satellite, and its trail is the way it came.${flat ? '' : ' Drag the globe to turn it.'}${this.landTried && !this.land ? ' The coastline could not be loaded.' : ''}`,
+      groundLegend: `Each dot is the place on the ground under a satellite, and its trail is the way it came.${flat ? '' : ' Drag the globe to turn it, or use the arrow keys.'}${this.landTried && !this.land ? ' The coastline could not be loaded.' : ''}`,
     };
   }
 
@@ -3421,7 +3400,6 @@ class Component extends DcLite {
       oAuto: () => this.setState({ monAutoscroll: !st.monAutoscroll }),
       // FILTER: uncontrolled input (like the command line) — read on input, re-render the rows. The
       // count shows "shown / total" only while a filter is active, so it's clear it's doing something.
-      refMonFilter: this.ref('monFilter'),
       onMonFilterInput: () => this.setState({ monFilter: this.els.monFilter ? this.els.monFilter.value : '' }, () => this.scrollLog(true)),
       monShown: pred ? src.length + ' of ' + full.length : '',
       onClear: () => { if (S) { S.nmeaLog.length = 0; this._monFrozen = []; this.setState({}); } },
@@ -3665,7 +3643,7 @@ class Component extends DcLite {
     for (const [key, tr] of trails) {
       const g = [];
       for (const p of tr) {
-        const sp = subSatellitePoint({ azDeg: p.az, elDeg: p.el, constellation: { altitudeKm: ORBIT_KM[key[0]] }, observerLat: obs.lat, observerLon: obs.lon });
+        const sp = groundPoint(key, p.az, p.el, obs);
         if (sp) g.push({ lat: sp.lat, lon: sp.lon, t: p.t, step: p.step });
       }
       if (g.length) gtrails.set(key, g);

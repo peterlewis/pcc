@@ -36,30 +36,57 @@ Both need the compiled firmware, so build once first. Every push runs them, toge
 ```
 web/
 ├── index.html          # the UI: a dc-lite template with {{binding}} placeholders
-├── css/                # base.css + pcc-tokens.css (inlined at build; light/dark via CSS vars)
+├── kit.html            # the kit: every part of the UI, with its name and its states
+├── css/                # base.css (fonts, colours), pcc-tokens.css (sizes), pcc-components.css (the parts)
 ├── build.mjs           # bundles the app + compiles the firmware WASM → ../docs/
+├── kit-check.mjs       # what the build and the tests hold index.html to
 ├── test/               # the app's tests, with their stand-ins for the clock, pccd and the page
 ├── local/              # pcc.ptrl.ws/local — bounces to the local copy pccd serves (localhost:4192)
 ├── emu/                # the firmware emulator
 │   ├── firmware/       #   clock4 submodule (@ rollup) — the real C source
 │   ├── phase1/         #   emscripten shim (main_wrap.c + HAL stubs) + build.sh + the suites
+│   ├── sim-gps.mjs     #   the virtual GPS of a simulation
 │   ├── test.mjs        #   runs every suite
 │   └── clock-fw.mjs    #   compiled WASM (gitignored; built from source)
 └── js/
     ├── app-controller.js   # the app: state machine, rooms, the rAF drive loop, all bindings
     ├── dc-lite.js          # tiny template/reactive-render runtime
-    ├── clockface.js /-svg.js  # the two clock-face renderers (canvas + SVG), fed device frames
+    │                       # The clock on the page
     ├── emu-driver.js       # wraps the WASM firmware + virtual GPS + input shims
-    ├── sim-gps (emu/) / sim.js  # virtual GPS + the simulation session/state
-    ├── realdev.js          # bridges a real Mk IV (Web Serial) into the same session state
-    ├── serial.js / nmea.js / ppsts.js  # Web Serial, NMEA parsers, $PMTXTS timing
-    ├── charts.js           # every SKY/TIMING chart (polar, globe, map, phase, drift, …)
-    ├── sat-tracker.js / satpass.js  # live TLE → SGP4-lite sat positions
+    ├── clockface.js / clockface-svg.js  # the glyphs, and the face that draws the firmware's frames
     ├── default-config.js   # the golden config.txt the app + emulator boot from
-    ├── review.js / decimate.js  # the recorded-data scrub timeline
-    ├── telemetrylog.js / skytrailstore  # opt-in persistence
-    └── datasources.js / datalink/  # REST date-row sources; Timex Datalink (hidden, WIP)
+    │                       # A clock
+    ├── serial.js           # the connection: Web Serial, or pccd's WebSocket
+    ├── realdev.js          # reads a clock's lines into the session. The simulation's lines go the same way
+    ├── clock-session.js / reconnect.js  # is it the same clock as before; when to try again
+    ├── nmea.js / ppsts.js / pmext.mjs   # the lines: NMEA, $PMTXTS timing, the other $PM… reports
+    ├── clock-commands.js   # what a control on the page sends
+    ├── clock-settings.js / settings-editor.js / settings-bin.js  # config.txt, its editor, SETTINGS.BIN
+    ├── zones.js            # time zones, by the clock's own rules
+    │                       # A simulation
+    ├── sim.js / crystals.js / random.js # the session, and its crystals: the same run for the same start
+    ├── sat-tracker.js      # live TLE → SGP4-lite satellite positions
+    │                       # What the rooms show
+    ├── readings.js         # values from the lines: lock, jitter, drift, gaps
+    ├── charts.js / review.js / decimate.js  # every chart, and the timeline of a recording
+    ├── astro-fw.js         # sun, moon and grid square, with the firmware's formulas
+    ├── satpass.js / land.js / horizon.js    # the point under a satellite, coastlines, the skyline
+    ├── prefilter.mjs       # pccd's filter in front of chrony
+    ├── telemetrylog.js / streamreplay.js    # the browser's recorder; plays a recording back
+    ├── datasources.js      # REST values for the date row
+    ├── demo7.js            # SHOWCASE, parked: no page uses it
+    └── datalink/           # Timex Datalink (hidden, WIP)
 ```
+
+## The kit
+
+Every page is made of the parts in `css/pcc-components.css`. `serve.sh` shows them all at `/kit.html`, in both themes.
+
+- Take a part from the kit. The build stops at a `style` in `index.html`, at a class that the kit does not have, and at a part that no page uses.
+- Sizes step by the golden ratio: 3, 5, 8, 13, 21, 34 and 55 px for space; 11, 14, 18, 23, 29 and 37 px for type. Colours are in `css/base.css`, and every text can be read on every surface in both themes. The tests check both.
+- A new part goes into `css/pcc-components.css` and onto `kit.html`.
+- `data-state` says what a value is, and gives its colour: `live` comes from the clock, `sim` from the simulation, `stale` is old, `absent` is nothing, `warn` and `alert` need a look.
+- `aria-pressed`, `aria-checked` and `aria-current` say what is on. The look follows them, so a screen reader hears what the eye sees.
 
 ## Three states
 

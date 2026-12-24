@@ -13,18 +13,19 @@ A browser app for the [Precision Clock Mk IV](https://mitxela.com/projects/preci
 
 | | |
 |---|---|
-| **FACE** | Every display mode, text and countdowns, brightness curves, and `config.txt` through the firmware's own parser |
-| **SKY** | Polar plot with signal heatmap, world map and globe, signal and position analysis, history that persists and exports |
+| **FACE** | The clock, with its two buttons and its settings menu; text, countdowns and values from the web on the date row; its place and time zone |
+| **SKY** | Polar plot with signal heatmap, world map and globe, signal and position analysis, recordings to rewind and download |
 | **TIMING** | PPS phase and jitter, oscillator drift, and a temperature-compensation fit, from the [extended firmware](#pcc-and-the-extended-firmware) |
-| **DEVICE** | Connect, `config.txt` editing, REST data onto the date row, firmware provenance, serial monitor |
+| **DEVICE** | Connect, every display mode, brightness, `config.txt` through the firmware's own parser, updates |
 
 <details>
 <summary><b>Everything in each tab</b></summary>
 
-- **FACE**: every display mode (including live sidereal and apparent-solar time), text with marquee scrolling, countdowns, brightness / gamma / DAC curve editing, colon animations, the significance-fade precision display, observer location, and a timezone engine using the clock's own IANA rules database. Edit and apply `config.txt` through the firmware's real parser.
-- **SKY**: polar az/el plot with signal heatmap, horizon mask and age-faded trails; a flat world map and an orthographic globe with satellites at their true sub-points and a day/night terminator; C/N₀ and position/DOP analysis; a GPS fix panel. History persists across reloads and exports as CSV / JSON / GPX / NMEA, including a per-satellite CSV. With `pccd` running, the trails, C/N₀ over time and the position scatter read its recordings, so a 24 h window reaches back through the night whether or not a tab was open.
-- **TIMING**: from the extended firmware's `$PMTXTS` sentence: PPS phase with robust (median/MAD) jitter stats, the oscillator drift staircase, the Allan deviation curve, and a temperature-compensation fit that writes the firmware's own `tc_*` lines for `config.txt`.
-- **DEVICE**: Web Serial connect, `config.txt` editing (read straight off the clock's drive through `pccd`, or from a drive the browser remembers), REST data sources that push values onto the date row, recorded-data downloads, firmware provenance and update check, and a raw serial monitor.
+- **FACE**: the clock flat or folded, with its two buttons, so its settings menu can be used here. Text with marquee scrolling, countdowns, and REST data sources that push values onto the date row. The observer's location, and a timezone engine using the clock's own IANA rules database.
+- **SKY**: polar az/el plot with signal heatmap, horizon mask and age-faded trails; a flat world map and an orthographic globe with satellites at their true sub-points and a day/night terminator; C/N₀ and position/DOP analysis; a GPS fix panel; sun, moon and the next star transits. The session exports as CSV / JSON / GPX / NMEA, including a per-satellite CSV. With `pccd` running, the trails, C/N₀ over time and the position scatter read its recordings, so a 24 h window reaches back through the night whether or not a tab was open. Rewind replays any moment of a recording in every room.
+- **TIMING**: from the extended firmware's `$PMTXTS` sentence: PPS phase with robust (median/MAD) jitter stats, the oscillator drift staircase, the Allan deviation curve, a temperature-compensation fit that writes the firmware's own `tc_*` lines for `config.txt`, and the filter between the pulses and chrony, with its settings to try.
+- **DEVICE**: connect with Web Serial or `pccd`; every display mode (including live sidereal and apparent-solar time); how long each small digit stays without GPS; brightness, the light sensor's curve and the colon animations; `config.txt` (read straight off the clock's drive through `pccd`, or from a drive the browser remembers), with a list of what a change does before it is sent or saved; tests of the display; firmware provenance and update check.
+- **At the top of every tab**: who records the clock now, and MONITOR, the raw serial lines.
 
 </details>
 
@@ -60,7 +61,7 @@ The face itself runs my [extended firmware](https://github.com/peterlewis/clock4
 | The learned temperature model (`tc_dump`) | TIMING: fits the same model from live data and writes the `tc_*` lines for `config.txt` |
 | `$PMADEV` | TIMING: the Allan deviation curve |
 | `$PMSTAR` | SKY: the next star transits |
-| `$PMBRIT` | FACE: the brightness the clock's own dimmer has chosen |
+| `$PMBRIT` | DEVICE: the brightness the clock's own dimmer has chosen |
 | `SETTINGS.BIN`, the menu's saved choices | DEVICE: read with `config.txt`, so the editor shows the settings the clock is actually using |
 | `$PMCFG`, the menu's choices as `config.txt` lines | `pccd` writes them into `config.txt` on the clock's drive, so the file shows what the clock is doing |
 
@@ -89,7 +90,7 @@ The face itself runs my [extended firmware](https://github.com/peterlewis/clock4
 <details>
 <summary><b>Which address to use</b></summary>
 
-With `pccd` running, use **<http://localhost:4192>**: the same app, served by `pccd`, with its recordings and the clock's drive behind it. The hosted page tells you when it can see `pccd` on your machine, and **ALWAYS OPEN LOCAL** sends you straight there next time; <https://pcc.ptrl.ws/local> does the same. Everyone else: <https://pcc.ptrl.ws>.
+With `pccd` running, use **<http://localhost:4192>**: the same app, served by `pccd`, with its recordings and the clock's drive behind it. The hosted page tells you when it can see `pccd` on your machine, and **ALWAYS** sends you straight there next time; <https://pcc.ptrl.ws/local> does the same. Everyone else: <https://pcc.ptrl.ws>.
 
 Full guide: [`host/pccd/README.md`](host/pccd/README.md).
 

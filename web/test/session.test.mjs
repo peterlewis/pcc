@@ -80,5 +80,5 @@ test('a clock without a fix has one word for it', async (t) => {
     const app = await connected(t);
     play(app, T0, 5, { fix: false, more: gsv('GP', [[1, 40, 100, 40]]) });
     const v = app.rv();
-    assert.deepEqual([v.connState, v.cFix, v.fFix], ['NO FIX', 'NO FIX', 'NO FIX']);
+    assert.deepEqual([v.connState, v.fFix], ['NO FIX', 'NO FIX']);
 });

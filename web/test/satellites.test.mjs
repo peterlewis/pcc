@@ -197,12 +197,12 @@ test('SIGNAL lists every satellite, and a dash where there is no signal', async 
     assert.deepEqual([rows.at(-1).val, rows.at(-1).cn0], ['—', 0]);
     assert.deepEqual([app.rv().fixTypeLabel, app.rv().cSats, app.rv().fFix, app.rv().fSatsUV], ['3D', '14 / 29', '3D FIX', '14 / 29']);
     for (const l of [...second(t), gsa(1, [1, 2, 4], { mode: 2 }), LAST]) app.bridge.line(l);
-    assert.deepEqual([app.rv().fixTypeLabel, app.rv().fFix, app.rv().cFix], ['2D', '2D FIX', '2D · HDOP 0.90']);
+    assert.deepEqual([app.rv().fixTypeLabel, app.rv().fFix, app.rv().fHdop], ['2D', '2D FIX', '0.90']);
 });
 
 test('a fix without a height or a precision shows dashes', async () => {
     const app = await startApp(), hms = new Date().toISOString().slice(11, 19).replace(/:/g, '');
     app.bridge.line(frame(`GNGGA,${hms}.00,5128.6740,N,00000.0900,W,1,04,,,M,,M,,`));
     const v = app.rv();
-    assert.deepEqual([v.fixRows[2].v, v.fHdop, v.fFix, v.cFix], ['—', '—', 'FIX', 'FIX']);
+    assert.deepEqual([v.fixRows[2].v, v.fHdop, v.fFix], ['—', '—', 'FIX']);
 });

@@ -6,7 +6,7 @@
 // streamreplay.js plays again.
 
 import { c2d, clear, dateTicks, frame, say, signed, tag, yTicks } from './charts.js?v=116';
-import { decimate } from './decimate.js?v=1';
+import { decimate } from './decimate.js?v=2';
 
 const BAR = 13, GAP = 5;                          // px: the bar on top, and the space between two tracks
 const TRACKS = [
@@ -51,7 +51,7 @@ export function drawReview(canvas, tok, R, nothing = 'NOTHING RECORDED YET') {
       // One point for each pixel, and no line over a time without the clock.
       ctx.strokeStyle = tok[k.ink]; ctx.lineWidth = 1.25; ctx.beginPath();
       let last = null, run = 0;
-      for (const p of decimate(k.pts, Math.max(2, fr.iw | 0), { mode: 'lttb' })) {
+      for (const p of decimate(k.pts, Math.max(3, fr.iw | 0))) {
         while (run < R.runs.length && R.runs[run].t1 < p.t) run++;
         if (last && last.run === run) ctx.lineTo(X(p.t), Y(p.v)); else { ctx.moveTo(X(p.t), Y(p.v)); ctx.lineTo(X(p.t) + 1, Y(p.v)); }
         last = { run };

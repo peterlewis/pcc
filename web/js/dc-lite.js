@@ -11,6 +11,8 @@
 //   • <sc-if value="{{cond}}">…</sc-if>  → subtree shown/hidden by the boolean renderVals value
 //   • <sc-for list="{{items}}" as="r">…{{r.field}}…</sc-for>  → its one element, once for each item. A row belongs
 //     to its item's `k` or `key` (else to its place in the list), stays while the list has it, and gets the new values.
+//     In a row {{r.field}} is the item's, and any other name the page's. A row holds no <sc-if> and no other <sc-for>.
+//     Outside a list a name has no dot.
 //
 // Design: scan the DOM ONCE on mount to collect binding points; each render re-runs
 // renderVals() and updates only those points. Handlers are late-bound (read renderVals at

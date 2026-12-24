@@ -1,36 +1,35 @@
-// The rooms that are made of the kit's parts: what each of them keeps to, whatever the app shows.
+// What each room keeps to, whatever the app shows. (kit.test.mjs: they are made of the kit's parts.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { inside, startApp, withClock, withSim } from './app.mjs';
 import { all, has, name, one, show, words } from './markup.mjs';
 
-const MOVED = ['display', 'satellites', 'signal', 'position', 'ground', 'archive', 'export', 'timing', 'connect', 'devmodes', 'devbright', 'devconfig', 'devadvanced', 'devupdates', 'datalink'];
+const ROOMS = ['display', 'satellites', 'signal', 'position', 'ground', 'archive', 'export', 'timing', 'connect', 'devmodes', 'devbright', 'devconfig', 'devadvanced', 'devupdates', 'datalink'];
 
-const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8'), page = read('index.html');
-const kit = new Set([...read('css/pcc-components.css').replace(/\/\*[\s\S]*?\*\/|\{[^{}]*\}/g, ' ').matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
+const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 /// Its markup. FACE is in two places: the clock, above the readouts, and the modules.
 const source = (room) => page.split(/(?=<sc-if value="\{\{(?:sec_|rackOn))/).filter((part) => part.startsWith(`<sc-if value="{{sec_${room}}}"`)).join('').split('<script')[0];
 const tags = (html) => [...html.matchAll(/<([a-z][\w-]*)((?:\s+[\w:-]+(?:="[^"]*")?)*)\s*\/?>/gi)].map(([, tag, attrs]) => ({ tag: tag.toLowerCase(), ...Object.fromEntries([...attrs.matchAll(/([\w:-]+)(?:="([^"]*)")?/g)].map((a) => [a[1].toLowerCase(), a[2] ?? ''])) }));
 
-for (const room of MOVED) test(`${room}: made of the kit's parts`, () => {
+for (const room of ROOMS) test(`${room}: its controls and its pictures`, () => {
     const list = tags(source(room));
     assert.ok(list.length > 10);
-    assert.deepEqual(list.filter((t) => 'style' in t || 'style-hover' in t), [], 'no style of its own');
-    assert.deepEqual(list.flatMap((t) => (t.class || '').split(/\s+/)).filter((c) => c && !kit.has(c)), [], 'no class that the kit does not have');
     assert.deepEqual(list.filter((t) => t.onclick && !['button', 'a', 'input'].includes(t.tag)), [], 'what can be clicked can be reached with the keys');
     const drawn = list.filter((t) => t.tag === 'canvas' && !/^\{\{refDisp/.test(t.ref));     // the boards of the clock are one picture, with one name
-    assert.deepEqual(drawn.filter((t) => !(['img', 'slider'].includes(t.role) && t['aria-label'])), [], 'a picture has a name');
+    assert.deepEqual(drawn.filter((t) => !(['img', 'slider', 'application'].includes(t.role) && t['aria-label'])), [], 'a picture has a name');
     assert.deepEqual(list.filter((t) => t.type === 'range' && !(t.oninput && !t.onchange)), [], 'a slider works while it moves');
+    assert.deepEqual(list.filter((t) => t.tag === 'pre' && !(t.tabindex === '0' && t.role === 'group' && t['aria-label'])), [], 'a text that scrolls can be reached with the keys');
+    assert.doesNotMatch(source(room), /role="columnheader"><\//, 'a heading of a table says something');
     const plots = list.filter((t) => (t.class || '').split(/\s+/).includes('plot')).length;
     assert.equal(drawn.length, plots, 'and a frame');
 });
 
 const STATES = ['', 'live', 'sim', 'warn', 'stale', 'absent', 'alert', 'rec'];
-/// Every moved room as the app shows it now.
+/// Every room as the app shows it now.
 function look(app, state) {
     Object.defineProperty(app, 'DATALINK_SHOW', { get: () => true });      // not on the page yet
-    for (const room of MOVED) {
+    for (const room of ROOMS) {
         app.go(room);
         const box = one(show(app), '.page'), at = `${room}, ${state}`;
         assert.deepEqual(all(box).filter((el) => ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'A'].includes(el.tagName) && !name(el)).length, 0, at + ': each control has a name');

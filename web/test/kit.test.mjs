@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { classes, faults, used } from '../kit-check.mjs';
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
 const bare = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -42,12 +43,27 @@ for (const name of ['dark', 'light']) test(`${name}: every text can be read on e
     for (const [a, b] of [['txt2', 'txt3'], ['txt', 'txt2']]) assert.ok(Math.abs(worst(a) / worst(b) - PHI) < 0.03, `${a} : ${b} = ${(worst(a) / worst(b)).toFixed(2)}`);
 });
 
-const classes = (css) => new Set([...css.replace(/\{[^{}]*\}/g, ' ').matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
-const used = (html) => new Set([...html.matchAll(/\bclass="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/)).filter(Boolean));
+test('a link has the colours of the kit, not those of the browser', () => {
+    assert.match(kit, /^a \{ color:inherit; text-decoration:underline 1px var\(--led\);/m);
+    assert.match(page, /<a href=/, 'and the reference page shows one');
+});
 
 test('the reference page shows every part, and nothing that the kit does not have', () => {
     const have = classes(kit), shown = used(page), own = classes(bare((page.match(/<style>([\s\S]*?)<\/style>/) || [])[1] || ''));
     assert.ok(have.size > 40, have.size + ' classes');
     assert.deepEqual([...have].filter((c) => !shown.has(c)), []);
     assert.deepEqual([...shown].filter((c) => !have.has(c) && !own.has(c)), []);
+});
+
+test('the app is made of the kit\'s parts, uses them all, and has nothing of its own', () => {
+    const css = read('css/pcc-components.css'), more = read('css/base.css');
+    assert.deepEqual(faults(read('index.html'), css, more), []);
+    // The check itself: each kind of fault is found, with its line.
+    const found = (html) => faults(html, '.mod { gap:0 } /* .gone */ .rows > .row { gap:0 }', '.nojs { gap:0 }');
+    assert.deepEqual(found('<p class="nojs"></p><div class="mod"><dl class="rows"><div class="row"></div></dl></div>'), []);
+    assert.deepEqual(found('<i class="mod rows row"></i>\n<b class="gone" style="color:red" style-hover="x"></b>\n<p class="legend">' + 'word '.repeat(40) + '</p>'), [
+        'line 2: style="color:red": use a part of the kit', 'line 2: style-hover="x": use a part of the kit',
+        '.gone: the kit does not have it', '.legend: the kit does not have it',
+        'line 3: 199 letters, and an explanation has room for 170: ' + 'word '.repeat(10) + '…']);
+    assert.deepEqual(found('<i class="mod"></i>'), ['.rows: nothing on the page uses it, take it out of the kit', '.row: nothing on the page uses it, take it out of the kit']);
 });

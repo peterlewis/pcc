@@ -151,6 +151,17 @@ test('GROUND TRACK: a globe or a map, with the layers of the user', async (t) =>
     assert.match(words(track()), /The coastline could not be loaded\./);
 });
 
+test('the globe turns with the arrow keys, as far as it does with the mouse', async (t) => {
+    const app = await clock(t), key = (k) => { let used = false; one(mod(app, 'ground', 'Ground track'), 'canvas').fire('keydown', { key: k, preventDefault() { used = true; } }); return used; };
+    const at = () => [app.globeRot.lon, app.globeRot.lat].map((v) => Math.round(v) + 0);
+    assert.deepEqual([one(mod(app, 'ground', 'Ground track'), 'canvas').getAttribute('tabindex'), at()], ['0', [0, 51]]);
+    assert.ok(key('ArrowRight') && key('ArrowRight') && key('ArrowDown'));
+    assert.deepEqual(at(), [20, 41]);
+    assert.ok(key('ArrowLeft') && !key('Tab') && !key('a'));
+    for (let i = 0; i < 9; i++) key('ArrowUp');
+    assert.deepEqual(at(), [10, 80], 'not over the pole');
+});
+
 const RECORDER = { from: '2026-10-07', days: 78, bytes: 12e6, retain: 365, stream: { from: '2026-12-24T09', hours: 3, bytes: 1.4e9, retain: 30 } };
 /// A clock behind pccd with its recorder: three hours of rows, and a stream with one fix in each second.
 async function recorded(t) {

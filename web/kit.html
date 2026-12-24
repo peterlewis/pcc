@@ -16,6 +16,7 @@
   .k-row { display:grid; grid-template-columns:89px minmax(0,1fr); gap:13px; align-items:center; }
   .k-pop { position:static; }
   .k-stage { position:relative; height:233px; overflow:hidden; border:1px solid var(--line2); }
+  .k-wide { grid-column:1 / -1; }
   .page > * { scroll-margin-top:55px; }
 </style>
 </head>
@@ -39,7 +40,7 @@
     </div>
     <span class="head__part head__wide">WIDE ONLY</span>
   </header>
-  <div class="band" data-state="warn"><span class="lamp" data-state="warn"></span><span class="band__title">config.txt not read</span><span class="note">Connect the clock's drive to this computer.</span><span class="band__acts"><button class="btn btn--go">Update <span class="keep">pccd</span></button><button class="btn">Not now</button></span></div>
+  <section class="band" aria-label="Settings of the clock" data-state="warn"><span class="lamp" data-state="warn"></span><span class="band__title">config.txt not read</span><span class="note">Connect the clock's drive to this computer.</span><span class="band__acts"><button class="btn btn--go">Update <span class="keep">pccd</span></button><button class="btn">Not now</button></span></section>
   <div class="app__body">
     <nav class="rail" aria-label="Parts of the kit">
       <button class="nav" data-go="measures" aria-current="page"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1" y="3" width="10" height="6"></rect></svg>Measures<span class="lamp lamp--small" data-state="live"></span></button>
@@ -66,7 +67,7 @@
             </section>
           </div>
           <div class="split"><div class="k-box"><span class="name">split, 62 %</span></div><div class="k-box"><span class="name">38 %</span></div></div>
-          <div class="half"><div class="k-box"><span class="name">half</span></div><div class="stack"><div class="k-box"><span class="name">half, in a stack</span></div></div><div class="k-box wide"><span class="name">wide</span></div></div>
+          <div class="half"><div class="k-box"><span class="name">half</span></div><div class="stack"><div class="k-box"><span class="name">half, in a stack</span></div></div></div>
         </section>
 
         <section class="mod" id="colours">
@@ -103,6 +104,7 @@
               <div class="mod__head"><h2 class="mod__title">Rows</h2><span class="mod__stat" data-state="warn">Needs you</span></div>
               <dl class="rows">
                 <div class="row"><dt class="row__k">Port</dt><dd class="row__v">/dev/cu.usbmodem1101</dd></div>
+                <div class="row"><dt class="row__k">Local copy</dt><dd class="row__v"><a href="kit.html">http://localhost:4192/</a></dd></div>
                 <div class="row"><dt class="row__k">Browser</dt><dd class="row__v" data-state="live">AVAILABLE</dd></div>
                 <div class="row"><dt class="row__k">Satellites</dt><dd class="row__v" data-state="sim">12 / 17</dd></div>
                 <div class="row"><dt class="row__k">Last fix</dt><dd class="row__v" data-state="stale">14 s</dd></div>
@@ -111,13 +113,13 @@
               </dl>
               <div class="mod__body">
                 <div class="table" role="table" aria-label="Numbers to compare">
-                  <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">Clock</span><span class="table__h" role="columnheader">Fit</span></div>
+                  <div class="table__row" role="row"><span class="table__h" role="cell"></span><span class="table__h" role="columnheader">Clock</span><span class="table__h" role="columnheader">Fit</span></div>
                   <div class="table__rows" role="rowgroup">
                     <div class="table__row" role="row"><span class="table__k" role="rowheader">Slope, ppm/°C</span><span class="table__v" role="cell">0.04210</span><span class="table__v" role="cell" data-state="absent">—</span></div>
                     <div class="table__row" role="row"><span class="table__k" role="rowheader">State</span><span class="table__v" role="cell" data-state="live">VALID</span><span class="table__v" role="cell" data-state="warn">TOO FEW</span></div>
                   </div>
                 </div>
-                <div class="line"><span class="big">2.39<span class="unit">m</span></span><span class="huge">03:28</span></div>
+                <div class="line"><span class="big">2.39<span class="unit">m</span></span></div>
                 <div class="line"><span class="val" data-state="live">live</span><span class="val" data-state="sim">sim</span><span class="val" data-state="stale">stale</span><span class="val" data-state="absent">absent</span><span class="val" data-state="alert">alert</span></div>
               </div>
             </section>
@@ -129,7 +131,7 @@
                 <span class="name">Name of a group</span>
                 <p class="note">A note is one short sentence, written as a sentence.</p>
                 <p class="legend">A legend says where a value comes from.</p>
-                <pre class="code">refclock SOCK /var/run/chrony.pcc.sock refid PCC
+                <pre class="code" tabindex="0" role="group" aria-label="Lines to copy">refclock SOCK /var/run/chrony.pcc.sock refid PCC
 corrtimeratio 10</pre>
                 <div class="line"><span class="lamp"></span><span class="lamp" data-state="live"></span><span class="lamp" data-state="sim"></span><span class="lamp" data-state="alert"></span><span class="lamp lamp--round" data-state="rec"></span><span class="lamp lamp--small" data-state="live"></span><span class="badge">COMING SOON</span></div>
               </div>
@@ -154,7 +156,7 @@ corrtimeratio 10</pre>
           </div>
           <figure class="plot plot--4" data-theme="dark"><canvas data-draw role="img" aria-label="The main picture of a room"></canvas></figure>
           <figure class="plot plot--3" data-theme="dark"><canvas data-draw role="img" aria-label="A high chart"></canvas></figure>
-          <div class="split"><div class="stack fill"><figure class="plot plot--fill" data-theme="dark"><canvas data-draw role="img" aria-label="A chart as high as its neighbour"></canvas></figure><p class="legend">plot--fill, in a stack with fill</p></div><pre class="code">as high
+          <div class="split"><div class="stack fill"><figure class="plot plot--fill" data-theme="dark"><canvas data-draw role="img" aria-label="A chart as high as its neighbour"></canvas></figure><p class="legend">plot--fill, in a stack with fill</p></div><pre class="code" tabindex="0" role="group" aria-label="Lines to copy">as high
 as
 this
 well,
@@ -213,7 +215,7 @@ colon_mode       = heartbeat</textarea></div>
           <section class="mod" id="clock">
             <div class="mod__head"><h2 class="mod__title">Clock</h2><span class="mod__stat">Dark in both themes</span></div>
             <div class="mod__body half">
-              <div class="k-stage wide">
+              <div class="k-stage k-wide">
                 <div class="face"><div class="face__stage"><div class="face__shadow" style="left:0;right:0"></div><div class="face__bar" data-pose="flat" role="img" aria-label="The clock on FACE" style="width:233px;height:34px">
                   <div class="board" style="left:0;top:0;width:110px;height:34px"></div><div class="board" style="left:123px;top:0;width:110px;height:34px"></div>
                 </div></div></div>

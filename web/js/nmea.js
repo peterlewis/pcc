@@ -4,13 +4,14 @@
 // The receiver is of several systems: GGA, RMC and GSA come from all of them together ($GN…), GSV from each
 // ($GP…, $GL…, $GA…, $GB…, $GQ…).
 
-/// The satellite systems. `prefix` starts a satellite's name (G05), `nmea` is the system's number in GSA.
+/// The satellite systems. `prefix` starts a satellite's name (G05), `nmea` is the system's number in GSA, `orbitKm` the
+/// usual height of its satellites.
 export const CONSTELLATIONS = {
-    gps:     { id: 'gps',     name: 'GPS',     prefix: 'G', nmea: 1, talkers: ['GP'],       rgb: [0, 122, 255] },
-    glonass: { id: 'glonass', name: 'GLONASS', prefix: 'R', nmea: 2, talkers: ['GL'],       rgb: [255, 59, 48] },
-    galileo: { id: 'galileo', name: 'Galileo', prefix: 'E', nmea: 3, talkers: ['GA'],       rgb: [255, 149, 0] },
-    beidou:  { id: 'beidou',  name: 'BeiDou',  prefix: 'C', nmea: 4, talkers: ['GB', 'BD'], rgb: [90, 200, 250] },
-    qzss:    { id: 'qzss',    name: 'QZSS',    prefix: 'J', nmea: 5, talkers: ['GQ', 'QZ'], rgb: [142, 142, 147] },
+    gps:     { prefix: 'G', nmea: 1, talkers: ['GP'], orbitKm: 20200 },
+    glonass: { prefix: 'R', nmea: 2, talkers: ['GL'], orbitKm: 19100 },
+    galileo: { prefix: 'E', nmea: 3, talkers: ['GA'], orbitKm: 23222 },
+    beidou:  { prefix: 'C', nmea: 4, talkers: ['GB', 'BD'], orbitKm: 21528 },
+    qzss:    { prefix: 'J', nmea: 5, talkers: ['GQ', 'QZ'], orbitKm: 35786 },
 };
 const SYSTEMS = Object.values(CONSTELLATIONS), byTalker = (t) => SYSTEMS.find((c) => c.talkers.includes(t));
 

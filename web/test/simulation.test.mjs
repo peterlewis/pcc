@@ -29,15 +29,15 @@ const heardIn = (lines) => new Set(lines.flatMap((l) => l.split('*')[0].split(',
 test('it starts like a clock that was switched on: searching first, then locked, and everything says the same', async (t) => {
     t.after(() => setTime(null));
     const { app, go, S } = await simulation();
-    const shown = () => { const rv = app.rv(); return [rv.connState, rv.cFix, rv.fFix, ...readout(app, 'Holdover').slice(1), app.emu.precision().hadPps]; };
+    const shown = () => { const rv = app.rv(); return [rv.connState, rv.fFix, ...readout(app, 'Holdover').slice(1), app.emu.precision().hadPps]; };
     go(3);
-    assert.deepEqual(shown(), ['NO FIX', 'NO FIX', 'NO FIX', 'NO PULSE YET', 'absent', false]);
+    assert.deepEqual(shown(), ['NO FIX', 'NO FIX', 'NO PULSE YET', 'absent', false]);
     assert.match(app.rv().connSub, /^SIMULATION/);
     assert.equal(firstFix(app), '—');
     go(3);
     const few = S.sats.length;
     go(6);
-    assert.deepEqual(shown(), ['LOCKED', '3D · HDOP ' + S.fix.hdop.toFixed(2), '3D FIX', 'GPS DISCIPLINED', 'sim', true]);
+    assert.deepEqual(shown(), ['LOCKED', '3D FIX', 'GPS DISCIPLINED', 'sim', true]);
     assert.ok(few > 0 && few < S.sats.length, `the satellites come one after the other: ${few}, then ${S.sats.length}`);
     assert.match(firstFix(app), /^[678] s$/, 'the time to the first fix is measured');
     assert.equal(app.rv().rkFresh, 'live');
@@ -129,8 +129,8 @@ test('one feeder: the ladder on TIMING is the firmware\'s, from the pulses that 
     t.after(() => setTime(null));
     const { app, S, go } = await simulation();
     go(150);
-    const L = app.adevData();
-    assert.ok(L === S.stab && L.adev && L.hdev, 'it comes as $PMADEV and $PMHDEV');
+    const L = S.stab;
+    assert.ok(L.adev && L.hdev, 'it comes as $PMADEV and $PMHDEV');
     // The same phases, from the charts: each reading is how much longer a second was than the crystal's count.
     let x = 0; const own = S.pps.list.filter((p) => p.t > START / 1000).map((p) => (x += p.us * 1e-6));
     for (const [i, tau] of L.adev.taus.entries()) {

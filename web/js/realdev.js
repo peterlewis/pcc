@@ -18,11 +18,7 @@ import { fromBytes, toBytes } from './clock-settings.js?v=3';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=5';
 import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=18';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
-// subSatellitePoint reconstructs a sat's ground point from observer-relative
-// az/el (all GSV gives us) — the exact inverse of the sim's forward azel(). The
-// import also runs satpass.js's augmentConstellations() IIFE, which sets
-// .altitudeKm on the shared nmea CONSTELLATIONS entries we read below.
-import { subSatellitePoint } from './satpass.js?v=4';
+import { groundPoint } from './satpass.js?v=4';
 
 // What a satellite of each system carries in S.sats: the rooms colour, count and filter by it. QZSS has no colour of its
 // own: it is over Asia and the Pacific, and a neutral one says enough.
@@ -139,7 +135,7 @@ export function createRealDevice(session, opts = {}) {
             // GSV has no sub-point: it is worked out from the direction, the system's usual height and the observer
             // (S.obs, which GGA keeps right). Without a direction, or before the first fix, it is NaN, and the globe
             // leaves the satellite out.
-            const sp = s.el > 0 && (obsSeeded || S.obsUserSet) ? subSatellitePoint({ azDeg: s.az, elDeg: s.el, constellation: s.system, observerLat: S.obs.lat, observerLon: S.obs.lon }) : null;
+            const sp = s.el > 0 && (obsSeeded || S.obsUserSet) ? groundPoint(s.key, s.az, s.el, S.obs) : null;
             const sat = {
                 key: s.key, ...TAGS[s.system.prefix], prn: s.prn, az: s.az, el: s.el, cn0: s.snr, used: s.used,
                 visible: s.el == null ? s.snr != null : s.el > 0,
@@ -286,13 +282,9 @@ export function createRealDevice(session, opts = {}) {
                     S.fix.alt = g.altitudeM;
                     S.fix.hdop = g.hdop;
                     ggaUsed = g.satsUsed;
-                    // Observer honesty: the sub-point reconstruction and the globe's
-                    // OBS marker both key off S.obs, which otherwise stays at the
-                    // Cambridge default. Adopt the device's own fix the first time we
-                    // get one so the plotted geometry matches the real location —
-                    // unless the user has pinned the observer manually (onApplyPos).
-                    // Once per connection only, so GPS-noise jitter doesn't keep
-                    // clearing the trails. Skip when already within ~10 m.
+                    // Where the satellites are overhead is worked out from S.obs, and the globe marks it. The first fix of
+                    // a connection sets it. Only the first, so that the noise of the receiver does not clear the trails,
+                    // and not when it is within about 10 m already.
                     if (!obsSeeded && !S.obsUserSet) {
                         obsSeeded = true;
                         if (Math.abs(g.lat - S.obs.lat) > 1e-4 || Math.abs(g.lon - S.obs.lon) > 1e-4) {
@@ -390,11 +382,8 @@ export function createRealDevice(session, opts = {}) {
             return;
         }
 
-        // $PMADEV / $PMHDEV — oscillator-stability ladders (Allan deviation, and the
-        // drift-immune Hadamard variant; one parser, tagged by kind). PARKED DATA:
-        // no room renders these yet — the Timing room (Phase 3) will chart σ(τ) from
-        // S.stab. Keep the latest sentence per kind plus a small bounded history so
-        // that chart can show evolution, capped like every other real-device buffer.
+        // $PMADEV and $PMHDEV: how steady the crystal is over each span of time (the Allan deviation, and the Hadamard
+        // deviation, which a steady drift leaves alone). TIMING charts the latest of each kind.
         if (text.startsWith('$PMADEV,') || text.startsWith('$PMHDEV,')) {
             const r = parsePMADEV(text);
             if (r) {

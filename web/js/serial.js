@@ -1,9 +1,7 @@
 // Web Serial wrapper for the Precision Clock Mk IV.
 //
-// Mirrors `SerialManager.swift`: open at 115200, line-buffered read, send
-// sanitised `key = value\r\n` frames, emit 'line' events for each complete
-// newline-terminated line received. Everything else (NMEA parsing, sat store,
-// polar plot) hangs off the 'line' stream.
+// Opens the port at 115200, sends `key = value\r\n` lines without anything that the clock would take as a command
+// of its own, and emits 'line' for each whole line received. Everything else hangs off that stream.
 //
 // Chromium only. `navigator.serial` doesn't exist in Safari/Firefox; callers
 // should gate UI on `Clock.isSupported()` before asking the user to connect.

@@ -18,7 +18,6 @@
 <meta property="og:image" content="https://pcc.ptrl.ws/icons/icon-512.png">
 <meta name="twitter:card" content="summary">
 <link rel="stylesheet" href="css/base.css?v=97">
-<link rel="stylesheet" href="css/pcc-old.css?v=1">
 <link rel="stylesheet" href="css/pcc-tokens.css?v=6">
 <link rel="stylesheet" href="css/pcc-components.css?v=17">
 <noscript><style>#root{display:none}</style></noscript>
@@ -109,30 +108,30 @@
     <!-- pccd serves this same app on this computer, with the recordings and the clock's drive. The hosted page says
          so when it can tell, or when it has no way to the clock, and remembers the answer (localHandoff). -->
     <sc-if value="{{localBandOn}}" hint-placeholder-val="{{false}}">
-      <div class="band" data-state="live">
+      <section class="band" aria-label="Local copy of the app" data-state="live">
         <span class="lamp" data-state="live"></span><span class="band__title">{{localBandTitle}}</span><span class="note">{{localBandMsg}}</span>
         <span class="band__acts">
           <a class="btn btn--go" href="{{localUrl}}" onClick="{{onOpenLocal}}">Open local app</a>
           <button class="btn" onClick="{{onLocalAlways}}" title="Undo: open pcc.ptrl.ws/?hosted, then DEVICE, CONNECTION">Always</button>
           <button class="btn" onClick="{{onLocalNotNow}}">Not now</button>
         </span>
-      </div>
+      </section>
     </sc-if>
     <sc-if value="{{cfgNagOn}}" hint-placeholder-val="{{false}}">
-      <div class="band" data-state="warn">
+      <section class="band" aria-label="Settings of the clock" data-state="warn">
         <span class="lamp" data-state="warn"></span><span class="band__title">config.txt not read</span><span class="note">{{cfgNagMsg}}</span>
         <span class="band__acts">
           <sc-if value="{{cfgNagUpd}}" hint-placeholder-val="{{false}}"><button class="btn btn--go" onClick="{{onPccdUpdate}}">Update <span class="keep">pccd</span></button></sc-if>
           <sc-if value="{{cfgNagRead}}" hint-placeholder-val="{{true}}"><button class="btn btn--go" onClick="{{onReadConfig}}">{{cfgReadLabel}}</button></sc-if>
           <button class="btn" onClick="{{onCfgNagOff}}">Not now</button>
         </span>
-      </div>
+      </section>
     </sc-if>
     <sc-if value="{{reviewBannerOn}}" hint-placeholder-val="{{false}}">
-      <div class="band" data-state="warn">
+      <section class="band" aria-label="Review" data-state="warn">
         <span class="lamp" data-state="warn"></span><span class="band__title">Review</span><span class="note">All rooms show {{reviewBannerTime}}, from {{reviewBannerSrc}}.</span>
         <span class="band__acts"><button class="btn btn--warn" onClick="{{onExitReview}}">Exit to live</button></span>
-      </div>
+      </section>
     </sc-if>
 
     <div class="app__body">
@@ -278,7 +277,7 @@
                   <div class="mod__head"><h2 class="mod__title">Sun and moon</h2></div>
                   <div class="mod__body">
                     <div class="table" role="table" aria-label="Where the sun and the moon stand">
-                      <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">Altitude</span><span class="table__h" role="columnheader">Azimuth</span></div>
+                      <div class="table__row" role="row"><span class="table__h" role="cell"></span><span class="table__h" role="columnheader">Altitude</span><span class="table__h" role="columnheader">Azimuth</span></div>
                       <div class="table__rows" role="rowgroup"><sc-for list="{{skyBodies}}" as="b" hint-placeholder-count="2"><div class="table__row" role="row"><span class="table__k" role="rowheader">{{b.k}}</span><span class="table__v" role="cell" data-state="{{b.st}}">{{b.el}}</span><span class="table__v" role="cell" data-state="{{b.st}}">{{b.az}}</span></div></sc-for></div>
                     </div>
                   </div>
@@ -289,7 +288,7 @@
                     <div class="mod__head"><h2 class="mod__title">Next star transits</h2></div>
                     <div class="mod__body">
                       <div class="table" role="table" aria-label="The next stars to cross the meridian">
-                        <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">In</span><span class="table__h" role="columnheader">Altitude</span><span class="table__h" role="columnheader">Towards</span></div>
+                        <div class="table__row" role="row"><span class="table__h" role="cell"></span><span class="table__h" role="columnheader">In</span><span class="table__h" role="columnheader">Altitude</span><span class="table__h" role="columnheader">Towards</span></div>
                         <div class="table__rows" role="rowgroup"><sc-for list="{{starRows}}" as="b" hint-placeholder-count="4"><div class="table__row" role="row"><span class="table__k" role="rowheader">{{b.k}}</span><span class="table__v" role="cell">{{b.in}}</span><span class="table__v" role="cell">{{b.alt}}</span><span class="table__v" role="cell">{{b.dir}}</span></div></sc-for></div>
                       </div>
                     </div>
@@ -322,7 +321,7 @@
                   <sc-if value="{{barsNone}}" hint-placeholder-val="{{false}}"><p class="note">No satellites.</p></sc-if>
                   <sc-if value="{{barsOn}}" hint-placeholder-val="{{true}}">
                     <div class="table" role="table" aria-label="Signal and elevation of each satellite">
-                      <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">dB-Hz</span><span class="table__h" role="columnheader">Elevation</span></div>
+                      <div class="table__row" role="row"><span class="table__h" role="cell"></span><span class="table__h" role="cell"></span><span class="table__h" role="columnheader">dB-Hz</span><span class="table__h" role="columnheader">Elevation</span></div>
                       <div class="table__rows" role="rowgroup"><sc-for list="{{barRows}}" as="b" hint-placeholder-count="8"><div class="table__row" role="row"><span class="table__k" role="rowheader">{{b.k}}<span class="only-heard"> {{b.says}}</span></span><span class="table__v table__fill" role="cell"><progress class="bar" data-key="{{b.tok}}" data-hollow="{{b.hollow}}" max="55" value="{{b.cn0}}" aria-hidden="true"></progress></span><span class="table__v" role="cell" data-state="{{b.st}}">{{b.val}}</span><span class="table__v" role="cell">{{b.el}}</span></div></sc-for></div>
                     </div>
                   </sc-if>
@@ -367,7 +366,7 @@
             <section class="mod">
               <div class="mod__head"><h2 class="mod__title">Ground track</h2><div class="mod__tools"><div class="seg" role="group" aria-label="View"><sc-for list="{{groundViews}}" as="g" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{g.on}}" onClick="{{g.pick}}">{{g.name}}</button></sc-for></div><div class="seg" role="group" aria-label="Span of the trails"><sc-for list="{{trackSpans}}" as="s" hint-placeholder-count="6"><button class="seg__btn" aria-pressed="{{s.on}}" disabled="{{s.off}}" onClick="{{s.pick}}">{{s.name}}</button></sc-for></div></div></div>
               <div class="mod__body">
-                <sc-if value="{{gtGlobeOn}}" hint-placeholder-val="{{true}}"><figure class="plot plot--4" data-theme="dark"><canvas role="img" aria-label="The satellites over a globe" ref="{{refGlobe}}"></canvas><figcaption class="keys"><sc-for list="{{groundKeys}}" as="y" hint-placeholder-count="7"><span class="key" data-key="{{y.k}}">{{y.name}}</span></sc-for></figcaption></figure></sc-if>
+                <sc-if value="{{gtGlobeOn}}" hint-placeholder-val="{{true}}"><figure class="plot plot--4" data-theme="dark"><canvas role="application" tabindex="0" aria-label="The satellites over a globe. The arrow keys turn it." onKeydown="{{onGlobeKey}}" ref="{{refGlobe}}"></canvas><figcaption class="keys"><sc-for list="{{groundKeys}}" as="y" hint-placeholder-count="7"><span class="key" data-key="{{y.k}}">{{y.name}}</span></sc-for></figcaption></figure></sc-if>
                 <sc-if value="{{gtFlatOn}}" hint-placeholder-val="{{false}}"><figure class="plot plot--map" data-theme="dark"><canvas role="img" aria-label="The satellites over a map of the world" ref="{{refMap}}"></canvas><figcaption class="keys"><sc-for list="{{groundKeys}}" as="y" hint-placeholder-count="7"><span class="key" data-key="{{y.k}}">{{y.name}}</span></sc-for></figcaption></figure></sc-if>
                 <div class="line" role="group" aria-label="Layers"><sc-for list="{{groundLayers}}" as="l" hint-placeholder-count="6"><button class="switch" role="switch" aria-checked="{{l.on}}" disabled="{{l.off}}" onClick="{{l.set}}">{{l.name}}</button></sc-for></div>
               </div>
@@ -453,12 +452,12 @@
               <div class="mod__body">
                 <div class="split">
                   <div class="table" role="table" aria-label="Temperature model of each crystal">
-                    <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">LSE, clock</span><span class="table__h" role="columnheader">LSE, fit</span><span class="table__h" role="columnheader">HSE, clock</span></div>
+                    <div class="table__row" role="row"><span class="table__h" role="cell"></span><span class="table__h" role="columnheader">LSE, clock</span><span class="table__h" role="columnheader">LSE, fit</span><span class="table__h" role="columnheader">HSE, clock</span></div>
                     <div class="table__rows" role="rowgroup"><sc-for list="{{tcRows}}" as="r" hint-placeholder-count="7"><div class="table__row" role="row"><span class="table__k" role="rowheader">{{r.k}}</span><span class="table__v" role="cell" data-state="{{r.lseState}}">{{r.lse}}</span><span class="table__v" role="cell" data-state="{{r.fitState}}">{{r.fit}}</span><span class="table__v" role="cell" data-state="{{r.hseState}}">{{r.hse}}</span></div></sc-for></div>
                   </div>
                   <div class="stack">
                     <div class="line line--ends"><h3 class="name">The fit for <span class="keep">config.txt</span></h3><button class="btn btn--mini" disabled="{{tcNoCopy}}" onClick="{{onTcCopy}}">{{tcCopy}}</button></div>
-                    <pre class="code">{{tcBlock}}</pre>
+                    <pre class="code" tabindex="0" role="group" aria-label="The fit for config.txt">{{tcBlock}}</pre>
                   </div>
                 </div>
               </div>
@@ -479,7 +478,7 @@
                     <div class="stack"><sc-for list="{{spKnobs}}" as="k"><div class="slide"><span class="name"><span class="keep">{{k.name}}</span></span><span class="slide__v" data-state="{{k.state}}">{{k.val}}</span><input class="range" type="range" min="{{k.min}}" max="{{k.max}}" step="{{k.step}}" value="{{k.val}}" onInput="{{k.set}}" aria-label="{{k.name}}"><span class="legend slide__n">{{k.note}}</span><button class="btn btn--mini" disabled="{{k.atRec}}" onClick="{{k.rec}}" aria-label="{{k.recName}}">{{k.recVal}}</button></div></sc-for></div>
                   </div>
                   <div class="line line--ends"><h3 class="name"><span class="keep">chrony.conf</span></h3><button class="btn btn--mini" onClick="{{onSpCopy}}">{{spCopy}}</button></div>
-                  <pre class="code">{{spConfig}}</pre>
+                  <pre class="code" tabindex="0" role="group" aria-label="The line for chrony.conf">{{spConfig}}</pre>
                 </sc-if>
               </div>
             </section>
@@ -525,7 +524,7 @@
                     <div class="mod__head"><h2 class="mod__title">Two ways to a clock</h2></div>
                     <div class="mod__body">
                       <div class="table" role="table" aria-label="pccd and Web Serial">
-                        <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">pccd</span><span class="table__h" role="columnheader">Web Serial</span></div>
+                        <div class="table__row" role="row"><span class="table__h" role="cell"></span><span class="table__h" role="columnheader">pccd</span><span class="table__h" role="columnheader">Web Serial</span></div>
                         <div class="table__row" role="row"><span class="table__k" role="rowheader">Here, now</span><span class="table__v" role="cell" data-state="{{wayPccdSt}}">{{wayPccd}}</span><span class="table__v" role="cell" data-state="{{waySerialSt}}">{{waySerial}}</span></div>
                         <div class="table__row" role="row"><span class="table__k" role="rowheader">Browser</span><span class="table__v" role="cell">any</span><span class="table__v" role="cell">Chromium</span></div>
                         <div class="table__row" role="row"><span class="table__k" role="rowheader">To install</span><span class="table__v" role="cell">one program</span><span class="table__v" role="cell">nothing</span></div>
@@ -644,7 +643,7 @@
                   <figure class="plot plot--fill" data-theme="dark"><canvas role="img" aria-label="The curve from the light on the sensor to the brightness of the display" ref="{{refDacCurve}}"></canvas></figure>
                   <div class="stack">
                     <div class="table" role="table" aria-label="Points of the curve">
-                      <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">Light</span><span class="table__h" role="columnheader">Brightness</span><span class="table__h" role="columnheader"></span></div>
+                      <div class="table__row" role="row"><span class="table__h" role="cell"></span><span class="table__h" role="columnheader">Light</span><span class="table__h" role="columnheader">Brightness</span><span class="table__h" role="cell"></span></div>
                       <div class="table__rows" role="rowgroup"><sc-for list="{{dacPts}}" as="p" hint-placeholder-count="5"><div class="table__row" role="row"><span class="table__k" role="rowheader">{{p.n}}</span><span class="table__v" role="cell"><input class="inp inp--1" inputmode="numeric" defaultValue="{{p.adc}}" onChange="{{p.setAdc}}" aria-label="{{p.adcName}}"></span><span class="table__v" role="cell"><input class="inp inp--1" inputmode="numeric" defaultValue="{{p.dac}}" onChange="{{p.setDac}}" aria-label="{{p.dacName}}"></span><span class="table__v" role="cell"><button class="btn btn--mini" onClick="{{p.send}}" aria-label="{{p.sendName}}">Send</button></span></div></sc-for></div>
                     </div>
                     <div class="line"><button class="btn btn--primary" onClick="{{onDacApply}}">Apply</button><button class="btn" onClick="{{onDacRevert}}" disabled="{{dacRevertOff}}">As in config.txt</button><button class="btn" onClick="{{onDacCopy}}">{{dacCopy}}</button></div>
@@ -743,7 +742,7 @@
                   <dl class="rows"><sc-for list="{{pccdRows}}" as="r" hint-placeholder-count="3"><div class="row"><dt class="row__k">{{r.k}}</dt><dd class="row__v" data-state="{{r.st}}">{{r.v}}</dd></div></sc-for></dl>
                   <div class="mod__body">
                     <div class="line"><button class="btn" onClick="{{onPccdCheck}}">Check for a new <span class="keep">pccd</span></button><sc-if value="{{pccdCanUpdate}}" hint-placeholder-val="{{false}}"><button class="btn btn--primary" onClick="{{onPccdUpdate}}">Update now</button></sc-if><p class="legend" role="status" data-state="{{pccdUpdSt}}">{{pccdUpdState}}</p></div>
-                    <sc-if value="{{pccdShowManual}}" hint-placeholder-val="{{false}}"><div class="line line--ends"><p class="note">This pccd cannot update itself. Paste this into a terminal:</p><button class="btn btn--mini" onClick="{{onCopyCmd}}">{{copyCmd}}</button></div><pre class="code">{{pccdCmd}}</pre></sc-if>
+                    <sc-if value="{{pccdShowManual}}" hint-placeholder-val="{{false}}"><div class="line line--ends"><p class="note">This pccd cannot update itself. Paste this into a terminal:</p><button class="btn btn--mini" onClick="{{onCopyCmd}}">{{copyCmd}}</button></div><pre class="code" tabindex="0" role="group" aria-label="The command">{{pccdCmd}}</pre></sc-if>
                     <sc-if value="{{pccdCanWeb}}" hint-placeholder-val="{{false}}"><div class="line"><button class="btn" onClick="{{onPccdWebRefresh}}">Get the newest app</button><p class="legend" role="status" data-state="{{pccdWebSt}}">{{pccdWebState}}</p></div></sc-if>
                   </div>
                   <div class="mod__foot"><p class="legend">Every download is checked before it is used. An update starts pccd again.</p></div>
@@ -787,7 +786,7 @@
                 </section>
                 <section class="mod">
                   <div class="mod__head"><h2 class="mod__title">What is sent</h2><span class="mod__stat">{{dlSize}}</span></div>
-                  <div class="mod__body"><pre class="code" tabindex="0" aria-label="The bytes">{{dlBytes}}</pre></div>
+                  <div class="mod__body"><pre class="code" tabindex="0" role="group" aria-label="The bytes">{{dlBytes}}</pre></div>
                   <div class="mod__foot"><p class="legend">{{dlTakes}}</p></div>
                 </section>
               </div>
@@ -810,7 +809,7 @@
         </div>
       </main>
 
-      <section class="drawer" ref="{{refDrawer}}" id="monitor" inert="{{drawerShut}}" aria-label="Monitor">
+      <section class="drawer" ref="{{refDrawer}}" id="monitor" tabindex="-1" inert="{{drawerShut}}" aria-label="Monitor">
         <div class="mod__head">
           <h2 class="mod__title">Monitor</h2><span class="legend">{{monRate}}</span>
           <div class="mod__tools">

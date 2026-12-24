@@ -26,7 +26,6 @@
 .stack { display:grid; gap:var(--sp-4); align-content:start; min-width:0; }
 /* A few controls under a small name of their own. */
 .group { display:grid; gap:var(--sp-1); min-width:0; }
-.wide { grid-column:1 / -1; }
 @container room (max-width: 776px) { .split, .half { grid-template-columns:minmax(0,1fr); } }
 @container room (max-width: 610px) { .page { padding:var(--sp-4); } }
 
@@ -41,7 +40,6 @@
 .note { margin:0; max-width:var(--w-text); font:400 var(--fs-2)/var(--lh-2) var(--sans); color:var(--txt2); }
 .val { font:400 var(--fs-2)/var(--lh-1) var(--mono); color:var(--txt-hi); overflow-wrap:anywhere; }
 .big { font:700 var(--fs-5)/var(--lh-4) var(--mono); color:var(--txt-hi); }
-.huge { font:700 var(--fs-6)/var(--lh-5) var(--mono); color:var(--txt-hi); }
 .unit { margin-left:var(--sp-1); font:400 var(--fs-1)/var(--lh-1) var(--mono); color:var(--txt3); }
 .unit:empty { display:none; }
 .legend[data-state="live"], .note[data-state="live"], .val[data-state="live"] { color:var(--lock); }
@@ -50,6 +48,8 @@
 .val[data-state="stale"] { color:var(--txt2); }
 .val[data-state="absent"] { color:var(--txt3); }
 .keep { text-transform:none; }
+a { color:inherit; text-decoration:underline 1px var(--led); text-underline-offset:var(--sp-1); }
+a:hover { color:var(--led); }
 .only-heard { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
 /* ---- the rack: the six numbers that a room answers for, always in the same six places -------------------------- */
@@ -295,6 +295,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .pop { position:absolute; top:100%; right:0; z-index:200; width:var(--w-pop); background:var(--panel); border:1px solid var(--line2); border-radius:0 0 var(--r-2) var(--r-2); box-shadow:0 var(--sp-4) var(--sp-6) var(--shade); }
 .drawer { flex:none; display:flex; flex-direction:column; height:min(62vh,var(--h-plot-3)); background:var(--panel); border-top:1px solid var(--line2); box-shadow:0 calc(-1 * var(--sp-3)) var(--sp-6) var(--shade); }
 .drawer[inert] { display:none; }
+.drawer:focus-visible { outline-offset:-2px; }
 .log { flex:1; min-height:0; margin:0; padding:var(--sp-3) var(--sp-4); overflow:auto; background:var(--well); font:400 var(--fs-1)/var(--lh-1) var(--mono); color:var(--txt); }
 .log__row { display:grid; grid-template-columns:auto auto minmax(0,1fr); gap:0 var(--sp-4); }
 .log__t { color:var(--txt3); }

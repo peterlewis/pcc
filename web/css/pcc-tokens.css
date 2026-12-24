@@ -31,6 +31,5 @@
   /* Motion: only what answers an action moves. Data never moves. The clock's hinge has its own timing in the code. */
   --t-1:89ms; --t-2:144ms; --t-3:233ms;
   --ease:cubic-bezier(.3,.7,.25,1);
-  --t-tick:var(--t-1); --t-ui:var(--t-2); --t-disclose:var(--t-3); --t-room:var(--t-3); --ease-ui:var(--ease);
 }
 @media (prefers-reduced-motion: reduce) { :root { --t-1:0ms; --t-2:0ms; --t-3:0ms; } }

@@ -93,7 +93,7 @@ test('TIMING has its numbers as soon as the clock is connected', async (t) => {
     assert.equal(P.list.length, 1800);
     assert.ok(P.samples.length > 1300, 'a day of drift against temperature');
     assert.deepEqual([v.tJitter + v.tJitterU, v.tDrift, v.tTemp, v.tHoldSub], ['35ns', '18.4', '24', 'GPS DISCIPLINED']);
-    assert.deepEqual([v.fitStatus, v.tcRows.find((r) => r.k.startsWith('Curve')).fit], ['NEEDS 30 SAMPLES OVER 8 °C', '—']);
+    assert.deepEqual([v.fitStatus, v.tcRows.find((r) => r.k.startsWith('Curve')).fit], ['SPANS 0 OF 8 °C', '—']);
     const next = play(app, T0 + 1, 5);
     assert.deepEqual(P.list.slice(-7).map((p) => p.t), Array.from({ length: 7 }, (_, i) => next - 7 + i), 'the live pulses follow, one each second');
     assert.deepEqual(rec.asked, ['phase', 'timing'], 'asked once for a connection');

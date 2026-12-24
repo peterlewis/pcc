@@ -83,6 +83,13 @@ test('the drift is a dash until the crystal has been measured', async () => {
     assert.equal(app.rv().tDrift, '18.4');
 });
 
+test('the fit says what it still needs', async () => {
+    const app = await timing(), t = play(app, T0, 5), P = app.session.S.pps;
+    const says = (n, from, to) => { P.samples = Array.from({ length: n }, (_, i) => ({ t: T0, temp: Math.round(from + (to - from) * i / (n - 1)), ppm: 18 })); app.onTickStats(); return app.rv().fitStatus; };
+    assert.deepEqual([says(0), says(200, 24, 27), says(12, 20, 29), says(200, 20, 29), says(200, 10, 40)],
+        ['NOT MEASURED YET', 'SPANS 3 OF 8 °C', '12 OF 30 SAMPLES', 'READY · LINE', 'READY · PARABOLA'], t);
+});
+
 test('each calibration of the crystal is one value, also when it does not change', async () => {
     const session = await newSession(), rd = createRealDevice(session, { replay: true });
     rd.replayBegin(T0 * 1000);

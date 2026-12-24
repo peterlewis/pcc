@@ -8,6 +8,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { faults } from './kit-check.mjs';
 
 const web = dirname(fileURLToPath(import.meta.url));
 const docs = resolve(web, '..', 'docs');
@@ -88,69 +89,11 @@ const bundle = result.outputFiles[0].text;
 //    A function's return value is used verbatim, with zero `$`-pattern interpretation.
 let html = readFileSync(resolve(web, 'index.html'), 'utf8');
 
-// ============================================================================
-// 1b. THE DRIFT GATE — what stops the component layer rotting back into 1432
-//     inline styles. The app HAS a design system; it lost coherence because
-//     nothing stopped a new feature from hand-typing a panel box instead of
-//     using one. These are RATCHETS: every number may fall freely, and the
-//     build fails the moment one climbs. Migration stays incremental, but it
-//     can only ever go one way.
-//     When you drive a number down, lower its `max` here in the same commit —
-//     the gate prints the new floor for you.
-// ============================================================================
-{
-  const src = html;                                  // the authored file, pre-inlining
-  const count = (re) => (src.match(re) || []).length;
-
-  // Ceilings: hand-authored styling that a component already covers.
-  const CEIL = [
-    { key: 'inline style="',            max: 0, n: count(/style="/g),
-      fix: 'use a component class from pcc-components.css' },
-    { key: 'background:var(--panel)',   max: 0,   n: count(/background:var\(--panel\)/g),
-      fix: 'this is the .mod chassis — use class="mod"' },
-    { key: 'border:1px solid var(--line)', max: 0, n: count(/border:1px solid var\(--line\)/g),
-      fix: 'this is the .mod / .rack edge — use the component' },
-    { key: 'background:var(--strip)',   max: 0,   n: count(/background:var\(--strip\)/g),
-      fix: 'this is the engraved header — use class="mod__strip"' },
-    { key: 'var(--fs-body)  [prose budget]', max: 0, n: count(/var\(--fs-body\)/g),
-      fix: 'sans prose is legal only in .lead — a readout is a value, a caption is .cap, a silkscreen is .mod__legend' },
-  ];
-
-  const fail = [], slack = [];
-  for (const r of CEIL) {
-    if (r.n > r.max) fail.push(`  ${r.key}: ${r.n} > ceiling ${r.max}  (+${r.n - r.max})\n      → ${r.fix}`);
-    else if (r.n < r.max) slack.push(`  ${r.key}: ${r.n} (ceiling ${r.max} — lower it)`);
-  }
-
-  // Hard rule, not a ratchet: a silkscreen legend is two short lines. Any longer and it is
-  // prose wearing a legend's clothes — which is exactly the habit the depth law removed.
-  for (const m of src.matchAll(/class="mod__legend"[^>]*>([\s\S]*?)<\/div>/g)) {
-    const text = m[1].replace(/<[^>]+>/g, '').replace(/&#\d+;/g, '.').trim();
-    if (text.length > 170) fail.push(`  .mod__legend is ${text.length} chars (max 170): "${text.slice(0, 60)}…"\n      → a legend states provenance in two short lines; move the rest into a .cap or drop it`);
-  }
-
-  // ORPHANED HANDLERS. Deleting a panel leaves its onX handlers wired to nothing — dead weight
-  // that still ships in the bundle and still looks live when you grep. Removing the PRECISION
-  // module orphaned eight in one go, which is exactly why this check exists. A ratchet, not a
-  // hard fail only because the debt is now zero: any new orphan fails the build outright.
-  const ctrl = readFileSync(resolve(web, 'js/app-controller.js'), 'utf8');
-  const declared = new Set([...ctrl.matchAll(/^\s{6}(on[A-Z]\w*)\s*:/gm)].map((m) => m[1]));
-  const orphans = [...declared].filter((k) => !src.includes('{{' + k + '}}')).sort();
-  const ORPHAN_MAX = 0;   // cleared 2026-07-22 — a handler with no binding is now a build failure
-  if (orphans.length > ORPHAN_MAX) {
-    fail.push(`  orphaned handlers: ${orphans.length} > ceiling ${ORPHAN_MAX}\n      ${orphans.join(', ')}` +
-      `\n      → a handler with no {{binding}} in index.html is dead: wire it or delete it`);
-  } else if (orphans.length < ORPHAN_MAX) {
-    slack.push(`  orphaned handlers: ${orphans.length} (ceiling ${ORPHAN_MAX} — lower it)`);
-  }
-
-  if (fail.length) {
-    console.error('\n[gate] DRIFT GATE FAILED — the composition regressed:\n' + fail.join('\n') +
-      '\n\n  pcc-components.css exists so these do not have to be retyped.' +
-      '\n  If a ceiling genuinely must rise, raise it deliberately and say why in the commit.\n');
-    process.exit(1);
-  }
-  console.log('[gate] drift gate OK' + (slack.length ? ' — ratchets can tighten:\n' + slack.join('\n') : ''));
+// The page is made of the kit's parts, and of nothing else.
+const wrong = faults(html, readFileSync(resolve(web, 'css/pcc-components.css'), 'utf8'), readFileSync(resolve(web, 'css/base.css'), 'utf8'));
+if (wrong.length) {
+  console.error('\n[kit] index.html does not hold to the kit:\n  ' + wrong.join('\n  ') + '\n');
+  process.exit(1);
 }
 // The style sheets, in the page's order. The fonts are beside index.html in docs/.
 html = html.replace(/<link rel="stylesheet" href="(css\/[\w-]+\.css)(?:\?v=\d+)?">/g, (_, file) => `<style>\n${readFileSync(resolve(web, file), 'utf8').replace(/\.\.\/fonts\//g, 'fonts/')}\n</style>`);

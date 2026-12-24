@@ -42,12 +42,20 @@ test('MONITOR: its button says if it is open, and closed it cannot be reached', 
     let focused = null; const focus = (what) => ({ focus: () => { focused = what; }, contains: (el) => el === what });
     app.els.monitorBtn = focus('button'); app.els.drawer = focus('drawer');
     assert.deepEqual([button().getAttribute('aria-expanded'), all(show(app), '.drawer').length], ['false', 0]);
-    app.rv().onToggleDrawer();
+    app.rv().onToggleDrawer(); await until(() => focused);
+    assert.equal(focused, 'drawer', 'it stands at the end of the page, so it takes the focus');
     assert.deepEqual([button().getAttribute('aria-expanded'), all(show(app), '.drawer').length], ['true', 1]);
-    assert.equal(one(show(app), '.drawer').getAttribute('id'), 'monitor');
+    assert.deepEqual(['id', 'tabindex'].map((a) => one(show(app), '.drawer').getAttribute(a)), ['monitor', '-1']);
     document.activeElement = 'drawer';
     app.onKey({ key: 'Escape', target: {}, preventDefault() {} });
     assert.deepEqual([app.state.drawerOpen, focused], [false, 'button'], 'Escape closes it, and the focus goes back to its button');
+    app.rv().onToggleDrawer(); await until(() => focused === 'drawer');
+    app.els.monitorBtn.offsetParent = null; app.els.statusBtn = focus('status');
+    all(one(show(app), '.drawer'), 'button').find((b) => name(b) === 'Close').fire('click');
+    assert.deepEqual([app.state.drawerOpen, focused], [false, 'status'], 'and so does Close; on a phone the button is in the status menu');
+    focused = null; app.rv().onToggleDrawer(); await until(() => focused); document.activeElement = 'elsewhere'; focused = null;
+    app.rv().onToggleDrawer();
+    assert.deepEqual([app.state.drawerOpen, focused], [false, null], 'a focus outside of it stays where it is');
 });
 
 test('the status menu: a button that opens and closes it, Escape, and a click beside it', async () => {

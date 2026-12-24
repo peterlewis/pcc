@@ -9,8 +9,8 @@
 //     reads it.
 //
 // Design:
-//   - Mirrors the repo's IndexedDB idiom (skytrailstore.js): EventTarget class, own DB, fire-and-forget
-//     writes, localStorage logging/retention toggles, cursor pruning.
+//   - An EventTarget with a database of its own. On or off, and for how long, stands in localStorage. Old rows go
+//     with a cursor.
 //   - Lines are written in chunks (one row per ~10 s of stream), not one row per line: 12 lines a
 //     second as single rows is a million rows a day.
 //   - FIRM RULE: only CONNECTED real data is ever persisted. This module never imports sim.js; lines
@@ -60,7 +60,7 @@ export class TelemetryLog extends EventTarget {
       .catch((err) => console.warn('TelemetryLog open failed:', err));
   }
 
-  // --- public toggles (persisted, like skytrailstore) ----------------------
+  // --- on or off, and for how long: kept for the next visit ---
   get enabled() { return this._enabled; }
   setEnabled(v) {
     this._enabled = !!v;
