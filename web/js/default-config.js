@@ -11,7 +11,7 @@
 // retemplate() lays any config.txt onto it: that file's settings, this file's layout and comments.
 //
 // Keys use the CURRENT firmware spellings (e.g. MODE_SOLAR, not the older MODE_SUNDIAL).
-import { POWER_ON, brightnessOf, meaning, readSettings } from './clock-settings.js?v=1';
+import { POWER_ON, brightnessOf, meaning, readSettings } from './clock-settings.js?v=2';
 
 export const DEFAULT_CONFIG = `# =============================================================================
 # Precision Clock Mk IV: config.txt
@@ -355,7 +355,7 @@ export function configToState(text = DEFAULT_CONFIG) {
   // The first mode of a group that is on.
   const first = (group) => { const f = MODE_FIELDS.find((x) => x.group === group && on(x)); return f && f.key; };
   const seconds = (k) => parseInt(val(k), 10) || 0;                       // 0 is never
-  const zone = val('zone_override') || '', bright = brightnessOf(val('brightness'));
+  const zone = is('zone_override'), bright = brightnessOf(val('brightness'));
   return {
     modesEnabled: Object.fromEntries(MODE_FIELDS.filter(on).map((f) => [f.key, true])),
     dateFormat: first('date') || 'iso8601',
@@ -365,9 +365,9 @@ export function configToState(text = DEFAULT_CONFIG) {
     colon: is('colon_mode'),
     astroDwell: meaning('page_ms', c.has('page_ms') ? val('page_ms') : val('astro_page_ms')),   // the old name of the key
     tol1: seconds('tolerance_time_1ms'), tol10: seconds('tolerance_time_10ms'), tol100: seconds('tolerance_time_100ms'),
-    utc: /^etc\/utc$/i.test(zone),
+    utc: zone === 'Etc/UTC',
     tzOverride: zone || 'auto',                                           // auto: from the position
-    text: c.has('text') ? val('text') : 'HELLO',
+    text: val('text'),
     countdownTo: c.has('countdown_to') ? is('countdown_to') : 0,
     // The brightness curve: light sensor in, display out, both 0 to 4095.
     dacCurve: [1, 2, 3, 4, 5].map((i) => { const [adc, dac] = is('bs' + i).split(',').map(Number); return { adc, dac }; }),

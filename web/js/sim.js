@@ -507,15 +507,7 @@ export function createSession(opts = {}) {
     },
     reboot() {
       S.rebooting = true;
-      log('tx', wrap('PMTX,REBOOT'));
-      setTimeout(() => { log('rx', wrap('PMTX,REBOOTING')); }, 220);
-      setTimeout(() => { S.rebooting = false; log('rx', wrap('PMTX,BOOT,MK4,CRC,9E41')); }, 2600);
-    },
-    send(cmd) {
-      const body = cmd.replace(/^\$/, '').replace(/\*[0-9A-Fa-f]{2}$/, '');
-      log('tx', wrap(body));
-      if (!S.connected) { setTimeout(() => log('rx', 'ERR: port closed. Command not delivered.', true), 160); return; }
-      setTimeout(() => log('rx', wrap('PMTX,ACK,' + body.split(',')[0])), 240 + rng() * 200);
+      setTimeout(() => { S.rebooting = false; }, 2600);
     },
     log,
     fit() { return fitQuad(S.pps.samples); },

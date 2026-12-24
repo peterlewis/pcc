@@ -3,7 +3,7 @@
 // Three things are kept apart: what the clock runs (its file, the choices of its own menu that stand, and
 // what this app has sent), what the file on its drive holds, and the text in the editor. SEND is the
 // difference to the first, SAVE the difference to the second. No page and no clock in here.
-import { changes, commandsFor, effective, isSetting, meaning, readSettings, running, setLines } from './clock-settings.js?v=1';
+import { changes, commandsFor, effective, isSetting, meaning, readSettings, running, setLines } from './clock-settings.js?v=2';
 
 // Shown for a moment, or asked for by the app itself: these come and go without being the clock's settings.
 const PASSING = /^(text|countdown_to|mode_(text|countdown|standby|satview|displaytest|vbat|ttff|firmware_crc|debug_\w+)|nmea|pps|brightness_report)$/;
@@ -47,6 +47,8 @@ export class SettingsEditor {
     /// The text differs from the file (or from where it started), be it by a comment.
     get edited() { return this.text !== (this._file ?? this._start); }
 
+    /// The settings that run: lower-case key -> { key, value }, or null when they are not known.
+    get runs() { return this._runs; }
     /// The settings that run (as far as they are known), as plain lines.
     get runningText() { return [...(this._runs || readSettings(running(this._start, this._menu))).values()].map((s) => `${s.key} = ${s.value}`).join('\n'); }
 
@@ -108,13 +110,13 @@ export class SettingsEditor {
 /// A value for the page. undefined: not known. null: no line sets the key.
 export function valueText(key, value) {
     if (value === undefined) return '?';
-    if (!value && /^(brightness|zone_override)$/i.test(key)) return 'AUTO';
+    if (/^(brightness|zone_override)$/i.test(key) && meaning(key, value) == null) return 'AUTO';
     return value == null ? 'DEFAULT' : value === '' ? '(EMPTY)' : value;
 }
 
-// The text with this value in force: as it is, when it says the same already.
+// The text with this value in force: as it is, when it says the same already. Automatic is no line.
 function lay(text, key, value) {
-    return Object.is(effective(readSettings(text), key), meaning(key, value)) ? text : setLines(text, [[key, value === '' ? null : value]]);
+    return Object.is(effective(readSettings(text), key), meaning(key, value)) ? text : setLines(text, [[key, value === '' || meaning(key, value) === null ? null : value]]);
 }
 
 function put(settings, key, value) {

@@ -17,7 +17,7 @@ const off = (keys) => Object.fromEntries(keys.map((k) => [k, 'off']));
 /// Every key a config.txt can set, with the value the clock has when no file sets it: the firmware's
 /// cfg_defaults, and what it resets on each load. null: no serial line brings the key back to that.
 export const POWER_ON = Object.freeze({
-    text: '', zone_override: null, zone2: '', countdown_to: '1970-01-01T00:00:01Z',
+    text: '', zone_override: 'auto', zone2: '', countdown_to: '1970-01-01T00:00:01Z',
     ...off(MODES), ...off(SWITCHES), page_ms: '0', fake_longitude: '0', fake_latitude: '0', nmea: 'on', cuckoo: 'off',
     seg_balance: 'off', colon_balance: 'off', colon_full_at: '2048', colon_floor: '20',
     tc_t0: '40', tc_engage_s: '2', tc_max_ppm: '100', tc_hse_b: 'nan', tc_hse_c: 'nan', tc_lse_a: 'nan', tc_lse_b: 'nan', tc_lse_c: 'nan',
@@ -64,7 +64,7 @@ export function meaning(key, value) {
         return x == null || y == null ? undefined : x + ',' + y;
     }
     switch (k) {
-        case 'zone_override': return v || undefined;                              // blank: automatic
+        case 'zone_override': return v.includes('/') ? v : v ? null : undefined;  // a name that is no zone (auto): the one of its position
         case 'brightness': return brightnessOf(v);
         case 'nmea': return /^(off|disabled|0|none)$/i.test(v) ? 'off' : /^rmc$/i.test(v) ? 'rmc' : 'all';
         case 'cuckoo': return /^trust$/i.test(v) ? 'trust' : 'off';
@@ -104,6 +104,13 @@ export function readSettings(text) {
     return out;
 }
 
+/// A text for the display in the letters that it has. The date board takes every byte from 0x80 up as a command (one of
+/// them starts its bootloader), so nothing but plain ASCII may reach it: accents go, quotes and dashes become plain.
+export function plainText(text) {
+    return String(text ?? '').normalize('NFKD').replace(/[\u2018\u2019\u2032]/g, "'").replace(/[\u201c\u201d\u2033]/g, '"')
+        .replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[^\x20-\x7e]/g, '');
+}
+
 const asSettings = (x) => (x instanceof Map ? x : readSettings(x));
 /// What a key means in these settings: its line, else the power-on value.
 export function effective(settings, key) {
@@ -128,7 +135,7 @@ export function changes(from, to) {
 export function commandsFor(list) {
     const settings = [], on = [], gone = [], needFile = [];
     for (const c of list) {
-        const k = c.key.toLowerCase(), own = OWN.get(k), v = c.to ?? (own ? own.value : null);
+        const k = c.key.toLowerCase(), own = OWN.get(k), v = k === 'text' ? plainText(c.to) : c.to ?? (own ? own.value : null);
         if (v == null || v.length > SERIAL_MAX || AT_POWER_ON.has(k)) { needFile.push(c.key); continue; }
         const line = (own ? own.key : c.key) + ' = ' + v;
         if (!k.startsWith('mode_')) settings.push(line);

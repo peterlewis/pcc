@@ -10,10 +10,11 @@ import { prepReview, drawReview, tAtX } from './review.js?v=3';
 import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=6';
 import { subSatellitePoint } from './satpass.js?v=2';
 import { parsePMSTAR, parsePMADEV } from './pmext.mjs?v=2';
-import { DEFAULT_CONFIG, configToState } from './default-config.js?v=10';
-import { readSettings, running, setLines } from './clock-settings.js?v=1';
-import { tolerances } from './clock-commands.js?v=1';
-import { SettingsEditor, valueText } from './settings-editor.js?v=2';
+import { DEFAULT_CONFIG, configToState } from './default-config.js?v=11';
+import { plainText, readSettings, running, setLines } from './clock-settings.js?v=2';
+import { SPECIAL, commandsForPatch, nextScroll, textLine, tolerances } from './clock-commands.js?v=2';
+import { ownZone, zoneAt } from './zones.js?v=1';
+import { SettingsEditor, valueText } from './settings-editor.js?v=3';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 
@@ -111,7 +112,7 @@ class Component extends DcLite {
     if (this.telemetryLog) this.telemetryLog.addEventListener('persist', () => this.setState({}));
     // Closing the tab is the normal way to leave — stamp the open session's disconnectAt so it
     // isn't orphaned (an un-stamped session never prunes and stretches the scrub timeline).
-    window.addEventListener('pagehide', () => { try { this.telemetryLog && this.telemetryLog.endSession(); } catch (e) {} });
+    window.addEventListener('pagehide', () => { try { this.endScroll(); } catch (e) {} try { this.telemetryLog && this.telemetryLog.endSession(); } catch (e) {} });
     this.hwConfig = this.loadHwConfig();   // editable board-furniture positions (calibration overlay)
     this.MM = { W: 264, H: 34.56, PIN: 6 }; // rendered board (mm): 12mm nubbin + 240mm digits + 12mm nubbin, symmetric; pins ±6mm about the seam
     this.globeRot = { lon: -0.0015, lat: 51.4779 };   // Royal Observatory Greenwich — matches the emulator's default observer
@@ -129,7 +130,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=101'), import('./charts.js?v=111'), import('./realdev.js?v=126'), import('./emu-driver.js?v=47'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=102'), import('./charts.js?v=111'), import('./realdev.js?v=126'), import('./emu-driver.js?v=48'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession({ preroll: 1560 });
@@ -174,9 +175,10 @@ class Component extends DcLite {
       const text = this.cfgEd.runningText;
       this.emuReady = ED.createEmuDriver({ config: text }).then((d) => {
         this.emu = d; this._emuLast = performance.now();
-        d.setLive(this.appMode() === 'connected');
+        const live = this.appMode() === 'connected';
+        d.setLive(live);
         d.setLocation(this.here.lat, this.here.lon, this.here.src);
-        if (this.cfgEd.runningText !== text) this.runSettings();
+        if (live || this.cfgEd.runningText !== text) this.runSettings(live);   // a clock has no place until its fix
       }).catch((e) => console.error('[pcc] emu init failed:', e));
       CH.loadLand().then((l) => { this.land = l; this.landTried = true; if (this.state.section === 'ground') this.drawChart(this.state.groundProj === 'flat' ? 'map' : 'globe'); });
       this.ready = true;
@@ -308,6 +310,7 @@ class Component extends DcLite {
     }
     if (name === 'hwJson') { el.value = JSON.stringify(this.hwConfig, null, 2); return; }
     if (name === 'cfgEditor') { el.value = this.cfgEd.text; return; }
+    if (name === 'tzSel' || name === 'mxSel') { this.fillLists(); return; }
     if (name === 'cfgFile') {
       el.addEventListener('change', async (e) => {
         const file = e.target.files && e.target.files[0];
@@ -363,31 +366,22 @@ class Component extends DcLite {
     try { return new Date().toLocaleTimeString('en-GB', { timeZoneName: 'short' }).split(' ').pop().slice(0, 10); }
     catch (e) { return 'UTC'; }
   }
-  marqueeWindow() {
-    const t = (this.state.text || '').toUpperCase();
-    if (t.length <= 10) return t;
-    const pad = t + '   ';
-    const off = (this.marqOff || 0) % pad.length;
-    return (pad + pad).slice(off, off + 10);
-  }
+  // The firmware shows a text without scrolling it, so the app sends a long one part by part, to the clock and to the
+  // emulator. These lines are in no log and not in the settings.
   marqueeTick() {
+    const s = this.state, now = Date.now();
+    if (s.mode !== 'text' || s.standby || s.diag !== 'off') return;
+    if (this._mq && now - this._mq < ({ slow: 520, std: 300, fast: 150 }[s.marqueeSpeed] || 300)) return;
+    const part = nextScroll(s.text, (this.marqOff || 0) + 1);
+    if (part == null) return;
+    this._mq = now; this.marqOff = (this.marqOff || 0) + 1;
+    if (this.emu) this.emu.configLine('text = ' + part);
+    if (this.appMode() === 'connected' && this.realdev) this.realdev.send('text = ' + part);
+  }
+  // A clock keeps the last line that it got. When the app goes, a text that scrolled is there from its start.
+  endScroll() {
     const s = this.state;
-    if (s.mode !== 'text' || s.standby || s.diag !== 'off' || (s.text || '').length <= 10) return;
-    const now = Date.now();
-    const sp = { slow: 520, std: 300, fast: 150 }[s.marqueeSpeed] || 300;
-    if (this._mq && now - this._mq < sp) return;
-    this._mq = now;
-    this.marqOff = (this.marqOff || 0) + 1;
-    const win = this.marqueeWindow();
-    this.allFaces((f) => f.setModeCtx({ text: win }));
-    // Emu-driven faces render from the firmware, not setModeCtx — so re-write the firmware's text
-    // buffer each tick to scroll the window on the emulator.
-    if (this.emu && this.emu.configLine) this.emu.configLine('text = ' + win);
-    // Scroll the PHYSICAL clock too. The Mk IV firmware shows text statically (no built-in scroll),
-    // so we drive the scroll app-side by pushing each window straight over serial. Sent unlogged
-    // (raw realdev.send, not devSend) — it's a high-frequency stream and would flood the monitor.
-    const S = this.session && this.session.S;
-    if (S && S.real && this.realdev) this.realdev.send('text = ' + win);
+    if (this.appMode() === 'connected' && s.mode === 'text' && !s.standby && s.diag === 'off' && nextScroll(s.text, 0) != null) this.command(textLine(s.text));
   }
   // Absolute ms → the "YYYY-MM-DDTHH:mm" local wall-clock string a datetime-local input wants
   // (and reads back the same way). One place so the input, the TARGET label and onSetCd agree.
@@ -406,7 +400,8 @@ class Component extends DcLite {
     if (s.diag === 'test') return { m: 'displaytest', ctx: {} };
     if (s.diag === 'vbat') return { m: 'vbat', ctx: { vbat: this.vbat || 4.032 } };
     if (s.diag === 'satview') return { m: 'satview', ctx: { gps: String(this.session ? this.session.S.fix.sats : '-') } };
-    if (s.mode === 'text') return { m: 'text', ctx: { text: this.marqueeWindow() } };
+    if (s.diag === 'ttff') return { m: 'ttff', ctx: {} };
+    if (s.mode === 'text') return { m: 'text', ctx: { text: s.text } };
     if (s.mode === 'countdown') return { m: 'countdown', ctx: { countdownTo: s.countdownTo || Date.now() + 7 * 864e5 } };
     // Astro date-row modes: date row = astro readout, time row = running clock (SATVIEW-style).
     if (s.astroFmt !== 'off') return { m: s.astroFmt, ctx: this.astroCtx() };
@@ -601,7 +596,7 @@ class Component extends DcLite {
   // sub-second digits DASHED (honest "no fix" — exactly what a real Mk IV shows before it locks),
   // decimal point off, colon steady (no PPS heartbeat to sync to). Same firmware-shaped frame the
   // emulator emits, so it flows through applyDeviceFrame unchanged — no fabricated precision.
-  paintStandby() { this.paintFaceAt(new Date()); }
+  paintStandby() { this.paintFaceAt(Date.now()); }
   // Start / stop SIMULATION: one switch for both sources of the simulated world, the emulator's virtual GPS (the
   // face) and the simulated session (satellites, charts). A clock and a simulation never run together: the clock wins.
   setSim(on) {
@@ -666,7 +661,7 @@ class Component extends DcLite {
       }
       const shown = this.paintReviewEmu();
       if (shown !== this._rvEmuShown) { this._rvEmuShown = shown; this.setState({}); }   // the rack reads it
-      if (!shown) this.paintFaceAt(new Date(((this._review && this._review.playT) || 0) * 1000));
+      if (!shown) this.paintFaceAt(((this._review && this._review.playT) || 0) * 1000);
       return;
     }
     // MENU OPEN → the firmware's menu display owns the face in every state (the physical menu works
@@ -687,7 +682,6 @@ class Component extends DcLite {
       const log = this.session.S.nmeaLog || [];
       if (!this._emuLive) {
         this.emu.setLive(true);
-        this.emu.applyConfig(this.cfgEd.runningText);         // power on, then let the real stream lock it
         this._emuLive = true;
         // Track fed sentences by OBJECT IDENTITY, not array index. S.nmeaLog is front-trimmed at 420
         // (realdev), so an absolute cursor silently stops matching once the cap is hit — that froze the
@@ -768,13 +762,13 @@ class Component extends DcLite {
       // defaults to heartbeat, so a global "changed?" gate would leave it flashing.
       if (f._emuColon !== colon) { f.setColonMode(colon); f._emuColon = colon; }
       if (f._emuBright !== bright) { f.setBrightness(bright); f._emuBright = bright; }
-      // Standby is a graceful crisp-group opacity fade; re-assert per face so a dc-lite-recreated
-      // face (opacity reset to 1) blanks again — same reason colon/brightness are tracked per face.
-      if (f._emuStandby !== this.state.standby) { if (f.setStandby) f.setStandby(this.state.standby); f._emuStandby = this.state.standby; }
+      this.blankFace(f);
       f.applyDeviceFrame(frame);
     }
     if (emu === this.emu) this.driveCuckoo(frame);
   }
+  // BLANK is a fade of the on-screen face. Asked for each face, because one that dc-lite builds again starts lit.
+  blankFace(f) { if (f._emuStandby !== this.state.standby) { if (f.setStandby) f.setStandby(this.state.standby); f._emuStandby = this.state.standby; } }
 
   // FIRMWARE cuckoo animations (the clock4 `cuckoo` branch): when the engine's dither interleave
   // is running, render its per-segment levels on the time face through the same setSegField
@@ -810,25 +804,52 @@ class Component extends DcLite {
   }
 
 
+  // ---------- what the controls send (rules: clock-commands.js) ----------
+  // The clock reports neither its settings nor its buttons, so the app follows what it sent.
   set2(patch) {
-    // Picking a date format / weekday is mutually exclusive with an astro date-row mode —
-    // clear astro so the chosen format actually shows (astro wins in effectiveMode otherwise).
-    if (('dateFormat' in patch || 'weekdayFmt' in patch) && !('astroFmt' in patch)) patch = { ...patch, astroFmt: 'off' };
-    const clock = !!(this.session && this.session.S.real);
-    if ('utc' in patch) patch = { ...patch, tzOverride: patch.utc ? 'Etc/UTC' : clock ? this.ownZone() : 'auto' };
+    const st = this.state, lines = commandsForPatch(patch, { ...st, runs: this.cfgEd.runs,
+      display: (this.modeDef(patch.currentMode || st.currentMode) || { mode: 'MODE_ISO8601_STD' }).mode });
     this.setState(patch, () => this.syncFaces());
-    for (const line of this.devCmdsFor(patch)) this.command(line);
-    // Over serial a zone can only be replaced. The emulator can go back to the zone of the place.
-    if (patch.utc === false && !clock) { this.settingSent('zone_override = '); if (this.emu) this.emu.loadConfig(this.cfgEd.runningText); }
+    for (const line of lines) this.command(line);
   }
-  ownZone() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Etc/UTC'; } catch (e) { return 'Etc/UTC'; } }
-  // What a control sends: to the clock when there is one, to the emulator that draws the clock, and into the text
-  // on DEVICE > CONFIG. MODE_STANDBY is a fade of the on-screen face, so the emulator goes on behind it.
-  command(line) {
-    const S = this.session && this.session.S;
+  // Every line goes this way: into the text on DEVICE > CONFIG, to the emulator that draws the clock, and to the clock
+  // when there is one. BLANK is a fade of the on-screen face, so the emulator goes on behind it, and a restart is not
+  // for it (runSettings). A line that the user typed goes out as it is. A display mode that this clock's firmware
+  // does not have stays on the emulator.
+  command(line, typed) {
+    const S = this.session && this.session.S, real = !!(S && S.real && this.realdev), mode = line.split(/[\s=]/, 1)[0];
+    if (this.emu && !/^(mode_standby|reboot|factory_reset)\b/i.test(line)) this.emu.configLine(line);
+    if (!typed && real && !this.deviceSupportsMode(mode)) {
+      this.session.log('tx', `${mode} not sent. This firmware does not have it.`);
+      return;
+    }
     this.settingSent(line);
-    if (this.emu && !/^MODE_STANDBY\b/.test(line)) this.emu.configLine(line);
-    if (S && S.real && this.realdev) { this.realdev.send(line); if (this.session.log) this.session.log('tx', line); }
+    if (real) this.realdev.send(line);
+    if (S && S.connected) this.session.log('tx', line);
+  }
+  // UTC and LOCAL on FACE, and the list on ADVANCED. `auto` is the zone of the place: it is no zone, and with such a
+  // name every firmware looks its own up from its position again. (An empty one it passes over.)
+  setZone(zone) {
+    this.setState({ tzOverride: zone, utc: zone === 'Etc/UTC' }, () => { this.fillLists(); this.syncFaces(); });
+    this.command('zone_override = ' + zone);
+  }
+  // The zone that the face shows: its name, seconds from UTC, and whether it is summer time there.
+  zoneNow(at = Date.now()) {
+    const tz = this.emu ? this.emu.tz() : { zone: this.state.utc ? 'Etc/UTC' : ownZone(), offsetSec: 0 };
+    return { name: tz.zone, ...(zoneAt(tz.zone, at) || { offset: tz.offsetSec, summer: false }) };
+  }
+  // The two lists on ADVANCED. What is set is always one of the choices.
+  fillLists() {
+    const { tzSel, mxSel } = this.els, { tzOverride, matrixFreq } = this.state;
+    const fill = (el, list, now, label) => {
+      if (!el) return;
+      if (!list.some(([v]) => v === now)) list.unshift([now, label(now)]);
+      el.replaceChildren(...list.map(([v, name]) => new Option(name, v)));
+      el.value = now;
+    };
+    const zones = this.emu ? this.emu.zones().filter((z) => z !== 'Etc/UTC') : [], kHz = (v) => (v ? v / 1000 + ' kHz' : 'NOT SET');
+    fill(tzSel, [['auto', 'AUTO (GPS)'], ['Etc/UTC', 'UTC'], ...zones.map((z) => [z, z])], tzOverride, (z) => (zones.length ? z + ' (UNKNOWN)' : z));
+    fill(mxSel, [8, 10, 12, 16, 20, 25, 32, 40, 50, 64, 80, 100].map((k) => [String(k * 1000), k + ' kHz']), matrixFreq, kHz);
   }
 
   // ---------- config.txt (settings-editor.js) ----------
@@ -872,14 +893,15 @@ class Component extends DcLite {
   }
   showSettings() {
     const p = configToState(this.cfgEd.runningText), st = this.state, now = this.emu && this.emu.state().mode;
-    const shows = (mode, key) => st.mode === mode && (!this.emu || now === this.emu.modeId(key));
-    if (shows('text', 'MODE_TEXT')) delete p.text;
-    else if (shows('countdown', 'MODE_COUNTDOWN')) delete p.countdownTo;
-    else p.mode = 'time';                              // a file that switches its mode off ends it on the clock too
+    const shows = (mode) => st.mode === mode && (!this.emu || now === this.emu.modeId(SPECIAL[mode].mode));
+    const text = shows('text'), countdown = shows('countdown');
+    if (!text && !countdown) p.mode = 'time';          // a file that switches its mode off ends it on the clock too
+    if (text || !p.text) delete p.text;                // what the user typed stays, for the next SEND
+    if (countdown || !p.countdownTo) delete p.countdownTo;
     if (p.brightLock) p.brightSrc = 'config';
     p.currentMode = this.fwModeKey(now) || Object.keys(p.modesEnabled)[0];
     p.deviceCurve = this.cfgEd.from === 'clock' ? p.dacCurve.map((q) => ({ ...q })) : null;
-    this.setState(p, () => this.syncFaces());
+    this.setState(p, () => { this.fillLists(); this.syncFaces(); });
     this.drawChart('dacCurve');
   }
   // SEND (a clock) and APPLY (the emulator).
@@ -951,101 +973,20 @@ class Component extends DcLite {
     };
   }
 
-  // ---------- device fidelity: mirror a control onto the connected Mk IV ----------
-  // The on-screen face already reflects a control change locally (set2 → setState).
-  // When a REAL device is attached we ALSO translate the change into the firmware's
-  // `key = value` config protocol and send it over serial, so the physical clock
-  // tracks the UI. This is command-authoritative: the firmware never reports its
-  // state or its physical button presses (verified over serial), so we mirror by
-  // reproducing what we commanded, not by reading the device back.
-  devSend(cmd) {
-    const S = this.session && this.session.S;
-    this.settingSent(cmd);
-    if (S && S.real && this.realdev) {
-      this.realdev.send(cmd);
-      if (this.session.log) this.session.log('tx', cmd);
-    } else if (this.session) {
-      this.session.send(cmd); // simulator: logs + fakes an ACK
-    }
-  }
-
-  // To the clock when there is one. The text on DEVICE > CONFIG follows in any case.
-  toClock(line) { const S = this.session && this.session.S; if (S && S.real && this.realdev) this.devSend(line); else this.settingSent(line); }
-
-  // Map an emulator state patch to the firmware config commands that reproduce it.
-  // Sending `MODE_X = enabled` both enables that mode AND jumps to it (requestMode).
-  devCmdsFor(patch) {
-    const c = [];
-    const DATE = { iso8601: 'MODE_ISO8601_STD', ordinal: 'MODE_ISO_ORDINAL', isoweek: 'MODE_ISO_WEEK', unix: 'MODE_UNIX', julian: 'MODE_JULIAN_DATE', mjd: 'MODE_MODIFIED_JD' };
-    const WD = { weekday: 'MODE_WEEKDAY', wdy_mm_dd: 'MODE_WDY_MM_DD', weekda_dd: 'MODE_WEEKDA_DD' };
-    const DIAG = { test: 'MODE_DISPLAYTEST', vbat: 'MODE_VBAT', satview: 'MODE_SATVIEW' };
-    const ASTRO = { sun: 'MODE_SUN', sun_azel: 'MODE_SUN_AZEL', moon: 'MODE_MOON', grid: 'MODE_GRID', latlon: 'MODE_LATLON' };
-    if (patch.dateFormat && DATE[patch.dateFormat]) c.push(DATE[patch.dateFormat] + ' = enabled');
-    if (patch.weekdayFmt && WD[patch.weekdayFmt]) c.push(WD[patch.weekdayFmt] + ' = enabled');
-    if (patch.timeRow === 'offset') c.push('MODE_SHOW_OFFSET = enabled');
-    else if (patch.timeRow === 'tz') c.push('MODE_SHOW_TZ_NAME = enabled');
-    if (patch.mode === 'text') c.push('MODE_TEXT = enabled');
-    else if (patch.mode === 'countdown') c.push('MODE_COUNTDOWN = enabled');
-    // Turning ON an astro date-row mode jumps the device straight to it (set_mode_enabled).
-    else if (patch.astroFmt && ASTRO[patch.astroFmt]) c.push(ASTRO[patch.astroFmt] + ' = enabled');
-    // Leaving text/countdown/astro for the clock: there's no "date mode" key — you re-assert the
-    // active date mode, which jumps the device out of text (via requestMode). Without this,
-    // CLEAR/MODES left the device stuck in MODE_TEXT; an accompanying empty `text =` then
-    // rendered as a lone dash. (Skip when the patch already carries a dateFormat — that
-    // branch above emits the command — to avoid sending it twice.)
-    else if (patch.mode === 'time' && !patch.dateFormat) c.push((DATE[this.state.dateFormat] || 'MODE_ISO8601_STD') + ' = enabled');
-    // Firmware renamed astro_page_ms -> page_ms (it paces ALL paged read-outs incl. MODE_TEMPCOMP).
-    // Send both: current firmware honours page_ms, older builds honour astro_page_ms, each ignores
-    // the key it doesn't know. Without this the dwell control was silently dead post-rename.
-    if (patch.astroDwell != null) { c.push('page_ms = ' + patch.astroDwell); c.push('astro_page_ms = ' + patch.astroDwell); }
-    if (patch.colon) c.push('colon_mode = ' + patch.colon);
-    // Empty text is never sent: blanking happens by switching to date mode (above), and an
-    // empty `text =` in TEXT mode is exactly what draws the stray dash on the device.
-    if ('text' in patch && patch.text != null && patch.text !== '') c.push('text = ' + patch.text);
-    // The countdown TARGET (firmware key `countdown_to`, ISO `YYYY-MM-DDThh:mm:ssZ` UTC via mktime).
-    // Was never emitted, so COUNTDOWN switched mode but never got a target — on emu OR device.
-    if (patch.countdownTo != null && patch.countdownTo > 0)
-      c.push('countdown_to = ' + new Date(patch.countdownTo).toISOString().replace(/\.\d{3}Z$/, 'Z'));
-    if (patch.standby === true) c.push('MODE_STANDBY = enabled');
-    else if (patch.standby === false) {
-      // Wake: re-send the active display mode so the device leaves standby (there is no
-      // "exit standby" key — enabling a mode jumps to it via requestMode).
-      const s = this.state;
-      const wake = s.mode === 'text' ? 'MODE_TEXT' : s.mode === 'countdown' ? 'MODE_COUNTDOWN' : DATE[s.dateFormat];
-      if (wake) c.push(wake + ' = enabled');
-    }
-    if (patch.diag && DIAG[patch.diag]) c.push(DIAG[patch.diag] + ' = enabled');
-    if ('utc' in patch) {
-      // The firmware ignores an empty zone_override, so nothing brings a clock back to the zone of its place over
-      // serial. For LOCAL it gets the zone of this computer.
-      if (patch.utc) c.push('zone_override = Etc/UTC');
-      else if (this.session && this.session.S.real) c.push('zone_override = ' + this.ownZone());
-    }
-    return c;
-  }
-
-  // Brightness is a continuous slider — debounce the serial write so dragging it
-  // doesn't flood the link; the local face updates every frame regardless.
+  // ---------- brightness ----------
+  // The slider sends when it rests for a moment. The on-screen face follows at once.
   devBright(b) {
     clearTimeout(this._brTimer);
-    this._brTimer = setTimeout(() => this.toClock('brightness = ' + b.toFixed(3)), 200);
+    this._brTimer = setTimeout(() => { this.command('brightness = ' + b.toFixed(3)); this.drawChart('dacCurve'); }, 200);
   }
-
-  // LOCK = the firmware's manual override (config.brightness_override) holds the rail; UNLOCK hands
-  // it back to the phototransistor. `brightness = ` with an empty value parses to -1, which is the
-  // firmware's own "restore AUTO" — so unlocking takes effect immediately and needs no reboot. Any
-  // debounced slider write is cancelled first, or it would land after the release and re-pin the rail.
+  // LOCK: the clock keeps the brightness of the slider. Without it the light sensor decides (an empty value).
   toggleBrightLock() {
     const on = !this.state.brightLock;
+    clearTimeout(this._brTimer);
     this.setState({ brightLock: on, brightSrc: 'slider' });
-    if (on) this.devBright(this.state.brightness);
-    else { clearTimeout(this._brTimer); this.toClock('brightness = '); }
-    this.emuBright(on ? this.state.brightness : -1);
+    this.command('brightness = ' + (on ? this.state.brightness.toFixed(3) : ''));
     this.drawChart('dacCurve');
   }
-  // The same override on the emulator. -1 restores AUTO there too, so the curve's operating point
-  // reappears the moment the lock comes off.
-  emuBright(v) { if (this.emu && this.emu.setBrightnessOverride) this.emu.setBrightnessOverride(v); }
 
   // ---------- entry fold ----------
   layoutEntry() {
@@ -2149,9 +2090,9 @@ class Component extends DcLite {
   // Firmware brightness-curve keys. PLAIN human DAC value — the firmware stores 4095−value
   // internally (invert=1); do NOT pre-invert here (survey must-do #1).
   dacCommands() { return this.state.dacCurve.map((p, i) => `BS${i + 1} = ${p.adc},${p.dac}`); }
-  applyDacCurve() { for (const cmd of this.dacCommands()) this.devSend(cmd); }
+  applyDacCurve() { for (const line of this.dacCommands()) this.command(line); this.drawChart('dacCurve'); }
   // One stop, not five — the macOS pane's per-row Send. Same transport, same RAM-only lifetime.
-  sendDacPoint(i) { const p = this.state.dacCurve[i]; if (p) this.devSend(`BS${i + 1} = ${p.adc},${p.dac}`); }
+  sendDacPoint(i) { const line = this.dacCommands()[i]; if (line) this.command(line); }
   // Back to what the clock's own config.txt said. Inert until a drive has actually been read —
   // there is no read-back over serial, so an unread device has told us nothing to revert to.
   revertDacCurve() {
@@ -2182,12 +2123,22 @@ class Component extends DcLite {
   }
 
   // ---------- REST data sources ----------
+  dsValues = new Map();                                // id -> { value, error, at, sent: the last value on the display }
+  _textFrom = null;                                    // the source whose value is the text on the display. null: the user's own
+  // AUTO of an earlier visit sends nothing to a clock. There it counts from the moment that it is switched on until DISCONNECT.
+  _dsAuto = new Set();
+  dsAuto(src) { return this.appMode() === 'connected' ? this._dsAuto.has(src.id) : !!src.autoPush; }
+  toggleDsAuto(src) {
+    const on = !this.dsAuto(src);
+    if (on) this._dsAuto.add(src.id); else this._dsAuto.delete(src.id);
+    this.setState({ dataSources: this.state.dataSources.map((s) => (s.id === src.id ? { ...s, autoPush: on } : s)) }, () => this.saveDataSources());
+    if (on) this.pushDataSource(src);
+  }
   saveDataSources() { try { localStorage.setItem('pccweb.dataSources', JSON.stringify(this.state.dataSources)); } catch (e) {} }
   startDataSources() {
     if (!this.dsTimers) this.dsTimers = new Map();
     for (const t of this.dsTimers.values()) clearInterval(t);
     this.dsTimers.clear();
-    if (!this.dsValues) this.dsValues = new Map();
     for (const src of this.state.dataSources) {
       if (!src.enabled) continue;
       this.pollDataSource(src);
@@ -2195,20 +2146,28 @@ class Component extends DcLite {
     }
   }
   async pollDataSource(src) {
-    const r = await DS.fetchValue(src);
-    if (!this.dsValues) this.dsValues = new Map();
-    this.dsValues.set(src.id, { value: r.ok ? r.value : null, error: r.ok ? null : r.error, at: Date.now() });
+    const r = await DS.fetchValue(src), now = this.state.dataSources.find((s) => s.id === src.id);
+    if (!now) return;                                  // deleted while it waited
+    const { sent } = this.dsValues.get(src.id) || {}, value = r.ok ? String(r.value) : null;
+    this.dsValues.set(src.id, { value, error: r.ok ? null : r.error, at: Date.now(), sent });
     this.setState({});
-    if (r.ok && src.autoPush) this.pushDataSource(src);
+    if (r.ok && value !== sent && this.dsAuto(now)) this.pushDataSource(now, true);
   }
-  // Cooperative push: only take the date row when it's idle (time or already text, no diag) so
-  // a running Countdown / diagnostic / the user's own Text isn't stomped — mirrors macOS sendToDisplay.
-  pushDataSource(src) {
-    const v = this.dsValues && this.dsValues.get(src.id);
-    if (!v || v.value == null) return;
-    const s = this.state;
-    if (s.diag !== 'off' || (s.mode !== 'time' && s.mode !== 'text')) return;
-    this.marqOff = 0; this.set2({ mode: 'text', text: String(v.value), standby: false, diag: 'off' });
+  // PUSH is a request. AUTO leaves a countdown, a test, BLANK and the user's own text alone.
+  pushDataSource(src, auto) {
+    const v = this.dsValues.get(src.id), s = this.state;
+    if (!v || v.value == null || this.appMode() === 'standby') return;
+    if (auto && (s.standby || s.diag !== 'off' || s.mode === 'countdown' || (s.mode === 'text' && !this._textFrom))) return;
+    v.sent = v.value;
+    this.showText(v.value, src.id);
+  }
+  // Put a text on the display. The answer is the text as the display has it, or '' when there is nothing to show.
+  showText(text, from = null) {
+    const t = plainText(text).trimEnd();
+    if (!t.trim()) return '';
+    this._textFrom = from; this.marqOff = 0;
+    this.set2({ mode: 'text', text: t, standby: false, diag: 'off' });
+    return t;
   }
   addDataSource() {
     const g = (k) => this.els[k] ? this.els[k].value.trim() : '';
@@ -2224,7 +2183,7 @@ class Component extends DcLite {
     for (const k of ['dsName', 'dsUrl', 'dsPath', 'dsFormat']) if (this.els[k]) this.els[k].value = '';
   }
   deleteDataSource(id) {
-    if (this.dsValues) this.dsValues.delete(id);
+    this.dsValues.delete(id);
     this.setState({ dataSources: this.state.dataSources.filter((s) => s.id !== id) }, () => { this.saveDataSources(); this.startDataSources(); });
   }
   mutateDataSource(id, fn) {
@@ -2358,10 +2317,10 @@ class Component extends DcLite {
   }
 
   sendCmd() {
-    const el = this.els.cmd;
-    if (!el || !el.value.trim() || !this.session) return;
-    this.devSend(el.value.trim()); // real device when attached, else simulator
-    el.value = '';
+    const el = this.els.cmd, line = el ? el.value.trim() : '';
+    if (!line || !this.session) return;
+    if (this.appMode() === 'standby') this.session.log('tx', 'NOT SENT. NO CLOCK.', true);
+    else { this.command(line, true); this.showSettings(); el.value = ''; }
     this.setState({});
     requestAnimationFrame(() => this.scrollLog(true));
   }
@@ -2484,7 +2443,7 @@ class Component extends DcLite {
   setScen(s) {
     if (!this.session || !this.session.S.connected) return;
     this.session.setScenario(s);
-    this.set2({ scenario: s });
+    this.setState({ scenario: s }, () => this.syncFaces());
   }
   dl(name, mime, str) {
     const a = document.createElement('a');
@@ -2570,7 +2529,6 @@ class Component extends DcLite {
   }
   modeDef(key) { return this.MODE_DEFS.find((d) => d.key === key); }
   enabledModeKeys() { return this.MODE_DEFS.map((d) => d.key).filter((k) => this.state.modesEnabled[k]); }
-  // Push a mode enable/disable to BOTH the emulator (its own parser) and a connected clock (serial).
   // Does the CONNECTED device's firmware support this mode? Emulator (always the rollup) and an
   // unknown/unread device → assume yes; a device whose config.txt was read → only if it listed the key.
   // Known config-key aliases across firmware revisions — the SAME feature has been spelled two
@@ -2585,47 +2543,29 @@ class Component extends DcLite {
     const a = this.MODE_ALIASES[modeConst];
     return !!(a && a.some((k) => this._devCaps.has(k)));
   }
+  // The display modes only: a file does not need a line for a test or a text.
   deviceSupportsMode(modeConst) {
-    const S = this.session && this.session.S;
-    if (!(S && S.real) || !this._devCaps) return true;
-    return this._devCapListed(modeConst);
+    return this.appMode() !== 'connected' || !this._devCaps || !this.MODE_DEFS.some((d) => d.mode === modeConst) || this._devCapListed(modeConst);
   }
-  pushMode(modeConst, on) {
-    const line = modeConst + (on ? ' = enabled' : ' = disabled');
-    if (this.emu && this.emu.configLine) this.emu.configLine(line);   // the emulator is always the full rollup
-    // Don't send a mode a stock clock can't honour (it would silently no-op and diverge the UI).
-    if (this.deviceSupportsMode(modeConst)) this.devSend(line);
-    else if (this.session && this.session.log) this.session.log('tx', '(skipped ' + modeConst + ' — device firmware lacks it)');
-  }
-  // Toggle a display mode in the enabled set. Enabling makes it current (jumps to it), exactly like
-  // the firmware; disabling the active one falls back to the first mode still enabled.
+  // Show one of the display modes: it goes on, and a text, a countdown, a test or BLANK ends.
+  showMode(key, more = {}) { this.set2({ ...more, currentMode: key, mode: 'time', standby: false, diag: 'off' }); }
   toggleMode(key) {
-    const def = this.modeDef(key); if (!def) return;
-    const on = !this.state.modesEnabled[key];
-    // Refuse to disable the last enabled mode — the firmware always shows SOMETHING, and leaving
-    // modes_enabled[] empty desyncs the UI (which would claim 'iso8601') from a blank/stuck face.
-    if (!on && this.MODE_DEFS.map((d) => d.key).filter((k) => this.state.modesEnabled[k]).length <= 1) return;
-    const modesEnabled = { ...this.state.modesEnabled, [key]: on };
-    const patch = { modesEnabled };
-    if (on) patch.currentMode = key;
-    else if (this.state.currentMode === key) {
-      const rest = this.MODE_DEFS.map((d) => d.key).filter((k) => modesEnabled[k]);
-      patch.currentMode = rest[0];
-      this.pushMode(this.modeDef(rest[0]).mode, true);   // re-assert so something stays on the face
-    }
-    this.setState(patch);
-    this.pushMode(def.mode, on);
+    const def = this.modeDef(key), st = this.state; if (!def) return;
+    const on = !st.modesEnabled[key], modesEnabled = { ...st.modesEnabled, [key]: on };
+    if (on) { this.showMode(key, { modesEnabled }); return; }
+    const left = this.MODE_DEFS.map((d) => d.key).filter((k) => modesEnabled[k]);
+    if (!left.length) return;                          // the clock always shows something, so the last one stays on
+    if (st.currentMode !== key) this.setState({ modesEnabled });
+    else if (st.mode === 'time' && st.diag === 'off' && !st.standby) this.showMode(left[0], { modesEnabled });
+    else this.setState({ modesEnabled, currentMode: left[0] });
+    this.command(def.mode + ' = disabled');
   }
-  // Cycle the enabled set forward/back — what the physical buttons do. Re-asserts the target's
-  // enable so the emulator AND a connected clock jump to it, keeping the "current" marker in sync.
+  // The next one or the one before, as the clock's own buttons do.
   cycleMode(dir) {
     const on = this.enabledModeKeys();
     if (on.length < 2) return;
-    let i = on.indexOf(this.state.currentMode); if (i < 0) i = 0;
-    i = (i + (dir < 0 ? -1 : 1) + on.length) % on.length;
-    const key = on[i];
-    this.setState({ currentMode: key });
-    this.pushMode(this.modeDef(key).mode, true);
+    const i = Math.max(0, on.indexOf(this.state.currentMode));
+    this.showMode(on[(i + (dir < 0 ? -1 : 1) + on.length) % on.length]);
   }
   // firmware displayMode int → MODE_DEFS key, built once from the emulator's own enum so the
   // face label always names the mode the firmware is actually showing (no hardcoded enum ints).
@@ -2700,20 +2640,15 @@ class Component extends DcLite {
       this.repaintFace();
       return;
     }
-    if (this.emu) {
-      // The emulator IS the firmware: let ITS cursor be the single source of truth. Step it (in
-      // firmware-enum order, exactly like the hardware), then derive the label from the resulting
-      // mode — instead of also advancing an independent app-order cursor that desynced the caption
-      // from the segments (the two enabled-sets and orderings differed).
-      back ? this.emu.button2() : this.emu.button1();
-      const key = this.fwModeKey(this.emu.state().mode);
-      if (key) {
-        this.setState({ currentMode: key });
-        // Mirror to a connected clock so its face follows too (the emulator drives the picture).
-        if (this.session && this.session.S && this.session.S.real) this.devSend(this.modeDef(key).mode + ' = enabled');
-      }
-    } else {
-      this.cycleMode(back ? -1 : 1);
+    if (!this.emu) { this.cycleMode(back ? -1 : 1); return; }
+    // The emulator steps in the firmware's own order, over a text or a test of the clock's own too, and the app and
+    // the clock follow it.
+    back ? this.emu.button2() : this.emu.button1();
+    const now = this.emu.state().mode, key = this.fwModeKey(now), kind = Object.keys(SPECIAL).find((k) => this.emu.modeId(SPECIAL[k].mode) === now);
+    if (key) this.showMode(key);
+    else if (kind) {
+      this.setState({ standby: kind === 'blank', ...(kind === 'text' || kind === 'countdown' ? { mode: kind, diag: 'off' } : kind === 'blank' ? {} : { diag: kind }) });
+      this.command(SPECIAL[kind].mode + ' = enabled');
     }
   }
 
@@ -2963,7 +2898,7 @@ class Component extends DcLite {
         : 'NO CLOCK CONNECTION FROM THIS PAGE',
       localBandMsg: st.localBand === 'detected' ? 'LOCAL APP ADDS THE ARCHIVE AND CLOCK DRIVE.'
         : st.localBand === 'blocked' ? 'IF pccd RUNS HERE, USE THE LOCAL APP.'
-        : 'NO WEB SERIAL. NO pccd. INSTALL pccd: DEVICE › CONNECT.',
+        : 'NO WEB SERIAL. NO pccd. INSTALL pccd: DEVICE › CONNECTION.',
       // config.txt nag: a real clock is connected and its config.txt is not read, so the face runs on app
       // defaults. Waits 5 s after connect so a pccd 0.8 auto-read lands first. Offers the fix that applies.
       ...(() => {
@@ -2988,7 +2923,7 @@ class Component extends DcLite {
       ssScenAcq: this.seg(st.scenario === 'acquiring', false),
       ssScenNone: this.seg(st.scenario === 'nofix', false),
       onScenLock: () => this.setScen('locked'), onScenAcq: () => this.setScen('acquiring'), onScenNone: () => this.setScen('nofix'),
-      scenDisabled: !(S && S.connected) || !!(S && S.real), // can't force a real receiver's fix state
+      scenDisabled: !(S && S.connected),
     };
     // Four-room rail (the redesign IA). Each room row: active bg/text + LED left-edge + a
     // live status dot on the right that gives an at-a-glance health readout per room.
@@ -3034,12 +2969,17 @@ class Component extends DcLite {
     return out;
   }
 
-  // Accessory tier (Move 5): fold/unfold a secondary FACE-room panel; persist open state per session.
-  toggleAccessory(key) {
-    const m = { ...(this.state.accessoryOpen || {}) };
-    m[key] = !m[key];
-    this.setState({ accessoryOpen: m });
-    try { localStorage.setItem('pccweb.accOpen', JSON.stringify(m)); } catch (e) {}
+  // The panels below the face. They stay open or closed for the next visit.
+  toggleAccessory(key, then) {
+    const open = { ...(this.state.accessoryOpen || {}) };
+    open[key] = !open[key];
+    this.setState({ accessoryOpen: open }, then);
+    try { localStorage.setItem('pccweb.accOpen', JSON.stringify(open)); } catch (e) {}
+  }
+  // Open one, with the cursor in its field.
+  askFor(key, field) {
+    const focus = () => { const el = this.els[field]; if (el && el.focus) el.focus(); };
+    if ((this.state.accessoryOpen || {})[key]) focus(); else this.toggleAccessory(key, focus);
   }
 
   // ---- THE RACK (Law 1) -----------------------------------------------------------------------
@@ -3066,22 +3006,9 @@ class Component extends DcLite {
     const uUs = pr && Number.isFinite(pr.uUs) ? pr.uUs : null;
 
     // 4 · ZONE — the offset is the value; the IANA name and whether DST is in force qualify it.
-    let zoneV = 'UTC', zoneS = 'COORDINATED UNIVERSAL';
-    if (!st.utc) {
-      const d = new Date(), off = -d.getTimezoneOffset();
-      const sgn = off < 0 ? '−' : '+', a = Math.abs(off);
-      zoneV = 'UTC' + sgn + String((a / 60) | 0).padStart(2, '0') + (a % 60 ? ':' + String(a % 60).padStart(2, '0') : '');
-      let zn = '';
-      try { zn = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
-      // DST tell: compare against January in the same zone (southern hemisphere handled by the max()).
-      let dst = false;
-      try {
-        const jan = new Date(d.getFullYear(), 0, 1).getTimezoneOffset();
-        const jul = new Date(d.getFullYear(), 6, 1).getTimezoneOffset();
-        dst = d.getTimezoneOffset() < Math.max(jan, jul);
-      } catch (e) {}
-      zoneS = (zn.toUpperCase() || this.tzName().toUpperCase()) + (dst ? ' · DST' : '');
-    }
+    const zone = this.zoneNow(), east = Math.abs(zone.offset) / 60, utc = /^(etc\/)?utc$/i.test(zone.name);
+    const zoneV = 'UTC' + (utc ? '' : (zone.offset < 0 ? '−' : '+') + String((east / 60) | 0).padStart(2, '0') + (east % 60 ? ':' + String(east % 60).padStart(2, '0') : ''));
+    const zoneS = utc ? 'COORDINATED UNIVERSAL' : zone.name.toUpperCase() + (zone.summer ? ' · DST' : '');
 
     // 5 · GRID — Maidenhead from the observer the astronomy actually uses, with its provenance.
     let gridV = dash, gridS = 'NO POSITION', gridSt = 'absent';
@@ -3174,7 +3101,7 @@ class Component extends DcLite {
     return {
       // Accessory tier (Move 5) — disclosure toggles + live glance summaries for the folded panels.
       accTogText: () => this.toggleAccessory('text'), accOpenText: acc.text ? 'true' : 'false', accChevText: acc.text ? '▾' : '▸',
-      accStatText: st.text ? ('“' + String(st.text).slice(0, 16) + '” · ' + String(st.marqueeSpeed || 'std').toUpperCase()) : 'NO TEXT',
+      accStatText: st.text ? ('“' + (st.text.length > 16 ? st.text.slice(0, 15) + '…' : st.text) + '” · ' + String(st.marqueeSpeed || 'std').toUpperCase()) : 'NO TEXT',
       accTogCd: () => this.toggleAccessory('countdown'), accOpenCd: acc.countdown ? 'true' : 'false', accChevCd: acc.countdown ? '▾' : '▸',
       accStatCd: st.countdownTo > 0 ? (new Date(st.countdownTo).toISOString().slice(0, 16).replace('T', ' ') + ' UTC') : 'NOT SET',
       accTogDs: () => this.toggleAccessory('datasources'), accOpenDs: acc.datasources ? 'true' : 'false', accChevDs: acc.datasources ? '▾' : '▸',
@@ -3221,7 +3148,7 @@ class Component extends DcLite {
       onStandbyExplore: () => this.setSim(true),
       standbySerialNote: this.state.bridgeInfo ? 'PCC BRIDGE DETECTED'
         : (typeof navigator !== 'undefined' && !!navigator.serial) ? 'WEB SERIAL READY'
-        : 'NO WEB SERIAL · RUN pccd (DEVICE › CONNECT)',
+        : 'NO WEB SERIAL · RUN pccd (DEVICE › CONNECTION)',
       sourceTag: (S && S.real) ? 'MK IV · LIVE · CONTROLS COMMAND DEVICE · BUTTONS NOT REPORTED' : this.emuSourceTag(),
       cbHdrBar: this.cb(st.hdrBar),
       oHdrBar: () => {
@@ -3235,24 +3162,26 @@ class Component extends DcLite {
       // out + block clicks instead of letting a button light up with no effect on the face.
       modeSelDisabled: this.appMode() === 'standby',
       modeSelWrapStyle: 'display:flex;border:1px solid var(--line);border-radius:var(--r-1);overflow:hidden' + (this.appMode() === 'standby' ? ';opacity:.4;pointer-events:none' : ''),
-      onModeTime: () => this.set2({ mode: 'time' }),
-      onModeText: () => { this.marqOff = 0; this.set2({ mode: 'text', standby: false, diag: 'off' }); },
-      onModeCd: () => this.set2({ mode: 'countdown', countdownTo: st.countdownTo || Date.now() + 7 * 864e5, standby: false, diag: 'off' }),
+      onModeTime: () => this.set2({ mode: 'time', standby: false, diag: 'off' }),
+      // Without a text or a target there is nothing to show: the button opens the panel that asks for one.
+      onModeText: () => { if (!this.showText(st.text)) this.askFor('text', 'textInput'); },
+      onModeCd: () => { if (st.countdownTo > 0) this.set2({ mode: 'countdown', standby: false, diag: 'off' }); else this.askFor('countdown', 'cdInput'); },
       modeIsText: st.mode === 'text', modeIsCd: st.mode === 'countdown',
       textVal: st.text,
-      onSendText: () => { const v = this.els.textInput ? this.els.textInput.value : ''; this.marqOff = 0; this.set2({ mode: 'text', text: v || ' ' }); },
-      onClearText: () => { if (this.els.textInput) this.els.textInput.value = ''; this.marqOff = 0; this._mq = 0; this.set2({ mode: 'time', text: '' }); },
+      onSendText: () => { const el = this.els.textInput, sent = el && this.showText(el.value); if (sent) el.value = sent; },   // as it is on the display
+      onClearText: () => {
+        if (this.els.textInput) this.els.textInput.value = '';
+        if (this.state.mode === 'text') this.set2({ mode: 'time', text: '' }); else this.setState({ text: '' });
+      },
       // DATA SOURCES — the saved REST sources merged with their last polled value + per-row actions.
       dsList: st.dataSources.map((s) => {
-        const v = this.dsValues && this.dsValues.get(s.id);
-        const chip = (on) => `font-family:var(--mono);font-size:9px;letter-spacing:.06em;padding:3px 8px;background:transparent;border:1px solid ${on ? 'var(--led)' : 'var(--line2)'};color:${on ? 'var(--txt)' : 'var(--txt3)'};cursor:pointer;white-space:nowrap`;
+        const v = this.dsValues.get(s.id), auto = this.dsAuto(s), off = _mode === 'standby', yes = (b) => (b ? 'true' : 'false');
+        const val = !s.enabled ? 'OFF' : !v ? 'POLLING' : v.value ?? '⚠ ' + (v.error || 'error');
         return {
-          k: s.id, name: s.name, endpoint: s.endpoint,
-          val: v ? (v.value != null ? String(v.value) : ('⚠ ' + (v.error || 'error'))) : 'polling…',
-          enTxt: s.enabled ? 'ON' : 'OFF', enStyle: chip(s.enabled), autoStyle: chip(s.autoPush),
+          k: JSON.stringify([s.id, val, auto, s.enabled, off]), name: s.name, endpoint: s.endpoint, val, off, autoOn: yes(auto), pollOn: yes(s.enabled),
           onPush: () => this.pushDataSource(s),
+          onAuto: () => this.toggleDsAuto(s),
           onTog: () => this.mutateDataSource(s.id, (x) => (x.enabled = !x.enabled, x)),
-          onAuto: () => this.mutateDataSource(s.id, (x) => (x.autoPush = !x.autoPush, x)),
           onDel: () => this.deleteDataSource(s.id),
         };
       }),
@@ -3263,7 +3192,7 @@ class Component extends DcLite {
       onDsAdd: () => this.addDataSource(),
       ssSpdSlow: this.seg(st.marqueeSpeed === 'slow', true), ssSpdStd: this.seg(st.marqueeSpeed === 'std', false), ssSpdFast: this.seg(st.marqueeSpeed === 'fast', false),
       onSpdSlow: () => this.setState({ marqueeSpeed: 'slow' }), onSpdStd: () => this.setState({ marqueeSpeed: 'std' }), onSpdFast: () => this.setState({ marqueeSpeed: 'fast' }),
-      marqueeNote: (st.text || '').length > 10 ? 'SCROLLING — ' + (st.text || '').length + ' CHARS' : 'AUTO WHEN >10 CHARS',
+      marqueeNote: nextScroll(st.text, 0) != null ? 'SCROLLS · ' + st.text.length + ' CHARACTERS' : 'SCROLLS FROM 11 CHARACTERS',
       onSetCd: () => { const v = this.els.cdInput && this.els.cdInput.value; const t = v ? new Date(v).getTime() : NaN; if (!isNaN(t)) this.set2({ countdownTo: t, mode: 'countdown', standby: false, diag: 'off' }); },
       // Countdown targets are events (New Year, a launch, a deadline) — long-term, not minutes away.
       onCd1w: () => this.setCdTarget(Date.now() + 7 * 864e5),
@@ -3379,7 +3308,7 @@ class Component extends DcLite {
       // The slider always drives the on-screen face. It reaches the clock and the emulator only
       // while LOCK is on — that is what the override means, and moving a slider that the sensor is
       // about to overrule would be a control with no effect.
-      onBright: (e) => { const b = (+e.target.value) / 100; this.setState({ brightness: b, brightSrc: 'slider' }); this.allFaces((f) => f.setBrightness(Math.pow(b, this.state.gamma))); this.drawChart('gammaCurve'); if (this.state.brightLock) { this.devBright(b); this.emuBright(b); } },
+      onBright: (e) => { const b = (+e.target.value) / 100; this.setState({ brightness: b, brightSrc: 'slider' }); this.allFaces((f) => f.setBrightness(Math.pow(b, this.state.gamma))); this.drawChart('gammaCurve'); if (this.state.brightLock) this.devBright(b); },
       // Observer location shim: drives the emulator's virtual GPS (sidereal/solar/grid + real sky).
       emuLatVal: this.here.lat.toFixed(4), emuLonVal: this.here.lon.toFixed(4),
       emuObserverTag: this.emuObserverTag(),
@@ -3401,8 +3330,7 @@ class Component extends DcLite {
       // `k`), so a drag or a connect/disconnect actually re-renders the rail — keyed on the index
       // alone the grid froze at its first paint and the SEND buttons never re-gated.
       dacPts: st.dacCurve.map((p, i) => ({
-        k: (i + 1) + ':' + p.adc + ':' + p.dac + ':' + (S && S.real ? 1 : 0),
-        n: 'P' + (i + 1), adc: p.adc, dac: p.dac, off: !(S && S.real),
+        k: (i + 1) + ':' + p.adc + ':' + p.dac, n: 'P' + (i + 1), adc: p.adc, dac: p.dac,
         onSend: () => this.sendDacPoint(i),
       })),
       apDacRevC: this.dacPresetName() === 'revc' ? 'true' : 'false',
@@ -3419,9 +3347,8 @@ class Component extends DcLite {
       onDacRevert: () => this.revertDacCurve(),
       dacRevertOff: !(st.deviceCurve && st.deviceCurve.length === 5),
       onDacApply: () => this.applyDacCurve(),
-      dacApplyOff: !(S && S.real),
       onDacCopy: () => { try { navigator.clipboard.writeText(this.dacCommands().join('\n')); } catch (e) {} },
-      dacApplyNote: (S && S.real) ? 'APPLY → BS1..BS5 OVER SERIAL' : 'CONNECT A CLOCK TO SEND · OR COPY BS',
+      dacApplyNote: S && S.real ? 'APPLY SENDS BS1 TO BS5' : 'APPLY CHANGES THE EMULATOR',
       rbColSlow: this.rb(st.colon === 'slowfade'), rbColHeart: this.rb(st.colon === 'heartbeat'), rbColSaw: this.rb(st.colon === 'sawtooth'), rbColAlt: this.rb(st.colon === 'alt_sawtooth'), rbColTog: this.rb(st.colon === 'toggle'), rbColSolid: this.rb(st.colon === 'solid'),
       oColSlow: () => this.set2({ colon: 'slowfade' }), oColHeart: () => this.set2({ colon: 'heartbeat' }), oColSaw: () => this.set2({ colon: 'sawtooth' }), oColAlt: () => this.set2({ colon: 'alt_sawtooth' }), oColTog: () => this.set2({ colon: 'toggle' }), oColSolid: () => this.set2({ colon: 'solid' }),
       colonFreezeNote: this.noFixFreeze() ? 'HELD SOLID · NO FIX' : 'SYNCED TO THE EVEN UTC SECOND · 2 S CYCLE',
@@ -3429,13 +3356,13 @@ class Component extends DcLite {
       // .seg carries its own state in CSS off aria-pressed, so the segmented control no longer
       // needs a computed style string pushed into markup — and it announces correctly.
       apSrcLocal: st.utc ? 'false' : 'true', apSrcUtc: st.utc ? 'true' : 'false',
-      oSrcLocal: () => this.set2({ utc: false }), oSrcUtc: () => this.set2({ utc: true }),
+      oSrcLocal: () => this.setZone('auto'), oSrcUtc: () => this.setZone('Etc/UTC'),
       cbStandby: this.cb(st.standby), oStandby: () => this.set2({ standby: !st.standby }),
-      rbDgOff: this.rb(st.diag === 'off'), rbDgTest: this.rb(st.diag === 'test'), rbDgVbat: this.rb(st.diag === 'vbat'), rbDgSat: this.rb(st.diag === 'satview'),
-      oDgOff: () => this.set2({ diag: 'off' }), oDgTest: () => this.set2({ diag: 'test', standby: false }), oDgVbat: () => this.set2({ diag: 'vbat', standby: false }), oDgSat: () => this.set2({ diag: 'satview', standby: false }),
-      tzVal: st.tzOverride, onTz: (e) => this.setState({ tzOverride: e.target.value }),
-      mxVal: st.matrixFreq, onMx: (e) => this.setState({ matrixFreq: e.target.value }),
-      onApplyPos: () => this.setPlace(parseFloat(this.els.latIn && this.els.latIn.value), parseFloat(this.els.lonIn && this.els.lonIn.value), 'manual'),
+      rbDgOff: this.rb(st.diag === 'off'), rbDgTest: this.rb(st.diag === 'test'), rbDgVbat: this.rb(st.diag === 'vbat'), rbDgSat: this.rb(st.diag === 'satview'), rbDgTtff: this.rb(st.diag === 'ttff'),
+      oDgOff: () => this.set2({ diag: 'off' }), oDgTest: () => this.set2({ diag: 'test', standby: false }), oDgVbat: () => this.set2({ diag: 'vbat', standby: false }), oDgSat: () => this.set2({ diag: 'satview', standby: false }), oDgTtff: () => this.set2({ diag: 'ttff', standby: false }),
+      tzVal: st.tzOverride, onTz: (e) => this.setZone(e.target.value),
+      mxVal: st.matrixFreq, onMx: (e) => { this.setState({ matrixFreq: e.target.value }); this.command('MATRIX_FREQUENCY = ' + e.target.value); },
+      advNote: _mode === 'connected' ? 'LIVE OVER SERIAL' : 'EMULATOR',
       onReboot: () => {
         if (!(this.session && this.session.S.connected && !this.session.S.rebooting)) return;
         if (!this.state.rebootArm) {
@@ -3445,15 +3372,8 @@ class Component extends DcLite {
           return;
         }
         clearTimeout(this.rebootTimer);
-        const S = this.session.S;
-        if (S.real && this.realdev) {
-          // Real Mk IV: the `reboot` command re-enumerates USB, so the serial
-          // link drops — send it, log it, and let realdev observe the disconnect.
-          this.realdev.send('reboot');
-          if (this.session.log) this.session.log('tx', 'reboot');
-        } else {
-          this.session.reboot();
-        }
+        this.command('reboot');                          // a clock leaves the USB port and comes back
+        if (!this.session.S.real) { this.session.reboot(); this.runSettings(true); }
         this.setState({ rebootArm: false });
       },
       rebootLabel: st.rebootArm ? 'CONFIRM — REBOOT NOW' : 'REBOOT DEVICE',
@@ -3492,6 +3412,7 @@ class Component extends DcLite {
     if (this.state.sim) this.setSim(false);
     else {
       this.setLeft(true);
+      this.endScroll(); this._dsAuto.clear();
       if (S && S.real && this.realdev) await this.realdev.disconnect();
       this.editApp(); this.goHome();
     }
@@ -3580,9 +3501,10 @@ class Component extends DcLite {
           vLinkV: conn ? '115200' : '—',
           vDeviceS: conn ? (real ? 'MK IV · STM32 CDC' : 'EMULATED · NO HARDWARE') : 'NOT CONNECTED',
           vSatsS: conn ? ((S.fix.sats || 0) + ' USED / ' + S.sats.filter((x) => x.visible).length + ' IN VIEW') : 'NO RECEIVER',
-          vFwSt: conn ? (real ? 'live' : 'sim') : 'absent',
-          vFwV: conn ? (real ? (S.fwVersion || 'UNREAD') : 'WASM') : '—',
-          vFwS: conn ? (real ? 'READ FROM DEVICE' : 'BUILT FROM SOURCE') : 'CONNECT TO READ',
+          ...(() => {
+            const r = this.recorderState(), h = r.kind === 'pccd' && st.bridgeInfo.history;
+            return { vRecSt: r.on ? 'live' : 'absent', vRecV: r.on ? 'ON' : 'OFF', vRecS: h ? 'pccd · ' + (h.stream || h).retain + ' DAYS' : 'THIS BROWSER · 24 H' };
+          })(),
           vCfgSt: cfg ? 'live' : 'absent',
           vCfgV: cfg || '—', vCfgU: cfg ? 'keys' : '',
           vCfgS: cfg ? st.cfgName + ' · ' + (this._cfgVia === 'bridge' ? 'READ VIA pccd' : this._cfgVia === 'remembered' ? 'READ · REMEMBERED DRIVE' : 'READ')
@@ -3601,7 +3523,7 @@ class Component extends DcLite {
             : !ctxOk ? 'UNAVAILABLE — NEEDS HTTPS OR LOCALHOST'
             : 'AVAILABLE',
           trBrSt: bridge ? (via === 'bridge' ? 'live' : 'ready') : 'warn',
-          trBrV: bridge ? (via === 'bridge' ? 'CONNECTED' : 'RUNNING — READY') : 'NOT RUNNING — INSTALL BELOW',
+          trBrV: bridge ? (via === 'bridge' ? 'CONNECTED' : 'RUNNING — READY') : 'NOT RUNNING',
           // The clock's USB drive as pccd sees it: mounted = config.txt reads itself over the bridge.
           trDrSt: bridge ? ((st.bridgeInfo.drive || st.bridgeInfo.drive_error) ? 'ready' : ('drive' in st.bridgeInfo ? 'warn' : 'absent')) : 'absent',   // drive_error: mounted, the app reads it (macOS)
           trDrV: bridge ? (st.bridgeInfo.drive ? 'MOUNTED · ' + st.bridgeInfo.drive : ('drive' in st.bridgeInfo ? (st.bridgeInfo.drive_error ? 'MOUNTED · READ BY THE APP' : 'NOT MOUNTED') : 'NEEDS pccd 0.8+')) : '—',   // the path as it is: case matters on Linux
@@ -5121,16 +5043,16 @@ class Component extends DcLite {
     this.setState({});
   }
   // Paint the six emulator faces to a wall-clock time (STANDBY = now; REVIEW = the playhead).
-  paintFaceAt(d) {
-    const two = (n) => [Math.floor(n / 10), n % 10];
-    const big = [...two(d.getHours()), ...two(d.getMinutes()), ...two(d.getSeconds())];
-    const dateRow = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  paintFaceAt(ms) {
+    const two = (n) => [Math.floor(n / 10), n % 10], d = new Date(ms + this.zoneNow(ms).offset * 1000);
+    const big = [...two(d.getUTCHours()), ...two(d.getUTCMinutes()), ...two(d.getUTCSeconds())], dateRow = d.toISOString().slice(0, 10);
     const frame = { dateRow, time: { mode: 'cells', big, small: ['DASH', 'DASH', 'DASH'], dp: false, colonsOn: true, colonStep: 0 } };
     const bright = Math.pow(this.state.brightness, this.state.gamma);
     for (const k of this.EMU_FACES) {
       const f = this.faces[k]; if (!f) continue;
       if (f._emuColon !== 'solid') { f.setColonMode('solid'); f._emuColon = 'solid'; }
       if (f._emuBright !== bright) { f.setBrightness(bright); f._emuBright = bright; }
+      this.blankFace(f);
       f.applyDeviceFrame(frame);
     }
   }

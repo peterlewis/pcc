@@ -1,4 +1,5 @@
 // clock-commands.js: the serial lines that a control on the page stands for. No page and no clock in here.
+import { POWER_ON, effective, plainText } from './clock-settings.js?v=2';
 
 const TOLERANCES = { tol1: 'Tolerance_time_1ms', tol10: 'Tolerance_time_10ms', tol100: 'Tolerance_time_100ms' };
 
@@ -13,4 +14,56 @@ export function tolerances(fields, state) {
         lines.push(`${key} = ${+text}`);
     }
     return { patch, lines };
+}
+
+/// What the display shows in place of its display modes when a control asks for it: the clock's mode, and the
+/// setting that holds what it shows.
+export const SPECIAL = Object.freeze({
+    text: { mode: 'MODE_TEXT', value: 'text' }, countdown: { mode: 'MODE_COUNTDOWN', value: 'countdown_to' },
+    test: { mode: 'MODE_DISPLAYTEST' }, vbat: { mode: 'MODE_VBAT' }, satview: { mode: 'MODE_SATVIEW' }, ttff: { mode: 'MODE_TTFF' },
+    blank: { mode: 'MODE_STANDBY' },
+});
+const shown = (s) => (s.standby ? 'blank' : s.diag !== 'off' ? s.diag : s.mode);
+
+/// The lines that make a change of the app's state happen on the clock. `state` is the app's state before it, with
+/// `display`, the clock's name for the display mode to show, and `runs`, the settings that run (null: not known).
+/// What a control put on the display goes off again when something else follows, with its text or its target,
+/// unless it is one of the clock's own modes. Without a text there is no TEXT, and without a target no COUNTDOWN.
+export function commandsForPatch(patch, state) {
+    const next = { ...state, ...patch }, a = shown(state), b = shown(next), lines = [];
+    if (patch.colon) lines.push('colon_mode = ' + patch.colon);
+    if (patch.astroDwell != null) lines.push('page_ms = ' + patch.astroDwell);
+    if (!['mode', 'diag', 'standby', 'currentMode'].some((k) => k in patch)) return lines;
+    if (b === 'text') {
+        if (!plainText(next.text).trim()) return lines;
+        if (a !== b || 'text' in patch) lines.push(textLine(next.text));
+    }
+    if (b === 'countdown') {
+        if (!(next.countdownTo > 0)) return lines;
+        if (a !== b || 'countdownTo' in patch) lines.push('countdown_to = ' + new Date(next.countdownTo).toISOString().replace(/\.\d+Z$/, 'Z'));
+    }
+    lines.push((SPECIAL[b] ? SPECIAL[b].mode : state.display) + ' = enabled');
+    const left = a !== b && SPECIAL[a];
+    if (!left) return lines;
+    if (!(state.runs && effective(state.runs, left.mode))) lines.push(left.mode + ' = disabled');
+    if (left.value && state.runs) {
+        const own = state.runs.get(left.value), value = own ? own.value : POWER_ON[left.value];
+        lines.push(left.value === 'text' ? textLine(value) : `${left.value} = ${value}`);
+    }
+    return lines;
+}
+
+// The clock passes over spaces (and =) at the start of a value. A point in front holds them, and the display does
+// not draw a point that has no digit before it.
+const held = (text) => (/^[ =]/.test(text) ? '.' + text : text);
+/// The line that puts a text on the display.
+export const textLine = (text) => { const t = plainText(text).trimEnd(); return 'text = ' + held(t); };
+
+/// The part of a long text that the display shows at this step of its scroll, or null when all of it fits. The
+/// display has ten digits, and a point takes none.
+export function nextScroll(text, step) {
+    const cells = plainText(text).trimEnd().match(/[^.]\.*|^\.+/g) || [];
+    if (cells.length <= 10) return null;
+    const ring = [...cells, ' ', ' ', ' '];
+    return held(Array.from({ length: 10 }, (_, i) => ring[(step + i) % ring.length]).join(''));
 }

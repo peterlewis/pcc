@@ -8,7 +8,7 @@
 <meta name="description" content="Precision Clock Mk IV companion — emulator, GNSS sky, and GPS timing analytics. Static, offline-capable.">
 <link rel="stylesheet" href="css/base.css?v=96">
 <link rel="stylesheet" href="css/pcc-tokens.css?v=5">
-<link rel="stylesheet" href="css/pcc-components.css?v=15">
+<link rel="stylesheet" href="css/pcc-components.css?v=16">
 </head>
 <body>
 <div id="root">
@@ -115,6 +115,7 @@
                 <div class="between"><span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.14em;color:var(--txt3)">FIX · SATS</span><span style="font-family:var(--mono);font-size:var(--fs-label);color:var(--txt);white-space:nowrap">{{fixTypeLabel}} · {{satsLabel}}</span></div>
                 <div class="between"><span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.14em;color:var(--txt3)">FIX AGE</span><span style="font-family:var(--mono);font-size:var(--fs-label);color:var(--txt);white-space:nowrap">{{ageLabel}}</span></div>
                 <div style="height:1px;background:var(--line);margin:2px 0"></div>
+                <sc-if value="{{simOn}}" hint-placeholder-val="{{false}}">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
                   <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.14em;color:var(--txt3)">SIM FIX</span>
                   <div class="seg">
@@ -123,6 +124,7 @@
                     <button onClick="{{onScenNone}}" disabled="{{scenDisabled}}" style="{{ssScenNone}}">NO FIX</button>
                   </div>
                 </div>
+                </sc-if>
                 <button onClick="{{onHdrConnect}}" style="margin-top:3px;font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.08em;color:var(--face-led,#ff3b2e);background:transparent;border:1px solid var(--face-led,#ff3b2e);border-radius:var(--r-1);padding:8px 0;cursor:pointer" style-hover="background:var(--led-fill)">{{hdrConnectLabel}}</button>
               </div>
             </div>
@@ -146,7 +148,7 @@
          app served same-origin at localhost:4192 — every browser, the recorder's archive, the clock's drive.
          The hosted page says so the moment it can tell (or when a connect attempt has nowhere to go) and
          remembers the answer: ALWAYS goes straight there next time; NOT NOW is this session; STAY HOSTED
-         lives in DEVICE › CONNECT. -->
+         lives in DEVICE › CONNECTION. -->
     <sc-if value="{{localBandOn}}" hint-placeholder-val="{{false}}">
       <div class="band band--local">
         <span class="band__dot"></span>
@@ -154,7 +156,7 @@
         <span class="band__msg">{{localBandMsg}}</span>
         <span class="band__acts">
           <a class="btn btn--go" href="{{localUrl}}" onClick="{{onOpenLocal}}">OPEN LOCAL APP</a>
-          <button class="btn" onClick="{{onLocalAlways}}" title="Undo: open pcc.ptrl.ws/?hosted, then DEVICE › CONNECT">ALWAYS</button>
+          <button class="btn" onClick="{{onLocalAlways}}" title="Undo: open pcc.ptrl.ws/?hosted, then DEVICE › CONNECTION">ALWAYS</button>
           <button class="btn" onClick="{{onLocalNotNow}}">NOT NOW</button>
         </span>
       </div>
@@ -251,7 +253,7 @@
         <sc-if value="{{sec_devmodes}}" hint-placeholder-val="{{false}}">
           <div class="pcc-cards" data-screen-label="devmodes" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch;max-width:1420px">
             <section class="mod mod--col">
-                <div style="display:flex;align-items:center;height:27px;padding:0 11px;background:var(--strip);border-bottom:1px solid var(--line)"><span class="lbl">TIME · PRECISION · STANDBY</span></div>
+                <div style="display:flex;align-items:center;height:27px;padding:0 11px;background:var(--strip);border-bottom:1px solid var(--line)"><span class="lbl">TIME · PRECISION</span></div>
                 <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:14px;flex:1">
                   <div class="col">
                     <span class="lbl">HOLDOVER TOLERANCES</span>
@@ -267,14 +269,14 @@
                     <span style="font-family:var(--sans);font-size:var(--fs-label);color:var(--txt3);line-height:1.5;max-width:56ch">{{tolNote}}</span>
                   </div>
                   <div style="display:flex;align-items:center;gap:10px">
-                    <span class="lbl">TIME SOURCE</span>
+                    <span class="lbl">TIME ZONE</span>
                     <div class="seg">
                       <button onClick="{{oSrcLocal}}" style="{{ssSrcLocal}}">LOCAL</button>
                       <button onClick="{{oSrcUtc}}" style="{{ssSrcUtc}}">UTC</button>
                     </div>
                   </div>
                   <button onClick="{{oStandby}}" style="display:flex;align-items:center;gap:8px;background:transparent;border:0;padding:0;cursor:pointer;font-family:var(--sans);font-size:var(--fs-data-sm);color:var(--txt);align-self:flex-start">
-                    <span style="{{cbStandby}}"></span>STANDBY — BLANK THE FACE
+                    <span style="{{cbStandby}}"></span>BLANK THE DISPLAY
                   </button>
                 </div>
               </section>
@@ -441,7 +443,7 @@
                   <div>
                     <div class="dacpts__row dacpts__row--head"><span>PT</span><span>ADC</span><span>DAC</span><span></span></div>
                     <sc-for list="{{dacPts}}" as="r">
-                      <div class="dacpts__row"><span class="dacpts__n">{{r.n}}</span><span>{{r.adc}}</span><span>{{r.dac}}</span><button class="btn btn--mini" onClick="{{r.onSend}}" disabled="{{r.off}}">SEND</button></div>
+                      <div class="dacpts__row"><span class="dacpts__n">{{r.n}}</span><span>{{r.adc}}</span><span>{{r.dac}}</span><button class="btn btn--mini" onClick="{{r.onSend}}">SEND</button></div>
                     </sc-for>
                   </div>
                   <div class="col">
@@ -464,13 +466,13 @@
                     </sc-for>
                   </div>
                   <div class="ctl">
-                    <button class="btn btn--primary" onClick="{{onDacApply}}" disabled="{{dacApplyOff}}">APPLY</button>
+                    <button class="btn btn--primary" onClick="{{onDacApply}}">APPLY</button>
                     <button class="btn" onClick="{{onDacRevert}}" disabled="{{dacRevertOff}}">REVERT TO CLOCK</button>
                     <button class="btn" onClick="{{onDacCopy}}">COPY BS</button>
                   </div>
                 </div>
               </div>
-              <div class="mod__legend">APPLY sends BS1&#8211;BS5 to RAM only. To keep them, save config.txt (CONFIG FILE).</div>
+              <div class="mod__legend">APPLY changes the clock until it restarts. SAVE TO CLOCK on CONFIG FILE keeps the curve.</div>
             </section>
           </div>
         </sc-if>
@@ -541,18 +543,13 @@
             <section class="mod">
                 <div class="panelhead">
                   <span class="lbl">CLOCK SETTINGS</span>
-                  <span class="lbl lbl--nano">LIVE OVER SERIAL</span>
+                  <span class="lbl lbl--nano">{{advNote}}</span>
                 </div>
                 <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:11px">
                   <div class="between">
                     <span class="sub">Timezone override</span>
                     <span style="position:relative;display:inline-flex;align-items:center">
-                      <select value="{{tzVal}}" onChange="{{onTz}}" style="appearance:none;-webkit-appearance:none;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);color:var(--txt);border:1px solid var(--line2);padding:4px 22px 4px 8px;border-radius:0;cursor:pointer">
-                        <option value="auto">AUTO (GPS)</option>
-                        <option value="utc">UTC</option>
-                        <option value="utc+1">UTC+1</option>
-                        <option value="utc-5">UTC−5</option>
-                        <option value="utc+9">UTC+9</option>
+                      <select ref="{{refTzSel}}" value="{{tzVal}}" onChange="{{onTz}}" aria-label="Timezone override" style="appearance:none;-webkit-appearance:none;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);color:var(--txt);border:1px solid var(--line2);padding:4px 22px 4px 8px;border-radius:0;cursor:pointer">
                       </select>
                       <span style="position:absolute;right:7px;pointer-events:none;color:var(--txt3);font-size:var(--fs-pico)">▾</span>
                     </span>
@@ -560,27 +557,9 @@
                   <div class="between">
                     <span class="sub">Matrix frequency</span>
                     <span style="position:relative;display:inline-flex;align-items:center">
-                      <select value="{{mxVal}}" onChange="{{onMx}}" style="appearance:none;-webkit-appearance:none;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);color:var(--txt);border:1px solid var(--line2);padding:4px 22px 4px 8px;border-radius:0;cursor:pointer">
-                        <option value="1.0">1.0 kHz</option>
-                        <option value="1.6">1.6 kHz</option>
-                        <option value="2.0">2.0 kHz</option>
+                      <select ref="{{refMxSel}}" value="{{mxVal}}" onChange="{{onMx}}" aria-label="Matrix frequency" style="appearance:none;-webkit-appearance:none;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);color:var(--txt);border:1px solid var(--line2);padding:4px 22px 4px 8px;border-radius:0;cursor:pointer">
                       </select>
                       <span style="position:absolute;right:7px;pointer-events:none;color:var(--txt3);font-size:var(--fs-pico)">▾</span>
-                    </span>
-                  </div>
-                  <div class="between">
-                    <span class="sub">Time tolerance</span>
-                    <span style="display:flex;align-items:center;gap:6px">
-                      <input defaultValue="50" size="4" style="width:58px;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:4px 6px;text-align:right">
-                      <span class="meta">ms</span>
-                    </span>
-                  </div>
-                  <div class="between">
-                    <span class="sub">Simulated position</span>
-                    <span style="display:flex;align-items:center;gap:6px">
-                      <input ref="{{refLatIn}}" defaultValue="52.20530" size="8" style="width:76px;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:4px 6px;text-align:right">
-                      <input ref="{{refLonIn}}" defaultValue="0.12180" size="8" style="width:76px;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:4px 6px;text-align:right">
-                      <button onClick="{{onApplyPos}}" style="font-family:var(--mono);font-size:var(--fs-nano);padding:4px 9px;background:transparent;border:1px solid var(--line2);color:var(--txt2);cursor:pointer" style-hover="color:var(--txt);border-color:var(--txt3)">APPLY</button>
                     </span>
                   </div>
                   <div style="border-top:1px solid var(--line);padding-top:11px;display:flex;align-items:center;justify-content:space-between;gap:12px">
@@ -596,18 +575,15 @@
                 </div>
                 <div style="padding:14px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:10px">
                   <div class="pcc-cards" style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px">
-                    <button onClick="{{oDgOff}}" class="cbtn"><span style="{{rbDgOff}}"></span>OFF</button>
-                    <button onClick="{{oDgTest}}" class="cbtn"><span style="{{rbDgTest}}"></span>DISPLAY TEST</button>
-                    <button onClick="{{oDgVbat}}" class="cbtn"><span style="{{rbDgVbat}}"></span>BATTERY</button>
-                    <button onClick="{{oDgSat}}" class="cbtn"><span style="{{rbDgSat}}"></span>SAT VIEW</button>
+                    <button onClick="{{oDgOff}}" disabled="{{modeSelDisabled}}" class="cbtn"><span style="{{rbDgOff}}"></span>OFF</button>
+                    <button onClick="{{oDgTest}}" disabled="{{modeSelDisabled}}" class="cbtn"><span style="{{rbDgTest}}"></span>DISPLAY TEST</button>
+                    <button onClick="{{oDgVbat}}" disabled="{{modeSelDisabled}}" class="cbtn"><span style="{{rbDgVbat}}"></span>BATTERY</button>
+                    <button onClick="{{oDgSat}}" disabled="{{modeSelDisabled}}" class="cbtn"><span style="{{rbDgSat}}"></span>SAT VIEW</button>
+                    <button onClick="{{oDgTtff}}" disabled="{{modeSelDisabled}}" class="cbtn"><span style="{{rbDgTtff}}"></span>FIRST FIX TIME</button>
                     <button onClick="{{oDgTc}}" class="cbtn"><span style="{{cbDgTc}}"></span>TEMP COMP</button>
                     <button onClick="{{oDgAdev}}" class="cbtn"><span style="{{cbDgAdev}}"></span>ALLAN DEV</button>
-                    <div style="display:flex;align-items:center;gap:8px;padding:2px 0;font-family:var(--sans);font-size:var(--fs-data-sm);color:var(--txt3);opacity:.55">
-                      <span style="width:12px;height:12px;flex:none;border:1px solid var(--line)"></span>TTFF
-                      <span style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.1em">DEVICE ONLY</span>
-                    </div>
                   </div>
-                  <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2)">Diagnostic modes override the face until cleared.</span>
+                  <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2)">A test stays on the display until OFF.</span>
                 </div>
               </section>
           </div>
@@ -854,9 +830,9 @@
                 </button>
                 <div class="pcc-acc-body" data-open="{{accOpenText}}" style="padding:2px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:11px"><div style="display:flex;flex-direction:column;gap:9px">
                       <div style="display:flex;gap:8px">
-                        <input ref="{{refTextInput}}" defaultValue="{{textVal}}" maxLength="48" spellCheck="false" style="flex:1;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:6px 8px">
-                        <button onClick="{{onSendText}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--led);color:var(--txt);cursor:pointer" style-hover="background:var(--led-fill)">SEND</button>
-                        <button onClick="{{onClearText}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 12px;background:transparent;border:1px solid var(--line2);color:var(--txt2);cursor:pointer" style-hover="border-color:var(--txt3);color:var(--txt)">CLEAR</button>
+                        <input ref="{{refTextInput}}" defaultValue="{{textVal}}" placeholder="Text for the date row" aria-label="Text for the date row" maxLength="48" spellCheck="false" style="flex:1;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:6px 8px">
+                        <button class="btn btn--primary" onClick="{{onSendText}}" disabled="{{modeSelDisabled}}">SEND</button>
+                        <button class="btn" onClick="{{onClearText}}">CLEAR</button>
                       </div>
                       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
                         <span class="lbl">MARQUEE</span>
@@ -879,14 +855,14 @@
                 <div class="pcc-acc-body" data-open="{{accOpenCd}}" style="padding:2px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:11px"><div style="display:flex;flex-direction:column;gap:9px">
                       <div style="display:flex;gap:8px">
                         <input ref="{{refCdInput}}" type="datetime-local" style="flex:1;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px">
-                        <button onClick="{{onSetCd}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--led);color:var(--txt);cursor:pointer" style-hover="background:var(--led-fill)">SET</button>
+                        <button class="btn btn--primary" onClick="{{onSetCd}}" disabled="{{modeSelDisabled}}">SET</button>
                       </div>
                       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                         <span class="lbl">PRESET</span>
-                        <button onClick="{{onCd1w}}" style="font-family:var(--mono);font-size:var(--fs-nano);padding:4px 9px;background:transparent;border:1px solid var(--line2);color:var(--txt2);cursor:pointer" style-hover="color:var(--txt);border-color:var(--txt3)">+1 WEEK</button>
-                        <button onClick="{{onCd1mo}}" style="font-family:var(--mono);font-size:var(--fs-nano);padding:4px 9px;background:transparent;border:1px solid var(--line2);color:var(--txt2);cursor:pointer" style-hover="color:var(--txt);border-color:var(--txt3)">+1 MONTH</button>
-                        <button onClick="{{onCd1y}}" style="font-family:var(--mono);font-size:var(--fs-nano);padding:4px 9px;background:transparent;border:1px solid var(--line2);color:var(--txt2);cursor:pointer" style-hover="color:var(--txt);border-color:var(--txt3)">+1 YEAR</button>
-                        <button onClick="{{onCdNye}}" style="font-family:var(--mono);font-size:var(--fs-nano);padding:4px 9px;background:transparent;border:1px solid var(--line2);color:var(--txt2);cursor:pointer" style-hover="color:var(--txt);border-color:var(--txt3)">NEW YEAR</button>
+                        <button class="btn btn--mini" onClick="{{onCd1w}}" disabled="{{modeSelDisabled}}">+1 WEEK</button>
+                        <button class="btn btn--mini" onClick="{{onCd1mo}}" disabled="{{modeSelDisabled}}">+1 MONTH</button>
+                        <button class="btn btn--mini" onClick="{{onCd1y}}" disabled="{{modeSelDisabled}}">+1 YEAR</button>
+                        <button class="btn btn--mini" onClick="{{onCdNye}}" disabled="{{modeSelDisabled}}">NEW YEAR</button>
                       </div>
                       <div class="meta">TARGET {{cdTargetLabel}}</div>
                     </div></div>
@@ -914,15 +890,15 @@
                     <div style="display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);padding-top:7px">
                       <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><span style="font-family:var(--mono);font-size:var(--fs-label);color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{d.name}}</span><span style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--led);white-space:nowrap">{{d.val}}</span></div>
                       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-                        <button onClick="{{d.onPush}}" style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;padding:3px 8px;background:transparent;border:1px solid var(--line2);color:var(--txt2);cursor:pointer" style-hover="color:var(--txt);border-color:var(--txt3)">PUSH</button>
-                        <button onClick="{{d.onAuto}}" style="{{d.autoStyle}}">AUTO</button>
-                        <button onClick="{{d.onTog}}" style="{{d.enStyle}}">{{d.enTxt}}</button>
+                        <button class="btn btn--mini" onClick="{{d.onPush}}" disabled="{{d.off}}">PUSH</button>
+                        <button class="btn btn--mini" onClick="{{d.onAuto}}" aria-pressed="{{d.autoOn}}">AUTO</button>
+                        <button class="btn btn--mini" onClick="{{d.onTog}}" aria-pressed="{{d.pollOn}}">POLL</button>
                         <span class="spacer"></span>
                         <button onClick="{{d.onDel}}" style="font-family:var(--mono);font-size:var(--fs-label);padding:2px 7px;background:transparent;border:0;color:var(--txt3);cursor:pointer" style-hover="color:var(--led)">✕</button>
                       </div>
                     </div>
                   </sc-for>
-                  <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2);line-height:var(--lh-body);margin-top:auto" title="AUTO does not override COUNTDOWN or diagnostics">Saved in this browser as plain text. AUTO pushes each new value.</span>
+                  <span style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2);line-height:var(--lh-body);margin-top:auto" title="Sources are kept in this browser as plain text. AUTO leaves your own text, a countdown and a test alone.">AUTO sends each new value. With a clock it is off until you switch it on.</span>
                 </div>
               </section>
               <section class="mod">
@@ -960,10 +936,10 @@
                 <div class="rack__v rack__v--word">{{cFix}}</div>
                 <div class="rack__s">{{vSatsS}}</div>
               </div>
-              <div class="rack__cell" data-state="{{vFwSt}}">
-                <div class="rack__k">Firmware</div>
-                <div class="rack__v rack__v--word">{{vFwV}}</div>
-                <div class="rack__s">{{vFwS}}</div>
+              <div class="rack__cell" data-state="{{vRecSt}}">
+                <div class="rack__k">Recorder</div>
+                <div class="rack__v rack__v--word">{{vRecV}}</div>
+                <div class="rack__s">{{vRecS}}</div>
               </div>
               <div class="rack__cell" data-state="{{vCfgSt}}">
                 <div class="rack__k">Config</div>
@@ -1942,6 +1918,6 @@
   </div>
 </div>
 </div>
-<script type="module" src="js/app-controller.js?v=306"></script>
+<script type="module" src="js/app-controller.js?v=307"></script>
 </body>
 </html>

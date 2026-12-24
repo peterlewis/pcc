@@ -35,7 +35,7 @@ test('the power-on values are the firmware\'s', () => {
     const table = src.slice(src.indexOf('cfg_defaults[] = {'), src.indexOf('#ifdef NONCOMPLIANT_DATE_MODES', src.indexOf('cfg_defaults[] = {')));
     const rows = [...table.matchAll(/\{"(\w+)",\s*(?:"([^"]*)"|NULL)\}/g)].map((m) => [m[1], m[2] ?? null]);
     assert.ok(rows.length > 70, rows.length + ' rows');
-    for (const [key, value] of rows) assert.equal(POWER_ON[key], value, key);
+    for (const [key, value] of rows) assert.equal(POWER_ON[key], value ?? 'auto', key);   // no value: a zone from the position
     // The rest: what readConfigFile resets itself, and the matrix rate, which the two boards start differently.
     const rest = Object.keys(POWER_ON).filter((k) => !rows.some((r) => r[0] === k));
     assert.deepEqual(rest.sort(), ['MATRIX_FREQUENCY', 'Tolerance_time_100ms', 'Tolerance_time_10ms', 'Tolerance_time_1ms', 'brightness', 'colon_alt_mode', 'colon_mode'].sort());
@@ -54,7 +54,8 @@ test('one edit is one change, and a line that goes away is one too', () => {
     assert.deepEqual(changes(TIDY, without('pps')), [{ key: 'pps', from: 'on', to: null }]);
     assert.deepEqual(commandsFor(changes(TIDY, without('pps'))), { send: ['pps = off'], needFile: [] });
     assert.deepEqual(commandsFor(changes(TIDY, without('brightness'))), { send: ['brightness = '], needFile: [] }, 'automatic again');
-    assert.deepEqual(commandsFor(changes(TIDY, without('zone'))), { send: [], needFile: ['zone_override'] }, 'serial cannot say automatic');
+    assert.deepEqual(commandsFor(changes(TIDY, without('zone'))), { send: ['zone_override = auto'], needFile: [] }, 'a name that is no zone: the clock looks its own up');
+    assert.deepEqual(['zone_override = UTC', 'zone_override = auto', ''].map((t) => changes('zone_override = Etc/UTC', t).length + changes('', t).length), [1, 1, 1], 'UTC alone is no zone to it either');
     assert.deepEqual(commandsFor(changes('', 'text = ' + 'X'.repeat(31))), { send: [], needFile: ['text'] }, 'serial would cut it');
     assert.deepEqual(commandsFor(changes('', 'star_max_mag = 3')), { send: [], needFile: ['star_max_mag'] }, 'read at power-on');
     assert.deepEqual(commandsFor(changes('', 'new_thing = 7')), { send: ['new_thing = 7'], needFile: [] }, 'a key of a later firmware');

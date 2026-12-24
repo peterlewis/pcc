@@ -249,6 +249,7 @@
   font-family: var(--sans); font-size: var(--fs-data-sm); color: var(--txt);
 }
 .cbtn--tight { gap: 7px; padding: 0; }
+.cbtn[disabled] { opacity: .4; cursor: not-allowed; }
 .spacer { flex: 1; }
 
 /* ---- the type primitives --------------------------------------------------

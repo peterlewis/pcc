@@ -25,7 +25,7 @@ test('a file is read as the clock reads it', () => {
     assert.equal(configToState('brightness =').brightLock, false);
     assert.equal(configToState('MODE_MOON = yes').modesEnabled.moon, undefined, '`yes` is not a word that it knows');
     assert.equal(configToState('colon_mode = Solid ').colon, 'solid');
-    assert.deepEqual(configToState('zone_override = Etc/UTC').utc, true);
+    assert.deepEqual(['Etc/UTC', 'UTC', 'Asia/Tokyo'].map((z) => configToState('zone_override = ' + z)).map((s) => [s.utc, s.tzOverride]), [[true, 'Etc/UTC'], [false, 'auto'], [false, 'Asia/Tokyo']]);
 });
 
 test('the emulator runs the file: modes, brightness and zone', async () => {

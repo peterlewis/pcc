@@ -15,8 +15,10 @@ let n = 0;
 /// Start the app. `files` is the pretend clock's drive ({ 'config.txt': text, ... }), read through pccd.
 /// `clock: false` starts pccd without a clock on USB, `pccd: false` without pccd. `left`: the user pressed
 /// DISCONNECT in this tab before, so the app does not connect by itself.
+/// `health` is added to what pccd answers on /health.
+/// `web` holds pages of the network that a data source may read: { url: () => answer }.
 /// `app.geo` answers the browser's question for the location: app.geo.answer(lat, lon) or app.geo.refuse().
-export async function startApp({ files = {}, clock = true, pccd = true, local = {}, left = false } = {}) {
+export async function startApp({ files = {}, clock = true, pccd = true, local = {}, left = false, health = {}, web: pages = {} } = {}) {
     const listeners = () => ({ addEventListener() {}, removeEventListener() {} });
     const page = { protocol: 'http:', hostname: 'localhost', host: 'localhost:4192', port: '4192', pathname: '/', search: '', hash: '', origin: 'http://localhost:4192', href: 'http://localhost:4192/', reload() {}, replace() {}, assign() {} };
     set('document', { baseURI: web.href, getElementById: () => ({ nodeType: 9 }), documentElement: { dataset: {} }, visibilityState: 'visible', ...listeners() });
@@ -36,7 +38,7 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     const drive = { ...files };
     const bridge = fakeBridge({
         running: pccd,
-        health: files['config.txt'] == null ? {} : { drive: '/Volumes/CLOCK' },
+        health: { ...(files['config.txt'] == null ? {} : { drive: '/Volumes/CLOCK' }), ...health },
         routes: {
             '/drive': (u, init) => {
                 const name = u.searchParams.get('file');
@@ -49,6 +51,7 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     const answer = globalThis.fetch;
     globalThis.fetch = async (url, init) => {
         const u = new URL(String(url), web);
+        if (pages[u.href]) return Response.json(pages[u.href]());
         if (u.protocol !== 'file:') return answer(url, init);
         try { const b = readFileSync(u); return new Response(b); } catch { return new Response('', { status: 404 }); }
     };

@@ -9,7 +9,8 @@
 import factory from '../emu/clock-fw.mjs?v=12';
 import { VirtualGPS } from '../emu/sim-gps.mjs?v=3';
 import { createSatTracker } from './sat-tracker.js?v=4';
-import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=1';
+import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=2';
+import { ownZone } from './zones.js?v=1';
 
 const SEG = [0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f]; // 0-9 seven-seg
 const DASH = 0x40;
@@ -98,7 +99,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     tol: { t1: 1000, t10: 10000, t100: 100000 },   // precision-ladder thresholds (s since PPS; Infinity = never)
     lapse: false,                      // time-lapse: the thresholds are seconds, not hours
     holdoverFade: false, fadeAge: 0,   // significance_fade: on? + swept holdover age (s) under time-lapse
-    zone: null,                        // zone_override: wins over every other zone, as on the clock
+    zone: null,                        // zone_override: wins over every other zone, as on the clock, if it is one
     locZone: null,                     // the zone at a position set by hand (ZoneDetect); wins over the browser's,
                                        // and a clock on the wire (live) does not use it
     tzZone: 'UTC', tzAge: 0,
@@ -108,9 +109,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // derives this from /TZRULES.BIN (+ ZoneDetect on the GPS position); the emulator has no FATFS,
   // so we source the same {zone, offset} from Intl and feed it into the firmware's rules[] shim.
   function browserTz(date = new Date()) {
-    let zone = 'UTC';
-    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) {}
-    return { zone, offsetSec: -date.getTimezoneOffset() * 60 };   // +east of UTC
+    return { zone: ownZone(), offsetSec: -date.getTimezoneOffset() * 60 };   // +east of UTC
   }
   // Copy a file's bytes into the wasm heap and register it with the firmware's FATFS shim. The
   // malloc'd buffer is intentionally never freed — the C shim keeps the pointer.
@@ -168,11 +167,12 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // automatically by setNextTimestamp each second); without the rules file it is the browser's offset.
   // Called whenever a zone changes, and cheaply each minute for the label.
   function applyTz() {
-    const zone = state.zone || (!state.live && state.locZone) || browserTz().zone;
     state.tzAge = 0;
-    if (tzZoneLoaded === zone) { state.tzZone = zone; return; }
-    if (tzBytes && E.loadZone(zone) === 0) { tzZoneLoaded = state.tzZone = zone; return; }   // firmware DST engine now authoritative
-    const t = /^(etc\/)?utc$/i.test(zone) ? { zone: 'UTC', offsetSec: 0 } : browserTz();
+    for (const zone of [state.zone, (!state.live && state.locZone) || browserTz().zone]) {
+      if (!zone) continue;
+      if (tzZoneLoaded === zone || (tzBytes && E.loadZone(zone) === 0)) { tzZoneLoaded = state.tzZone = zone; return; }   // firmware DST engine now authoritative
+    }
+    const t = !tzBytes && state.zone === 'Etc/UTC' ? { zone: state.zone, offsetSec: 0 } : browserTz();
     tzZoneLoaded = null; state.tzZone = t.zone; E.setTzOffset(t.offsetSec);
   }
   let gps;
@@ -280,8 +280,9 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     const smallFade = state.holdoverFade ? [E.digitFade(0) / 255, E.digitFade(1) / 255, E.digitFade(2) / 255] : [1, 1, 1];
     const dpFade = state.holdoverFade ? E.digitFade(3) / 255 : 1;
     const p = E.daterow(); let dateRow = '';
-    // A row ends with a line feed or with a command byte (0x92: show it now). What follows is an older row.
-    for (let i=1;i<=10;i++){ const c=M.HEAPU8[p+i]; if(c===0x0a||c===0||c>=0x80) break; dateRow += (c>=32&&c<127)?String.fromCharCode(c):' '; }
+    // A row ends with a line feed or with a command byte (0x92: show it now). What follows is an older row. The
+    // date board has ten digits, and a point takes none.
+    for (let i=1, cells=0;i<31;i++){ const c=M.HEAPU8[p+i]; if(c===0x0a||c===0||c>=0x80||(c!==0x2e&&++cells>10)) break; dateRow += (c>=32&&c<127)?String.fromCharCode(c):' '; }
     // colonStep = the firmware's REAL colon-DMA phase, so the face animates the colon in lock
     // with the PPS-disciplined second instead of free-running on wall-clock ms.
     return { dateRow: dateRow.replace(/\s+$/,''), time: { mode:'cells', big, small, dp, smallFade, dpFade, colonsOn:true, colonStep: E.colonStep() } };
@@ -377,7 +378,6 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // `brightness = 0.850` key writes. Human 0..1 in and out, exactly as parseBrightness(v, invert=1)
     // reads it: the firmware stores (1−v)·4095, so 1.0 is the brightest rail. -1 = AUTO, sensor drives.
     brightnessOverride() { const v = E.brightnessOvr(); return v < 0 ? -1 : 1 - v / 4095; },
-    setBrightnessOverride(v01) { E.setBrightnessOvr(v01 < 0 ? -1 : (1 - Math.max(0, Math.min(1, v01))) * 4095); },
     // AUTO colon scale (of 256) at a given rail — the firmware's own two-anchor law (colon_scale_for,
     // colon_full_at / colon_floor). The colons are TIM2 PWM, outside the segment scan, so they carry
     // their own curve to dim with the digits.
@@ -393,6 +393,14 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
       if (state.signal) { state.fadeAge = 0; if (state.holdoverFade) E.forceHoldover(0); }
     },
     setVbus(on) { state.vbus = !!on; E.setVbus(state.vbus ? 1 : 0); E.poll(); },
+    /// The names of all zones in the clock's zone table, as `zone_override` takes them.
+    zones() {
+      if (!tzBytes) return [];
+      let at = 6;
+      const byte = () => tzBytes[at++], name = () => { let s = '', c; while ((c = byte())) s += String.fromCharCode(c); return s; };
+      const parts = Array.from({ length: tzBytes[5] }, () => ({ name: name(), at: byte() | byte() << 8, n: byte() }));
+      return parts.flatMap((p) => { at = p.at; return Array.from({ length: p.n }, () => { const z = p.name + '/' + name(); at += 4; return z; }); });
+    },
     // --- timezone. Faithful: drives the firmware's rules[] so its own setNextTimestamp does the conversion. ---
     tz() {
       const sec = E.tzOffset() | 0;   // what the firmware is actually applying, right now

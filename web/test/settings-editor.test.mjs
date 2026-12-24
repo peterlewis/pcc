@@ -47,10 +47,20 @@ test('a comment is an edit of the file and no change on the clock', () => {
 test('a line that serial cannot undo is marked, and left to config.txt', () => {
     const ed = new SettingsEditor();
     ed.load(FILE);
-    ed.edit(FILE.replace('zone_override = Etc/UTC\r\n', '').replace('0.5', '2000'));
-    assert.deepEqual(ed.rows().map((r) => [r.key, r.fileOnly]).sort(), [['brightness', false], ['zone_override', true]]);
-    assert.deepEqual(ed.apply(), { send: ['brightness = 2000'], needFile: ['zone_override'] });
-    assert.deepEqual(short(ed.fileRows()).length, 2);
+    ed.edit(FILE.replace('zone_override = Etc/UTC\r\n', '').replace('0.5', '2000') + 'star_max_mag = 3\r\n');
+    assert.deepEqual(ed.rows().map((r) => [r.key, r.fileOnly]).sort(), [['brightness', false], ['star_max_mag', true], ['zone_override', false]]);
+    assert.deepEqual(ed.apply(), { send: ['brightness = 2000', 'zone_override = auto'], needFile: ['star_max_mag'] });
+    assert.deepEqual(short(ed.fileRows()).length, 3);
+});
+
+test('the automatic zone takes the line out of the file', () => {
+    const ed = new SettingsEditor();
+    ed.load(FILE);
+    ed.sent('zone_override = auto');
+    assert.equal(ed.text, FILE.replace('zone_override', '#zone_override'));
+    assert.deepEqual([ed.list().map((r) => [r.key, valueText(r.key, r.from), valueText(r.key, r.to), r.on])], [[['zone_override', 'Etc/UTC', 'AUTO', 'save']]]);
+    ed.sent('zone_override = Etc/UTC');
+    assert.equal(ed.text, FILE);
 });
 
 test('without the clock\'s file only the edited lines are sent', () => {
@@ -168,12 +178,12 @@ test('the list says where each change goes', () => {
     const ed = new SettingsEditor();
     ed.load(FILE);
     ed.sent('colon_mode = toggle');
-    ed.edit(ed.text.replace('page_ms = 3000', 'page_ms = 5000').replace('zone_override = Etc/UTC', ''));
-    assert.deepEqual(ed.list().map((c) => [c.key, c.on]).sort(), [['colon_mode', 'save'], ['page_ms', 'both'], ['zone_override', 'file']]);
+    ed.edit(ed.text.replace('page_ms = 3000', 'page_ms = 5000').replace('zone_override = Etc/UTC', 'star_max_mag = 3'));
+    assert.deepEqual(ed.list().map((c) => [c.key, c.on]).sort(), [['colon_mode', 'save'], ['page_ms', 'both'], ['star_max_mag', 'file'], ['zone_override', 'both']]);
     ed.apply();
     ed.edit(FILE);
-    assert.deepEqual(ed.list().map((c) => [c.key, c.from, c.to, c.on]).sort(), [['colon_mode', 'toggle', 'solid', 'send'], ['page_ms', '5000', '3000', 'send']]);
-    assert.deepEqual([valueText('page_ms', null), valueText('zone_override', null), valueText('brightness', ''), valueText('text', ''), valueText('pps', undefined)], ['DEFAULT', 'AUTO', 'AUTO', '(EMPTY)', '?']);
+    assert.deepEqual(ed.list().map((c) => [c.key, c.from, c.to, c.on]).sort(), [['colon_mode', 'toggle', 'solid', 'send'], ['page_ms', '5000', '3000', 'send'], ['zone_override', null, 'Etc/UTC', 'send']]);
+    assert.deepEqual([valueText('page_ms', null), valueText('zone_override', 'UTC'), valueText('brightness', ''), valueText('text', ''), valueText('pps', undefined)], ['DEFAULT', 'AUTO', 'AUTO', '(EMPTY)', '?']);
 });
 
 test('pccd stores a text only over the one that was read', async () => {
