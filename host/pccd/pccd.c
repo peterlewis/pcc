@@ -145,6 +145,7 @@ static double g_last_ppson = 0;          // when we last wrote `pps = on` (monot
 
 // ---- daemon liveness / health state (file-scope so the /health handler can read it) --------------
 static long   g_nseen=0, g_nsent=0;   // $PMTXTS parsed / usable samples (promoted from main for /health)
+static long   g_ndamaged=0;           // $PMTXTS that did not arrive whole (wrong or missing checksum): not used
 static double g_last_sample_mono=0;   // now_mono_ns() of the last accepted PPS sample (0 = none yet)
 static double g_last_offset=0;        // last accepted offset, seconds (true - system)
 static int    g_serial_open=0;        // is the serial fd currently open?
@@ -725,7 +726,7 @@ static void hist_T(double wall, double off){
   rec_flush(f);
 }
 // NMEA-lite: only the fields the S row needs. Tolerant of empty fields; no checksum re-verify
-// (same policy as the $PMTXTS path — the clock's USB CDC link doesn't corrupt).
+// (these lines only fill the sky table of the recording; the pulse message, which sets time, is checked).
 static int hist_tok(const char *s, int idx, char *out, size_t cap){   // 0-based field after the address
   const char *p=strchr(s,','); if(!p) return -1; p++;
   for (int i=0;i<idx;i++){ p=strchr(p,','); if(!p) return -1; p++; }
@@ -1565,11 +1566,17 @@ static void cfg_sync_apply(void){
   _exit(0);
 }
 // One $PMCFG line from the clock. A set is used only if it arrives whole and in order.
-static void cfg_sync_line(const char *line){
+// A line from the clock is whole when it ends in '*' and the two hex digits of its checksum (NMEA: the XOR of
+// what stands between '$' and '*'), with nothing after them. The lines that pccd acts on get this check.
+static int nmea_sum_ok(const char *line){
   const char *st=strrchr(line,'*');
-  if (!st || strlen(st)<3) return;
+  if (line[0]!='$' || !st || !isxdigit((unsigned char)st[1]) || !isxdigit((unsigned char)st[2]) || st[3]) return 0;
   unsigned cs=0; for (const char *p=line+1;p<st;p++) cs^=(unsigned char)*p;
-  if (cs!=(unsigned)strtoul(st+1,NULL,16)) return;
+  return cs==(unsigned)strtoul(st+1,NULL,16);
+}
+static void cfg_sync_line(const char *line){
+  if (!nmea_sum_ok(line)) return;
+  const char *st=strrchr(line,'*');
   char b[160]; size_t bl=(size_t)(st-line);
   if (bl<8 || bl>=sizeof b) return;
   memcpy(b,line,bl); b[bl]=0;
@@ -1610,6 +1617,8 @@ static int req_header(const char *buf, const char *name, char *out, size_t cap);
 static int host_ok(const char *h);
 static int hist_export(Client *c, const char *series, const char *format, double from, double to);   // ditto
 static int g_listen = -1;
+typedef struct { unsigned long seq, epoch, subms, systick, load; long flags; long calerr; double temp; uint32_t dwt_pps,dwt_sof; unsigned sof_frame; int ext; } Pmtxts;
+static int parse_pmtxts(const char *line, Pmtxts *o);          // with the pulse message, below; self-tested
 
 static void b64(const unsigned char *in, int n, char *out){
   static const char T[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1931,6 +1940,20 @@ static int self_test(void){
         cfg_sync_line(b); }
       if (g_cfgset.n!=S[i].n){ fprintf(stderr,"cfg set FAIL %u: %d lines taken\n",i,g_cfgset.n); fail=1; } }
     g_cfgset.open=0; g_cfgset.n=0; opt_cfgsync=save; }
+  // The pulse message counts when its checksum is right, and has two digits and nothing after them.
+  { static const struct { const char *l; int ok; } M[] = {
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*2F", 1 },
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7,1000000000,512,999990000*0D", 1 },
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*2f", 1 },      // small letters are the same number
+      { "$PMTXTS,7,1798000001,0,79990,79999,-40,12,32,7*2F", 0 },      // a digit changed on the way
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*2", 0 },
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*2F0", 0 },
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7", 0 },
+      { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*", 0 },
+    };
+    for (unsigned i=0;i<sizeof M/sizeof *M;i++){ Pmtxts x;
+      if ((parse_pmtxts(M[i].l,&x)==0)!=M[i].ok){ fprintf(stderr,"pulse message FAIL %u: %s\n",i,M[i].l); fail=1; }
+      else if (M[i].ok && (x.epoch!=1798000000UL || x.flags!=7 || x.ext!=(i==1))){ fprintf(stderr,"pulse message FAIL %u: read wrong\n",i); fail=1; } } }
   fprintf(stderr,"[pccd] self-test %s\n",fail?"FAILED":"OK");
   return fail;
 }
@@ -2495,9 +2518,11 @@ static void ws_read(Client *c, int serial_fd){
 
 // ---- $PMTXTS ------------------------------------------------------------------------------------
 // $PMTXTS,seq,epoch,subms,systick,load,calerr,sincecal,temp,flags[,dwt_pps,sof_frame,dwt_sof]*CC
-typedef struct { unsigned long seq, epoch, subms, systick, load; long flags; long calerr; double temp; uint32_t dwt_pps,dwt_sof; unsigned sof_frame; int ext; } Pmtxts;
+// -1: not a pulse message, or one that did not arrive whole. Its second, its counts and its temperature are then
+// not used for anything: a changed digit would put a wrong time into chrony or a wrong row into the recording.
 static int parse_pmtxts(const char *line, Pmtxts *o){
   memset(o,0,sizeof *o);                                  // short (non-DWT) sentences leave the ext fields zero
+  if (strlen(line)>=512 || !nmea_sum_ok(line)) return -1;
   char body[512]; snprintf(body,sizeof body,"%s",line+1);
   char *star=strchr(body,'*'); if (star) *star=0;
   char *tok[16]; int nt=0; char *s=body+7;              // after "PMTXTS,"
@@ -3175,6 +3200,8 @@ int main(int argc, char **argv){
                 fprintf(stderr,"[pccd] pps seq=%lu flags=0x%lx REJECTED (need valid+pps; b0=%ld b1=%ld b2=%ld)\n",
                         x.seq, (unsigned long)x.flags, x.flags&1L, (x.flags>>1)&1L, (x.flags>>2)&1L);
               }
+            } else if (!g_ndamaged++){
+              fprintf(stderr,"[pccd] a pulse message with a wrong checksum arrived: it is not used (the count of these is given at exit)\n");
             }
           }
         } else if (overrun){
@@ -3195,6 +3222,7 @@ int main(int argc, char **argv){
     if (!did_serial && now_mono_ns()-t_iter < 1.0e6){ struct timespec ts={0,5*1000*1000}; nanosleep(&ts,NULL); }
   }
   fprintf(stderr,"[pccd] exiting — %ld PPS samples processed, %ld usable, %ld sent as avg%d groups, %ld outliers rejected\n",g_nseen,g_nsent,pf_groups,PF_AGG,pf_rejects);
+  if (g_ndamaged) fprintf(stderr,"[pccd] %ld pulse message%s arrived with a wrong checksum, and %s not used\n",g_ndamaged,g_ndamaged==1?"":"s",g_ndamaged==1?"was":"were");
   if (reg_dn>0){ double m=reg_dsum/reg_dn, v=reg_dsq/reg_dn-m*m; if(v<0)v=0;
     fprintf(stderr,"[pccd] SOF-regression vs IOKit anchor: n=%ld  bias=%+.1fus  jitter(RMS about mean)=%.1fus\n",reg_dn,m*1e-3,sqrt(v)*1e-3); }
   worker_stop(&g_web_child); worker_stop(&g_upd_child); upd_clear(1);     // a download ends here, and leaves nothing
