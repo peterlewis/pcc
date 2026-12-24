@@ -1,6 +1,7 @@
 // The whole app in Node: its real code and the real firmware, with a page that has no elements. `app.rv()` is what
 // the page would show (every {{name}} of index.html), and a test calls the app's own functions as the buttons do.
 // Nothing here reaches the network: `fetch` answers from this folder, from the pretend pccd, or with 404.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fakeBridge, frame, tick } from './fakes.mjs';
 
@@ -12,7 +13,10 @@ const store = (init = {}) => {
 const set = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 let n = 0;
 
-/// Start the app. `files` is the pretend clock's drive ({ 'config.txt': text, ... }), read through pccd.
+const bytes = (v) => (typeof v === 'string' ? new TextEncoder().encode(v) : new Uint8Array(v));
+
+/// Start the app. `files` is the pretend clock's drive ({ 'config.txt': text or bytes, ... }), read through pccd. Like
+/// pccd it stores a file only over the version that was read. `app.bridge.drive` holds it, `app.bridge.text(name)` reads it.
 /// `clock: false` starts pccd without a clock on USB, `pccd: false` without pccd. `left`: the user pressed
 /// DISCONNECT in this tab before, so the app does not connect by itself.
 /// `health` is added to what pccd answers on /health.
@@ -37,19 +41,23 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
         const real = globalThis[name];
         if (!real.unrefs) set(name, Object.assign((...a) => { const t = real(...a); if (new Error().stack.includes(new URL('js/', web).href)) t.unref?.(); return t; }, { unrefs: true }));
     }
-    const drive = { ...files };
+    const drive = { ...files }, version = (name) => 'v' + createHash('sha1').update(bytes(drive[name])).digest('hex').slice(0, 12);
     const bridge = fakeBridge({
         running: pccd,
         health: { ...(files['config.txt'] == null ? {} : { drive: '/Volumes/CLOCK' }), ...health },
         routes: {
             '/drive': (u, init) => {
-                const name = u.searchParams.get('file');
-                if (init.method === 'POST') { drive[name] = init.body; return Response.json({ ok: true, version: 'v2' }); }
-                return drive[name] == null ? new Response('', { status: 404 }) : new Response(drive[name], { headers: { 'X-Mtime': '1798000000', 'X-Version': 'v1' } });
+                const name = u.searchParams.get('file'), was = u.searchParams.get('was');
+                if (init.method === 'POST') {
+                    if (was && was !== version(name)) return new Response('config.txt has changed since it was read\n', { status: 409 });
+                    drive[name] = bytes(init.body);
+                    return Response.json({ ok: true, version: version(name) });
+                }
+                return drive[name] == null ? new Response('', { status: 404 }) : new Response(drive[name], { headers: { 'X-Mtime': '1798000000', 'X-Version': version(name) } });
             },
         },
     });
-    bridge.plugged = clock; bridge.drive = drive;
+    bridge.plugged = clock; bridge.drive = drive; bridge.text = (name) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes(drive[name]));
     const answer = globalThis.fetch;
     globalThis.fetch = async (url, init) => {
         const u = new URL(String(url), web);

@@ -110,6 +110,35 @@ export function plainText(text) {
     return String(text ?? '').normalize('NFKD').replace(/[\u2018\u2019\u2032]/g, "'").replace(/[\u201c\u201d\u2033]/g, '"')
         .replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[^\x20-\x7e]/g, '');
 }
+/// A config.txt whose `text` line has such letters only: the clock hands the line to its date board as it stands.
+export const showable = (text) => String(text ?? '').split('\n')
+    .map((l) => l.replace(/^( *t *e *x *t *=)([^]*?)(\r?)$/i, (all, head, value, end) => head + plainText(value) + end)).join('\n');
+
+// Older editors save one byte for each letter. What each of the 256 bytes stands for, and the way back.
+const LETTERS = new TextDecoder('windows-1252').decode(Uint8Array.from({ length: 256 }, (_, i) => i)), BYTES = new Map([...LETTERS].map((c, i) => [c, i]));
+/// The text of a file from its bytes, and the bytes again, so that what nobody edits goes back as it came. `bytewise`:
+/// it is no UTF-8, but has one byte for each letter. (A letter that has no such byte makes the file UTF-8.)
+export function fromBytes(bytes) {
+    try { return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), bytewise: false }; }
+    catch { return { text: Array.from(bytes, (b) => LETTERS[b]).join(''), bytewise: true }; }
+}
+export function toBytes(text, bytewise = false) {
+    return bytewise && [...text].every((c) => BYTES.has(c)) ? Uint8Array.from(text, (c) => BYTES.get(c)) : new TextEncoder().encode(text);
+}
+
+/// `now` is `was` after an edit in a text box, which has \n alone. Every line gets its own line end back, and a new one
+/// the end that the file has.
+export function withEnds(now, was) {
+    const old = String(was).split('\n'), out = String(now).replace(/\r\n/g, '\n').split('\n'), usual = was.includes('\r\n') ? '\r' : '', last = old.length - 1;
+    const bare = (l) => l.replace(/\r$/, ''), least = Math.min(out.length, old.length);
+    let head = 0, tail = 0;
+    while (head < least && out[head] === bare(old[head])) head++;
+    while (tail < least - head && out[out.length - 1 - tail] === bare(old[last - tail])) tail++;
+    return out.map((l, i) => {
+        const o = i >= out.length - tail ? i - out.length + old.length : i < old.length - tail ? i : -1, own = o >= 0 && old[o].endsWith('\r') ? '\r' : '';
+        return l + (i === out.length - 1 ? (o === last ? own : '') : o >= 0 && o < last ? own : usual);
+    }).join('\n');
+}
 
 const asSettings = (x) => (x instanceof Map ? x : readSettings(x));
 /// What a key means in these settings: its line, else the power-on value.
@@ -148,24 +177,29 @@ export function commandsFor(list) {
 }
 
 /// `text` with these keys set: on the lines that set them, else on a switched-off line of the template
-/// (`#brightness = 0.5`), else on a line of its own at the end. null switches the key's lines off.
+/// (`#brightness = 0.5`, one value and no more: words after it are a comment), else on a line of its own at the end.
+/// null switches the key's lines off. The other lines stay as they are, with their line ends.
 export function setLines(text, pairs) {
-    const src = String(text ?? ''), nl = src.includes('\r\n') ? '\r\n' : '\n', lines = src.split(/\r?\n/), added = [];
+    const src = String(text ?? ''), cr = src.includes('\r\n') ? '\r' : '', lines = src.split('\n'), added = [];
     for (const [key, value] of pairs) {
         const k = key.toLowerCase(), sets = [], offs = [];
         lines.forEach((l, i) => {
-            const m = /^ *([#;]?)\s*([A-Za-z0-9_]+)\s*=/.exec(l);
-            if (m && m[2].toLowerCase() === k) (m[1] ? offs : sets).push(i);
+            const m = /^ *([#;]?)\s*([A-Za-z0-9_]+)\s*=\s*(.*)/.exec(l);
+            if (!m || m[2].toLowerCase() !== k) return;
+            if (!m[1]) sets.push(i);
+            else if (/^[^\s,]*(\s*,\s*[^\s,]+)?\s*$/.test(m[3])) offs.push(i);
         });
         if (value == null) for (const i of sets) lines[i] = '#' + lines[i];
-        else if (sets.length || offs.length) for (const i of sets.length ? sets : offs.slice(0, 1)) lines[i] = lines[i].replace(/^ *[#;]?\s*([A-Za-z0-9_]+\s*= ?).*$/, (all, head) => head + value);
-        else added.push(key + ' = ' + value);
+        else if (sets.length || offs.length) for (const i of sets.length ? sets : offs.slice(0, 1)) lines[i] = lines[i].replace(/^ *[#;]?\s*([A-Za-z0-9_]+\s*= ?)[^\r]*/, (all, head) => head + value);
+        else added.push(key + ' = ' + value + cr);
     }
     if (added.length) {
+        const n = lines.length;
         while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-        lines.push(...(lines.length ? [''] : []), ...added, '');
+        if (lines.length === n) lines[n - 1] += cr;                               // it was the last line, without an end
+        lines.push(...(lines.length ? [cr] : []), ...added, '');
     }
-    return lines.join(nl);
+    return lines.join('\n');
 }
 
 /// config.txt as the clock runs it: the file, with the choices of the clock's own menu that stand

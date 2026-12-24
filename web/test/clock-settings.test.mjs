@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { firmware } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
-import { POWER_ON, brightnessOf, changes, commandsFor, meaning, readSettings, running, setLines } from '../js/clock-settings.js';
+import { brightnessOf, changes, commandsFor, fromBytes, meaning, POWER_ON, readSettings, running, setLines, showable, toBytes, withEnds } from '../js/clock-settings.js';
 
 const plain = (text) => Object.fromEntries([...readSettings(text)].map(([k, s]) => [k, s.value]));
 
@@ -92,6 +92,40 @@ test('laying values over a text changes their lines and no other', () => {
     assert.equal(setLines(t, []), t);
     assert.equal(running(DEFAULT_CONFIG), DEFAULT_CONFIG);
     assert.deepEqual(changes(DEFAULT_CONFIG, running(DEFAULT_CONFIG, [['brightness', '1000'], ['MODE_MOON', 'on']])).map((c) => c.key).sort(), ['MODE_MOON', 'brightness']);
+});
+
+test('a comment about a setting is no switched-off setting', () => {
+    const on = 'MODE_ISO8601_STD = on\r\n';
+    for (const note of ['# brightness = 0.5 is good at night, 0.8 in summer', '#brightness = 0.5 (night)', '; brightness = see the manual'])
+        assert.equal(setLines(on + note + '\r\n', [['brightness', '0.7']]), on + note + '\r\n\r\nbrightness = 0.7\r\n');
+    for (const off of ['#BS2 = 0.1, 0.2', '# BS2=0.1,0.2', ';BS2 ='])
+        assert.equal(setLines(on + off + '\r\n', [['BS2', '0,1']]).replace(/ ?= ?/g, '='), 'MODE_ISO8601_STD=on\r\nBS2=0,1\r\n');
+});
+
+test('each line keeps its own line end', () => {
+    const t = 'a = 1\nnmea = all\r\n# two\npage_ms = 3000\n# end';
+    assert.equal(setLines(t, [['nmea', 'rmc'], ['page_ms', '5000']]), 'a = 1\nnmea = rmc\r\n# two\npage_ms = 5000\n# end');
+    assert.equal(setLines(t, [['cuckoo', 'trust']]), t + '\r\n\r\ncuckoo = trust\r\n');
+    const box = t.replace(/\r/g, '');                                     // what a text box holds
+    assert.equal(withEnds(box, t), t);
+    assert.equal(withEnds(box.replace('3000', '5000').replace('a = 1', 'a = 2'), t), t.replace('3000', '5000').replace('a = 1', 'a = 2'));
+    assert.equal(withEnds(box.replace('# two\n', ''), t), t.replace('# two\n', ''));
+    assert.equal(withEnds(box.replace('# two', '# two\nnew = 1'), t), t.replace('# two\n', '# two\nnew = 1\r\n'), 'a new line has the end that the file has');
+    assert.equal(withEnds('', t), '');
+    assert.equal(withEnds(box, ''), box);
+});
+
+test('a text line for the display has plain letters, and the rest of the file stays', () => {
+    const t = '# Zürich\r\nTe xt = Grüße, “É” – 21°\r\nzone2 = Europe/Zürich\r\ntext=ok\n';
+    assert.equal(showable(t), '# Zürich\r\nTe xt = Grue, "E" - 21\r\nzone2 = Europe/Zürich\r\ntext=ok\n');
+    assert.equal(showable(DEFAULT_CONFIG), DEFAULT_CONFIG);
+});
+
+test('the bytes of a file come back as they were, whatever they are', () => {
+    const all = Uint8Array.from({ length: 256 }, (_, i) => i), utf8 = new TextEncoder().encode('\ufeff# 21°C – Zürich\r\n');
+    for (const b of [all, utf8, new Uint8Array(0)]) { const { text, bytewise } = fromBytes(b); assert.deepEqual(toBytes(text, bytewise), b); }
+    assert.deepEqual([fromBytes(utf8), fromBytes(Uint8Array.of(0x32, 0x31, 0xb0, 0x43))], [{ text: '\ufeff# 21°C – Zürich\r\n', bytewise: false }, { text: '21°C', bytewise: true }]);
+    assert.deepEqual(toBytes('21°Ω', true), new TextEncoder().encode('21°Ω'), 'a letter that has no byte of its own');
 });
 
 // ---- the firmware -------------------------------------------------------------------------------

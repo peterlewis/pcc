@@ -134,24 +134,37 @@ export function fatStamp(msEpoch) {
   };
 }
 
-/// Which KIDs / MODE_* keys does this config.txt DEFINE? (rebuilt each load, like cfg_*_defined.)
-/// Returns { simple: bitmask by KID, modeKeys: Set<'MODE_XXX'> (uppercased) }.
-export function cfgDefined(text) {
-  const simpleByKey = new Map();
-  for (const k of KIDS) for (const key of k.cfgKeys) simpleByKey.set(key, k.kid);
-  let simple = 0;
-  const modeKeys = new Set();
+// The key that config.txt has for a mode: one for the two ordinals of the firmware's checksum display.
+const modeKey = (name) => name.replace(/^(MODE_FIRMWARE_CRC)_[TD]$/, '$1');
+
+/// What this config.txt says about the settings that the menu has too: { simple: Map of KID -> its lines, modes: Map of
+/// 'MODE_XXX' -> on? }.
+export function cfgLines(text) {
+  const kidOf = new Map(KIDS.flatMap((k) => k.cfgKeys.map((key) => [key, k.kid])));
+  const simple = new Map(), modes = new Map();
   for (const raw of String(text || '').split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line[0] === '#' || line[0] === ';') continue;
-    const eq = line.indexOf('=');
-    if (eq < 0) continue;
-    const key = line.slice(0, eq).trim().toLowerCase();
-    const kid = simpleByKey.get(key);
-    if (kid) simple |= 1 << kid;
-    else if (key.startsWith('mode_')) modeKeys.add(key.toUpperCase());
+    const line = raw.replace(/ /g, ''), eq = line.indexOf('=');        // the firmware passes over every space
+    if (eq < 1 || line[0] === '#' || line[0] === ';') continue;
+    const key = line.slice(0, eq).toLowerCase(), value = line.slice(eq + 1, eq + 32), kid = kidOf.get(key);
+    if (kid) simple.set(kid, (simple.get(kid) || '') + `${key}=${value}\n`);
+    else if (key.startsWith('mode_')) modes.set(key.toUpperCase(), /^(on|enabled|1)$/i.test(value));
   }
-  return { simple, modeKeys };
+  return { simple, modes };
+}
+
+/// What the store holds once the clock has read a config.txt that changed from `was` to `now`: the file takes a setting back
+/// when its line for it is new or says something else, and that choice is deleted (menu_reconcile). A line that went
+/// away beats nothing. A store of an earlier firmware goes by the file's time instead (winningOverrides).
+export function afterChange(parsed, was, now, modeName) {
+  if (!parsed || !parsed.found || !parsed.fileRecord) return parsed;
+  const a = cfgLines(was), b = cfgLines(now);
+  let { simpleMask, modesMask } = parsed;
+  for (const [kid, lines] of b.simple) if (lines !== a.simple.get(kid)) simpleMask &= ~(1 << kid);
+  for (let m = 0; m < 64; m++) {
+    const key = modeKey((modeName && modeName(m)) || '');
+    if (b.modes.has(key) && b.modes.get(key) !== a.modes.get(key)) modesMask &= ~(1n << BigInt(m));
+  }
+  return { ...parsed, simpleMask, modesMask };
 }
 
 /// Apply the firmware's merge rule. `modeName(ordinal)` maps a firmware MODE_* ordinal to its
@@ -159,7 +172,7 @@ export function cfgDefined(text) {
 /// compiled firmware). Returns per-key verdicts for the UI plus the effective winners for the face.
 export function winningOverrides(parsed, cfgText, cfgMtimeMs, modeName) {
   if (!parsed || !parsed.found) return null;
-  const def = cfgDefined(cfgText);
+  const def = cfgLines(cfgText);
   const now = Number.isFinite(cfgMtimeMs) ? fatStamp(cfgMtimeMs) : null;
   const stampOk = !!(now && (parsed.stamp.fdate || parsed.stamp.ftime) &&
     parsed.stamp.fdate === now.fdate && parsed.stamp.ftime === now.ftime);
@@ -184,7 +197,7 @@ export function winningOverrides(parsed, cfgText, cfgMtimeMs, modeName) {
   const entries = [];
   for (const k of KIDS) {
     if (!(parsed.simpleMask & (1 << k.kid))) continue;
-    const cfgHasIt = !!(def.simple & (1 << k.kid));
+    const cfgHasIt = def.simple.has(k.kid);
     entries.push({ id: k.id, label: k.label, value: fmt[k.id](), wins: perSetting || !cfgHasIt || stampOk, cfgHasIt });
   }
   const modes = [];
@@ -195,8 +208,9 @@ export function winningOverrides(parsed, cfgText, cfgMtimeMs, modeName) {
     // so it never wins. Without a lookup there's no telling, so the row is taken at face value.
     const fwName = modeName ? modeName(m) : null;
     const known = !modeName || !!fwName;
-    const name = fwName || `MODE #${m}`;
-    const cfgHasIt = def.modeKeys.has(name);
+    const name = fwName ? modeKey(fwName) : `MODE #${m}`;
+    if (modes.some((x) => x.name === name)) continue;
+    const cfgHasIt = def.modes.has(name);
     modes.push({ ordinal: m, name, known, on: !!((parsed.modesVal >> BigInt(m)) & 1n), wins: known && (perSetting || !cfgHasIt || stampOk), cfgHasIt });
   }
   return { perSetting, stampOk, stamp: parsed.stamp, gen: parsed.gen, entries, modes };

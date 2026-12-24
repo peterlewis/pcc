@@ -295,10 +295,10 @@ export class BridgeClock extends EventTarget {
     /// Rewrite config.txt on the clock's drive through the daemon, which gates the write on this page's Origin
     /// (the same allow-list as the WebSocket). A text/plain body keeps the request CORS-simple: no preflight.
     /// `was` is the version that was read: the file is stored only while it is still that one, else this
-    /// rejects with `.changed`. Resolves { ok, bytes, version }.
-    static async driveWrite(name, text, was = null) {
+    /// rejects with `.changed`. `body` is its text or its bytes. Resolves { ok, bytes, version }.
+    static async driveWrite(name, body, was = null) {
         const r = await fetch(`http://${BridgeClock.authority()}/drive?file=${encodeURIComponent(name)}${was ? '&was=' + encodeURIComponent(was) : ''}`,
-            { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: text });
+            { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body });
         if (r.status === 409) throw Object.assign(new Error('config.txt changed on the drive since it was read'), { changed: true });
         if (!r.ok) throw new Error('drive write HTTP ' + r.status + ': ' + (await r.text()).trim());
         return r.json();

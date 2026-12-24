@@ -12,8 +12,9 @@
 //
 // Chromium only (Web Serial). Gate the connect button on isSupported().
 
-import { Clock, BridgeClock } from './serial.js?v=28';
-import { ClockSession } from './clock-session.js?v=1';
+import { Clock, BridgeClock } from './serial.js?v=29';
+import { ClockSession } from './clock-session.js?v=2';
+import { fromBytes, toBytes } from './clock-settings.js?v=3';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=5';
 import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=18';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
@@ -669,11 +670,11 @@ export function createRealDevice(session, opts = {}) {
                 types: [{ description: 'Mk IV config.txt', accept: { 'text/plain': ['.txt', '.TXT'] } }],
                 excludeAcceptAllOption: false, multiple: false,
             });
-            const file = await fh.getFile();
-            const text = await file.text();
-            // Return the handle too so the editor can write back to the same file (write-gated).
-            return { name: file.name, text, fh };
+            // The handle too, so that the editor can write back to the same file.
+            return { name: (await fh.getFile()).name, ...await this.readFile(fh), fh };
         },
+        /// The text of a file, and how its bytes stand for it (clock-settings.js fromBytes).
+        async readFile(fh) { return fromBytes(new Uint8Array(await (await fh.getFile()).arrayBuffer())); },
 
         /// Read the WHOLE CLOCK volume in one gesture: pick the drive root, get config.txt (text +
         /// mtime + writable handle) AND SETTINGS.BIN (the ≥v0.0.5 on-device menu-override store, if
@@ -699,7 +700,6 @@ export function createRealDevice(session, opts = {}) {
             }
             if (!fh) throw new Error('No config.txt in that folder. Pick the CLOCK drive root.');
             file = await fh.getFile();
-            const text = await file.text();
             let settings = null;
             try {
                 for await (const [name, h] of dir.entries()) {
@@ -709,7 +709,7 @@ export function createRealDevice(session, opts = {}) {
                     }
                 }
             } catch (e) { /* stock firmware / older image: no SETTINGS.BIN — baseline only */ }
-            return { name: file.name, text, fh, mtime: file.lastModified, settings, via: 'picker' };
+            return { name: file.name, ...await this.readFile(fh), fh, mtime: file.lastModified, settings, via: 'picker' };
         },
         /// Remember / recall the picked CLOCK-drive handle across reloads.
         rememberClockVolume(dir) { return handleCell('readwrite', (st) => st.put(dir, 'clock')); },
@@ -744,20 +744,19 @@ export function createRealDevice(session, opts = {}) {
         async readClockVolumeBridge() {
             const file = await BridgeClock.driveRead('config.txt');
             if (!file) throw new Error('pccd sees the clock drive, but there is no config.txt on it');
-            const text = new TextDecoder().decode(file.bytes);
             let settings = null;
             try { const sb = await BridgeClock.driveRead('SETTINGS.BIN'); if (sb) settings = sb.bytes; } catch (e) { /* stock firmware: none */ }
-            return { name: 'config.txt', text, fh: null, mtime: file.mtime, version: file.version, settings, via: 'bridge' };
+            return { name: 'config.txt', ...fromBytes(file.bytes), fh: null, mtime: file.mtime, version: file.version, settings, via: 'bridge' };
         },
         /// Rewrite config.txt on the clock's drive through pccd (origin-gated there; temp file + rename on disk).
-        /// `was` is what was read: { text, version }. Rejects with `.changed` when the file is not that any more
+        /// `was` is what was read: { text, bytewise, version }. Rejects with `.changed` when the file is not that any more
         /// (the clock's own menu writes it too). Resolves the new version.
         async writeConfigBridge(text, was) {
             if (!was.version) {                       // an older pccd cannot compare: look first
                 const now = await BridgeClock.driveRead('config.txt');
-                if (now && new TextDecoder().decode(now.bytes) !== was.text) throw Object.assign(new Error('config.txt changed on the drive since it was read'), { changed: true });
+                if (now && fromBytes(now.bytes).text !== was.text) throw Object.assign(new Error('config.txt changed on the drive since it was read'), { changed: true });
             }
-            return (await BridgeClock.driveWrite('config.txt', text, was.version)).version || null;
+            return (await BridgeClock.driveWrite('config.txt', toBytes(text, was.bytewise), was.version)).version || null;
         },
 
         /// Write edited text back to a config.txt file handle (from readConfigFile). Re-checks
@@ -768,9 +767,9 @@ export function createRealDevice(session, opts = {}) {
             let perm = await fh.queryPermission(opt);
             if (perm !== 'granted') perm = await fh.requestPermission(opt);
             if (perm !== 'granted') throw new Error('Write permission denied');
-            if (await (await fh.getFile()).text() !== was.text) throw Object.assign(new Error('config.txt changed on the drive since it was read'), { changed: true });
+            if ((await this.readFile(fh)).text !== was.text) throw Object.assign(new Error('config.txt changed on the drive since it was read'), { changed: true });
             const w = await fh.createWritable();
-            await w.write(text);
+            await w.write(toBytes(text, was.bytewise));
             await w.close();
             return true;
         },

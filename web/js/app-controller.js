@@ -10,7 +10,7 @@ import { prepReview, drawReview, tAtX } from './review.js?v=3';
 import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=11';
 import { subSatellitePoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
-import { brightnessOf, plainText, readSettings, running, setLines } from './clock-settings.js?v=2';
+import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=3';
 import { SPECIAL, commandsForPatch, nextScroll, textLine, tolerances } from './clock-commands.js?v=3';
 import { ownZone, zoneAt } from './zones.js?v=1';
 import { driftFit, fixKind, fixName, lasted, lockState, num, pulses, tiny } from './readings.js?v=2';
@@ -141,7 +141,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=107'), import('./charts.js?v=116'), import('./realdev.js?v=131'), import('./emu-driver.js?v=49'), import('./ppsts.js?v=18'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=107'), import('./charts.js?v=116'), import('./realdev.js?v=131'), import('./emu-driver.js?v=49'), import('./ppsts.js?v=18'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -325,7 +325,8 @@ class Component extends DcLite {
       el.addEventListener('change', async (e) => {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
-        this.cfgEd.edit(await file.text());          // the list shows its whole difference; nothing is sent yet
+        // The list shows its whole difference. Nothing is sent yet.
+        this.cfgEd.edit(fromBytes(new Uint8Array(await file.arrayBuffer())).text.replace(/^\ufeff/, ''));
         e.target.value = '';                         // the same file can be picked again
         this.fillCfgEditor(); this.setState({ cfgSaid: '' });
       });
@@ -780,12 +781,12 @@ class Component extends DcLite {
   // itself. Every control that changes a setting changes the text too, so SAVE and EXPORT have it.
   appCfg = new SettingsEditor(DEFAULT_CONFIG);
   cfgEd = this.appCfg;
-  fillCfgEditor() { const el = this.els.cfgEditor; if (el && el.value !== this.cfgEd.text) el.value = this.cfgEd.text; }
+  fillCfgEditor() { const el = this.els.cfgEditor, text = this.cfgEd.text.replace(/\r\n?/g, '\n'); if (el && el.value !== text) el.value = text; }
   settingSent(line) { if (this.cfgEd.sent(line)) this.fillCfgEditor(); }
   useEditor(ed) {
     this.cfgEd = ed;
     this.cfgHandle = null; this._cfgVia = null; this._cfgRead = null; this._menuOvr = this._menuOvrParsed = null;
-    this._devCaps = null;                              // the modes that the clock knows: all of them, until its file says
+    this._devCaps = null;                              // the modes that its file says the clock has
     this._modeSent = false;                            // the clock does not report what its display shows
     this.fillCfgEditor(); this.setState({ cfgName: '', cfgSaid: '' });
   }
@@ -838,7 +839,8 @@ class Component extends DcLite {
     }
     if (!(S && S.real && S.connected)) return;
     const { send, needFile } = ed.apply();
-    for (const line of send) this.command(line);
+    this.fillCfgEditor();
+    for (const line of send) this.command(line, true);
     this.showSettings();
     this.setState({ cfgSaid: `${send.length} sent.` + (ed.edited ? ' SAVE TO CLOCK keeps the changes after a restart.' : '')
       + (needFile.length ? ` ${needFile.join(', ')}: with SAVE only.` : '') });
@@ -848,27 +850,34 @@ class Component extends DcLite {
     const ed = this.cfgEd, st = this.state, log = (m, bad) => { if (this.session && this.session.log) this.session.log('tx', m, bad); };
     if (!this.cfgCanSave() || !st.cfgWrite || !ed.edited || this._cfgSaving) return;
     this._cfgSaving = true;
-    const text = ed.text, viaBridge = !this.cfgHandle;
+    ed.text = ed.wanted; this.fillCfgEditor();         // the box shows what goes into the file
+    const text = ed.text, was = this._cfgRead, viaBridge = !this.cfgHandle;
     try {
-      const version = viaBridge ? await this.realdev.writeConfigBridge(text, this._cfgRead) : (await this.realdev.writeConfigFile(this.cfgHandle, text, this._cfgRead), null);
-      this._cfgRead = { text, version };
-      ed.text = text; ed.saved();
+      const version = viaBridge ? await this.realdev.writeConfigBridge(text, was) : (await this.realdev.writeConfigFile(this.cfgHandle, text, was), null);
+      log(`[config] wrote ${st.cfgName} (${toBytes(text, was.bytewise).length} bytes) to the CLOCK drive` + (viaBridge ? ' via pccd' : ''));
+      if (this.cfgEd !== ed) return;                   // DISCONNECT, meanwhile
+      this._cfgRead = { ...was, text, version };
+      ed.saved(text, this.menuOver(text, Date.now(), was.text));
       this.fillCfgEditor();
-      log(`[config] wrote ${st.cfgName} (${text.length} bytes) to the CLOCK drive` + (viaBridge ? ' via pccd' : ''));
       this.runSettings();
       this.setState({ cfgSaid: 'Saved. The clock reads the file now.' });
     } catch (e) {
       log('config write failed: ' + ((e && e.message) || e), true);
       this.setState({ cfgSaid: 'Not saved: ' + ((e && e.message) || e) });
-      if (e && e.changed) {
+      if (e && e.changed && this.cfgEd === ed) {
         if (viaBridge) await this.readClockDrive('auto');
-        else { const now = await (await this.cfgHandle.getFile()).text(); this._cfgRead = { text: now, version: null }; ed.load(now, 'clock', [], true); this.fillCfgEditor(); this.runSettings(); }
+        else {
+          this._cfgRead = await this.realdev.readFile(this.cfgHandle);
+          ed.load(this._cfgRead.text, 'clock', this.menuOver(this._cfgRead.text, Date.now(), was.text), true);
+          this.fillCfgEditor(); this.runSettings();
+        }
         this.setState({ cfgSaid: 'config.txt changed on the drive. Check the list, then save again.' });
       }
     } finally { this._cfgSaving = false; }
   }
   exportSettings() {
-    const url = URL.createObjectURL(new Blob([this.cfgEd.text], { type: 'text/plain' })), a = document.createElement('a');
+    const bytes = toBytes(this.cfgEd.wanted, this._cfgRead && this._cfgRead.bytewise);
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'text/plain' })), a = document.createElement('a');
     a.href = url; a.download = 'config.txt'; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -2437,15 +2446,14 @@ class Component extends DcLite {
   // yet a device's on-disk config.txt can still carry a stale "MODE_SUNDIAL" line). Treat them as
   // one capability so detection/reflection never false-alarms on the naming drift. Bidirectional.
   get MODE_ALIASES() { return { MODE_SOLAR: ['MODE_SUNDIAL'], MODE_SUNDIAL: ['MODE_SOLAR'] }; }
-  // Is `modeConst` present in the read device caps (alias-aware)? Caller guards this._devCaps != null.
-  _devCapListed(modeConst) {
-    if (this._devCaps.has(modeConst)) return true;
-    const a = this.MODE_ALIASES[modeConst];
-    return !!(a && a.some((k) => this._devCaps.has(k)));
-  }
+  // The modes of the connected clock's firmware, or null when they are not known. Its config.txt tells them only as one of
+  // the firmware's own sample files (adoptClockVolume), and a clock that sends $PMTXTS has a firmware with all modes.
+  get devCaps() { const P = this.session && this.session.S.pps; return P && P.seq != null ? null : this._devCaps; }
+  // Is `modeConst` one of them, under any of its names? Caller guards this.devCaps != null.
+  _devCapListed(modeConst) { return [modeConst, ...(this.MODE_ALIASES[modeConst] || [])].some((k) => this.devCaps.has(k)); }
   // The display modes only: a file does not need a line for a test or a text.
   deviceSupportsMode(modeConst) {
-    return this.appMode() !== 'connected' || !this._devCaps || !this.MODE_DEFS.some((d) => d.mode === modeConst) || this._devCapListed(modeConst);
+    return this.appMode() !== 'connected' || !this.devCaps || !this.MODE_DEFS.some((d) => d.mode === modeConst) || this._devCapListed(modeConst);
   }
   // Show one of the display modes: it goes on, and a text, a countdown, a test or BLANK ends.
   showMode(key, more = {}) { this.set2({ ...more, currentMode: key, mode: 'time', standby: false, diag: 'off' }); }
@@ -3113,11 +3121,11 @@ class Component extends DcLite {
       // Capability note: when a stock clock is connected whose firmware lacks some rollup modes,
       // say so (they still work in the emulator). Empty for the emulator / an unread device = full.
       modesCapNote: (() => {
-        if (!this._devCaps) return '';
+        if (!this.devCaps) return '';
         const lack = this.MODE_DEFS.filter((d) => !this._devCapListed(d.mode)).map((d) => d.label);
         return lack.length ? ('DEVICE FIRMWARE LACKS ' + lack.join(' · ') + ' — EMULATOR ONLY') : '';
       })(),
-      modesCapOn: !!(this._devCaps && this.MODE_DEFS.some((d) => !this._devCapListed(d.mode))),
+      modesCapOn: !!(this.devCaps && this.MODE_DEFS.some((d) => !this._devCapListed(d.mode))),
       // Cycle the enabled set (what the buttons do) + the "currently on the face" read-out.
       onModePrev: () => this.cycleMode(-1), onModeNext: () => this.cycleMode(1),
       modeCurLabel: !this.emu || this.appMode() === 'standby' ? (this.modeDef(st.currentMode) || { label: '—' }).label : st.standby ? SPECIAL.blank.label : this.shownBy(this.emu).label,
@@ -3812,29 +3820,32 @@ class Component extends DcLite {
   // The clock's drive was read, by any route. config.txt, with the choices of the clock's own menu that stand
   // (SETTINGS.BIN), is what the clock runs: the editor, the emulator and the controls take it.
   adoptClockVolume(r) {
-    let ovr = null, parsed = null;
-    if (r.settings && this.SB) {
-      parsed = this.SB.parseSettingsBin(r.settings);
-      ovr = this.SB.winningOverrides(parsed, r.text, r.mtime, this.fwModeName());
-      if (!parsed.found) parsed = null;
-    }
-    const menu = ovr && parsed ? this.SB.menuToConfigLines(parsed, ovr, true) : [], own = readSettings(running(r.text, menu));
-    if (this.cfgEd === this.appCfg) this.useEditor(new SettingsEditor());   // the drive alone, without a serial connection
-    this._menuOvr = ovr; this._menuOvrParsed = parsed;                      // for the menu panel and MERGE INTO config.txt
-    this.cfgHandle = r.fh || null; this._cfgVia = r.via || 'picker'; this._cfgRead = { text: r.text, version: r.version || null };
+    const store = r.settings && this.SB ? this.SB.parseSettingsBin(r.settings) : null;
+    this._menuOvrParsed = store && store.found ? store : null;
+    const menu = this.menuOver(r.text, r.mtime), ovr = this._menuOvr, own = readSettings(running(r.text, menu));
+    this.cfgHandle = r.fh || null; this._cfgVia = r.via || 'picker'; this._cfgRead = { text: r.text, bytewise: r.bytewise, version: r.version || null };
     this.cfgEd.load(r.text, 'clock', menu, true);
     this.fillCfgEditor();
     if (this.realdev && this.realdev.settingsRead) this.realdev.settingsRead(own);
-    // The sample file of each firmware has a line for every mode that it knows. A drive with SETTINGS.BIN is from
-    // the current one, however short its file is.
-    const modes = [...own.keys()].filter((k) => k.startsWith('mode_')).map((k) => k.toUpperCase());
-    this._devCaps = r.settings || !modes.length ? null : new Set(modes);
+    // The sample file of each firmware has a line for every mode that it knows, and all of them have these. A shorter
+    // file says nothing about the firmware. A drive with SETTINGS.BIN is from the current one.
+    const modes = new Set([...own.keys()].filter((k) => k.startsWith('mode_')).map((k) => k.toUpperCase()));
+    const sample = ['ISO8601_STD', 'ISO_ORDINAL', 'ISO_WEEK', 'UNIX', 'JULIAN_DATE', 'MODIFIED_JD', 'SHOW_OFFSET', 'SHOW_TZ_NAME', 'COUNTDOWN', 'SATVIEW', 'STANDBY', 'TEXT'].every((m) => modes.has('MODE_' + m));
+    this._devCaps = sample && !r.settings ? modes : null;
     this.runSettings();
     const n = ovr ? ovr.entries.length + ovr.modes.filter((m) => m.known !== false).length : 0;
     const how = r.via === 'bridge' ? 'via pccd' : r.via === 'remembered' ? 'remembered drive' : 'picked';
     if (this.session.log) this.session.log('rx', `[config] ${r.name} (${how}): colon=${this.state.colon} · ${this.enabledModeKeys().length} modes enabled`
       + (n ? ` · ${n} menu choice${n === 1 ? '' : 's'} (SETTINGS.BIN gen ${ovr.gen})` : ''));
     this.setState({ cfgName: r.name, cfgReopen: false, cfgNote: '' });
+  }
+
+  // The choices of the clock's own menu that stand over this config.txt, as lines of it: for the editor, and in _menuOvr for
+  // the menu panel and MERGE INTO config.txt. `was`: the file that the clock had when its store was read, when this one is newer.
+  menuOver(text, mtime, was = text) {
+    const name = this.fwModeName(), store = this._menuOvrParsed = this._menuOvrParsed && this.SB.afterChange(this._menuOvrParsed, was, text, name);
+    this._menuOvr = store ? this.SB.winningOverrides(store, text, mtime, name) : null;
+    return store ? this.SB.menuToConfigLines(store, this._menuOvr, true) : [];
   }
 
   // ---- flight-recorder archive (pccd /history, else the browser log) ------------------------------

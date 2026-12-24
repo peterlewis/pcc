@@ -12,7 +12,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 const _here = fileURLToPath(new URL('.', import.meta.url));
 const _tmp = mkdtempSync(join(tmpdir(), 'sbin-'));
 copyFileSync(join(_here, '../../js/settings-bin.js'), join(_tmp, 'settings-bin.mjs'));
-const { parseSettingsBin, winningOverrides, fatStamp, crc16ccitt, EE_MAGIC, MODE_NAMES, menuToConfigLines } =
+const { parseSettingsBin, winningOverrides, afterChange, fatStamp, crc16ccitt, EE_MAGIC, MODE_NAMES, menuToConfigLines } =
   await import(pathToFileURL(join(_tmp, 'settings-bin.mjs')).href);
 
 const M = await factory();
@@ -241,6 +241,44 @@ check('round trip: MODE_ZONE2 enabled', modeEnabled(zone2) === 1);
   img9[xo + 62] ^= 0xff;
   const p10 = parseSettingsBin(img9), v10 = winningOverrides(p10, 'freq_hold = off\n', Date.now(), nameFor);
   check('without its file record the stamp rule applies: config.txt wins the key it names', xo >= 0 && p10.fileRecord === false && v10.perSetting === false && v10.entries.find((x) => x.id === 'freqHold').wins === false);
+}
+
+// ---- a config.txt that changes under stored choices: afterChange says what the firmware deletes ----------
+{
+  const put = w('emu_register_file', 'void', ['string', 'number', 'number']), stamp = w('emu_file_mtime', 'void', ['number', 'number']), read = w('emu_read_config'), forget = w('emu_factory_reset', 'void');
+  let at = 200;
+  const file = (text) => {
+    const b = new TextEncoder().encode(text), ptr = M._malloc(b.length || 1);
+    M.HEAPU8.set(b, ptr); put('/CONFIG.TXT', ptr, b.length); at++; stamp(at, at); read();
+  };
+  const choose = (sec, label) => {
+    toL0(); ev(EVT.S1); ev(EVT.REL);
+    for (let g = 0; secOf() !== sec && g < 8; g++) ev(EVT.BTN1);
+    ev(EVT.S1); ev(EVT.REL);
+    for (let h = 0; !row().startsWith(label) && h < 40; h++) ev(EVT.BTN1);
+    const found = row().startsWith(label);
+    ev(EVT.S1); ev(EVT.REL); ev(EVT.BTN1); ev(EVT.S1); ev(EVT.REL); toL0();
+    return found;
+  };
+  const A = 'MODE_ISO8601_STD = on\r\nMODE_ZONE2 = off\r\npage_ms = 3000\r\nfreq_hold = off\r\ntc_learn = off\r\ntc_apply = off\r\nbrightness_report = off\r\n';
+  const was = (what, B, gone) => {
+    bootCold(1783627200); forget(); file(A);
+    const all = [choose(3, 'F HOLD'), choose(4, 'BRT'), choose(4, 'WATCHD'), choose(0, 'ZONE'), choose(3, 'TCOMP') || choose(3, 'TEMPC')].every(Boolean);
+    eeCommit();
+    const before = parseSettingsBin(snapshot());
+    file(B); eeCommit();
+    const now = parseSettingsBin(snapshot()), mine = afterChange(before, A, B, nameFor);
+    const names = (q) => winningOverrides(q, B, Date.now(), nameFor), ids = (q) => { const o = names(q); return [...o.entries.map((x) => x.id), ...o.modes.map((x) => x.name)].sort().join(' '); };
+    check(`${what}: the choices are made and stored`, all && before.fileRecord && ids(before).split(' ').length === 5);
+    check(`${what}: the same choices stand in the app as on the clock (${ids(now)})`, ids(mine) === ids(now) && gone.every((g) => !ids(now).includes(g)) && ids(now).split(' ').filter(Boolean).length === 5 - gone.length);
+  };
+  was('another line changed', A.replace('3000', '5000'), []);
+  was('a line changed', A.replace('freq_hold = off', 'freq_hold = 1'), ['freqHold']);
+  was('a line went away', A.replace('freq_hold = off\r\n', ''), []);
+  was('a new line', A + 'watchdog = on\r\n', ['watchdog']);
+  was('a mode that says something else, and one line of a bundle', A.replace('ZONE2 = off', 'ZONE2 = enabled').replace('tc_apply = off', 'tc_apply = on'), ['MODE_ZONE2', 'tempcomp']);
+  was('a mode in other words', A.replace('ZONE2 = off', 'ZONE2 = disabled'), []);
+  was('the same settings, written with other spaces', A.replace(/ = /g, '='), []);
 }
 
 const pass = results.filter((r) => r.pass).length;

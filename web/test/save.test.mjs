@@ -1,0 +1,130 @@
+// SEND, SAVE, IMPORT and MERGE as the buttons do them, on a pretend clock and its drive.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { run, startApp } from './app.mjs';
+import { tick } from './fakes.mjs';
+import { crc16ccitt, EE_MAGIC, EE_SCHEMA, EE_XMAGIC, EE_XSCHEMA } from '../js/settings-bin.js';
+
+const FILE = '# my clock\r\nMODE_ISO8601_STD = on\r\ncolon_mode = heartbeat\r\npage_ms = 3000\r\n';
+const until = async (ok, what) => { for (let i = 0; i < 300; i++) { if (ok()) return; await tick(10); } assert.fail('never happened: ' + what); };
+/// The app with its clock, in DEVICE > CONFIG, with saving allowed. `box` is the text box: put a text in as the person types.
+async function config(files) {
+    const app = await startApp({ files: typeof files === 'string' || files instanceof Uint8Array ? { 'config.txt': files } : files });
+    await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects and its file is read');
+    app.setState({ cfgWrite: true, section: 'devconfig' });
+    await tick();
+    let shown = app.cfgEd.text.replace(/\r\n?/g, '\n');                  // a text box has \n alone
+    app.els.cfgEditor = { get value() { return shown; }, set value(v) { shown = v.replace(/\r\n?/g, '\n'); } };
+    app.box = (change) => { app.els.cfgEditor.value = typeof change === 'function' ? change(shown) : change; app.rv().onCfgInput(); };
+    app.save = async () => { app.rv().onCfgSave(); await until(() => !app._cfgSaving, 'the file is stored'); };
+    return app;
+}
+const list = (app) => app.rv().cfgList.map((c) => [c.key, c.from, c.to, c.note]);
+const sent = (app, act) => { const n = app.bridge.sent.length; act(); return app.bridge.sent.slice(n); };
+
+test('SAVE writes the edited line, and no other byte of the file', async () => {
+    const degree = Buffer.from('# shelf at 21\xb0C, \x93quiet\x94\r\nMODE_ISO8601_STD = on\r\npage_ms = 3000\r\n', 'latin1');
+    for (const [what, file] of [
+        ['one byte for each letter, as older editors save it', degree],
+        ['UTF-8 with its mark at the start', Buffer.from('\ufeff# shelf 21°C\r\nMODE_ISO8601_STD = on\r\npage_ms = 3000\r\n')],
+        ['two kinds of line ends', Buffer.from('# one\nMODE_ISO8601_STD = on\r\n# two\npage_ms = 3000\n# three\r\n# four')],
+    ]) {
+        const app = await config(new Uint8Array(file));
+        app.box((t) => t.replace('page_ms = 3000', 'page_ms = 5000'));
+        assert.deepEqual(list(app), [['page_ms', '3000', '5000', '']], what);
+        await app.save();
+        assert.equal(Buffer.from(app.bridge.drive['config.txt']).toString('latin1'), file.toString('latin1').replace('3000', '5000'), what);
+        assert.deepEqual([list(app), app.cfgEd.edited], [[], false], what);
+    }
+});
+
+test('a letter that the display does not have never reaches the clock, not through the file either', async () => {
+    const app = await config(FILE);
+    app.box((t) => t + 'text = STRAßE\nMODE_TEXT = on\n');
+    assert.deepEqual(list(app), [['text', 'DEFAULT', 'STRAE', ''], ['MODE_TEXT', 'DEFAULT', 'on', '']], 'the list says it before');
+    await app.save();
+    assert.equal(app.bridge.text('config.txt'), FILE + 'text = STRAE\r\nMODE_TEXT = on\r\n');
+    assert.match(app.els.cfgEditor.value, /^text = STRAE$/m, 'the box shows what was saved');
+    // The same through SEND.
+    app.box((t) => t.replace('STRAE', 'CAFÉ 21°'));
+    assert.deepEqual(sent(app, () => app.rv().onCfgSend()), ['text = CAFE21']);
+    // A file that had such a line before: it changes with the next SAVE, and the list shows that.
+    const other = await config(FILE + 'text = CAFÉ\r\n');
+    assert.deepEqual([list(other), other.rv().cfgSaveDisabled], [[], true], 'nothing was edited');
+    other.box((t) => t.replace('3000', '5000'));
+    assert.deepEqual(list(other).map((c) => c.slice(0, 3)), [['page_ms', '3000', '5000'], ['text', 'CAFÉ', 'CAFE']]);
+});
+
+test('what is typed or clicked while SAVE writes stays', async () => {
+    const app = await config(FILE), drive = app.bridge.routes['/drive'];
+    app.bridge.routes['/drive'] = async (u, init) => { if (init.method === 'POST') await tick(60); return drive(u, init); };
+    app.box((t) => t.replace('3000', '5000'));
+    app.rv().onCfgSave();
+    await tick(20);
+    app.box((t) => t.replace('5000', '7000'));
+    app.rv().oColSolid();
+    await until(() => !app._cfgSaving, 'the file is stored');
+    assert.equal(app.bridge.text('config.txt'), FILE.replace('3000', '5000'), 'the file has what was saved');
+    assert.match(app.els.cfgEditor.value, /^colon_mode = solid\npage_ms = 7000$/m);
+    assert.deepEqual(list(app), [['colon_mode', 'heartbeat', 'solid', ''], ['page_ms', '5000', '7000', '']], 'the clock has read its file again: heartbeat');
+});
+
+test('a file that changed on the drive is not overwritten', async () => {
+    const app = await config(FILE), theirs = FILE.replace('heartbeat', 'toggle');
+    app.box((t) => t.replace('3000', '5000'));
+    app.bridge.drive['config.txt'] = theirs;                             // the clock's own menu writes it too
+    await app.save();
+    assert.equal(app.bridge.text('config.txt'), theirs);
+    assert.equal(app.state.cfgSaid, 'config.txt changed on the drive. Check the list, then save again.');
+    assert.deepEqual(list(app), [['page_ms', '3000', '5000', '']]);
+    await app.save();
+    assert.equal(app.bridge.text('config.txt'), theirs.replace('3000', '5000'));
+});
+
+test('SEND sends every line of the list, and counts what went out', async () => {
+    // A short file does not name MOON. That says nothing about the firmware.
+    const app = await config('MODE_ISO8601_STD = on\r\n');
+    app.box((t) => t + 'MODE_MOON = on\nstar_max_mag = 4\n');
+    assert.deepEqual(list(app), [['MODE_MOON', 'DEFAULT', 'on', ''], ['star_max_mag', 'DEFAULT', '4', 'SAVE ONLY']]);
+    assert.deepEqual(sent(app, () => app.rv().onCfgSend()), ['MODE_MOON = on']);
+    assert.match(app.state.cfgSaid, /^1 sent\. .*star_max_mag: with SAVE only\.$/);
+    assert.deepEqual(list(app), [['MODE_MOON', 'DEFAULT', 'on', 'CLOCK HAS IT'], ['star_max_mag', 'DEFAULT', '4', 'SAVE ONLY']]);
+    assert.deepEqual(sent(app, () => app.rv().oAstSun()), ['MODE_SUN = enabled'], 'the controls work too');
+});
+
+test('IMPORT shows its whole difference and sends nothing', async () => {
+    const app = await config(FILE);
+    let pick;
+    app.ref('cfgFile')({ addEventListener: (what, then) => { pick = then; } });
+    const n = app.bridge.sent.length, text = Buffer.from('\ufeffMODE_UNIX = on\npage_ms = 3000\ncolon_mode = heartbeat\n');
+    await pick({ target: { files: [new Blob([text])], value: 'config.txt' } });
+    assert.deepEqual(list(app).map((c) => c.slice(0, 3)), [['MODE_UNIX', 'DEFAULT', 'on'], ['MODE_ISO8601_STD', 'on', 'DEFAULT']]);
+    assert.equal(app.bridge.sent.length, n);
+    await pick({ target: { files: [new Blob([Buffer.from('# 21\xb0C\nMODE_UNIX = on\n', 'latin1')])], value: 'config.txt' } });
+    assert.equal(app.els.cfgEditor.value, '# 21°C\nMODE_UNIX = on\n');
+});
+
+/// SETTINGS.BIN with one choice of the clock's menu that stands: the colon (0 slowfade, 1 heartbeat, 4 toggle, 5 solid).
+function menuColon(colon) {
+    const u8 = new Uint8Array(16384).fill(0xff), dv = new DataView(u8.buffer);
+    u8.fill(0, 0, 128);
+    dv.setUint32(0, EE_MAGIC, true); dv.setUint32(4, 7, true); dv.setUint16(8, EE_SCHEMA, true); dv.setUint16(14, 1 << 2, true);
+    u8[26] = colon;
+    dv.setUint16(62, crc16ccitt(u8.subarray(0, 62), 62), true);
+    dv.setUint32(64, EE_XMAGIC, true); dv.setUint32(68, 7, true); dv.setUint16(72, EE_XSCHEMA, true);
+    dv.setUint16(126, crc16ccitt(u8.subarray(64, 126), 62), true);
+    return u8;
+}
+test('MERGE takes the choices of the clock\'s menu that stand, and after a SAVE that beat them, none', async () => {
+    const app = await config({ 'config.txt': FILE, 'SETTINGS.BIN': menuColon(5) }), menu = () => app.rv().menuOvrRows.map((r) => [r.label, r.value, r.tag]);
+    run(app, 2);
+    assert.deepEqual([app.state.colon, menu(), list(app)], ['solid', [['COLON', 'SOLID', 'OVERRIDES config.txt']], []]);
+    app.rv().onMenuOvrMerge();
+    assert.deepEqual(list(app), [['colon_mode', 'heartbeat', 'solid', 'CLOCK HAS IT']]);
+    app.rv().oColTog();
+    await app.save();
+    assert.equal(app.bridge.text('config.txt'), FILE.replace('heartbeat', 'toggle'));
+    assert.deepEqual([app.state.colon, menu()], ['toggle', []]);
+    app.rv().onMenuOvrMerge();
+    assert.deepEqual([list(app), app.cfgEd.edited], [[], false]);
+});

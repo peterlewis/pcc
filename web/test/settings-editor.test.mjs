@@ -22,7 +22,7 @@ test('one edited line is one change and one command', () => {
     ed.edit(FILE);
     assert.deepEqual(short(ed.rows()), ['page_ms: 5000 > 3000'], 'back again is a change too');
     ed.edit(FILE.replace('page_ms = 3000', 'page_ms = 5000'));
-    ed.saved();
+    ed.saved(ed.text);
     assert.deepEqual([ed.rows(), ed.fileRows(), ed.edited], [[], [], false]);
 });
 
@@ -85,7 +85,7 @@ test('the choices of the clock\'s own menu are what it runs', () => {
     assert.deepEqual(short(ed.fileRows()).sort(), ['MODE_MOON: enabled > off', 'brightness: 0.5 > 1000']);
     // A saved line takes its setting back from the menu; the other choice stands.
     ed.edit(FILE.replace('brightness = 0.5', 'brightness = 0.7'));
-    ed.saved();
+    ed.saved(ed.text, menu.slice(1));
     ed.edit(ed.text.replace('MODE_MOON = enabled', 'MODE_MOON = on').replace('0.7', '0.9'));
     assert.deepEqual(short(ed.rows()), ['brightness: 0.7 > 0.9']);
 });
@@ -156,6 +156,53 @@ test('a file that changed on the drive gets the edited settings, and keeps its o
     ed.load(FILE, 'clock', [], true);
     assert.equal(ed.text, mine);
     assert.deepEqual(short(ed.fileRows()).sort(), ['colon_mode: solid > toggle', 'page_ms: 3000 > 5000']);
+});
+
+test('what was sent before the drive was read is running still', () => {
+    const ed = new SettingsEditor();
+    ed.load(DEFAULT_CONFIG, 'unread');
+    ed.sent('page_ms = 5000');                       // a control, in the first moments
+    ed.load(FILE, 'clock', [], true);
+    assert.deepEqual([ed.known('page_ms'), ed.list().map((c) => [c.key, c.from, c.to, c.on])], ['5000', [['page_ms', '3000', '5000', 'save']]]);
+    assert.equal(ed.text, FILE.replace('3000', '5000'));
+});
+
+test('after SEND, a key that only the file can change is still to be saved', () => {
+    const ed = new SettingsEditor(), file = FILE + 'star_max_mag = 4\r\n';
+    ed.load(file);
+    ed.edit(file.replace('= 4\r', '= 3\r').replace('3000', '5000'));
+    assert.deepEqual(ed.apply(), { send: ['page_ms = 5000'], needFile: ['star_max_mag'] });
+    assert.deepEqual(ed.list().map((c) => [c.key, c.on]), [['page_ms', 'save'], ['star_max_mag', 'file']]);
+    assert.equal(ed.known('star_max_mag'), '4');
+    ed.saved(ed.text);
+    assert.deepEqual([ed.list(), ed.known('star_max_mag')], [[], '3']);
+    // The emulator starts anew with the text, so it takes every key.
+    const own = new SettingsEditor(file);
+    own.edit(file.replace('= 4\r', '= 3\r'));
+    own.apply();
+    assert.deepEqual([own.known('star_max_mag'), own.edited], ['3', false]);
+});
+
+test('SAVE does not undo what was sent for a key that the file does not name', () => {
+    const ed = new SettingsEditor();
+    ed.load(FILE);
+    ed.sent('significance_fade = on');
+    ed.revert();                                     // out of the text again, but it runs
+    ed.edit(FILE.replace('3000', '5000'));
+    ed.saved(ed.text);
+    assert.deepEqual([ed.known('significance_fade'), ed.known('page_ms')], ['on', '5000']);
+    ed.load(ed.text, 'clock', [], true);
+    assert.equal(ed.known('page_ms'), '5000');
+});
+
+test('what was edited back while SAVE wrote is an edit', () => {
+    const ed = new SettingsEditor();
+    ed.load(FILE);
+    const saved = FILE.replace('3000', '5000');
+    ed.edit(saved);
+    ed.edit(FILE);                                   // while the drive writes
+    ed.saved(saved);
+    assert.deepEqual([ed.text, short(ed.fileRows())], [FILE, ['page_ms: 5000 > 3000']]);
 });
 
 test('reading the drive again does not forget what was sent', () => {

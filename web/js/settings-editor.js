@@ -3,7 +3,7 @@
 // Three things are kept apart: what the clock runs (its file, the choices of its own menu that stand, and
 // what this app has sent), what the file on its drive holds, and the text in the editor. SEND is the
 // difference to the first, SAVE the difference to the second. No page and no clock in here.
-import { changes, commandsFor, effective, isSetting, meaning, readSettings, running, setLines } from './clock-settings.js?v=2';
+import { changes, commandsFor, effective, isSetting, meaning, readSettings, running, setLines, showable, withEnds } from './clock-settings.js?v=3';
 
 // Shown for a moment, or asked for by the app itself: these come and go without being the clock's settings.
 const PASSING = /^(text|countdown_to|mode_(text|countdown|standby|satview|displaytest|vbat|ttff|firmware_crc|debug_\w+)|nmea|pps|brightness_report)$/;
@@ -15,9 +15,9 @@ export class SettingsEditor {
     /// Start from a text. `from` is 'clock' (its config.txt; `menuLines` are the choices of its menu that
     /// stand), 'app' (what the emulator runs) or 'unread' (a clock whose settings are not known: the text is
     /// only a form to fill in). With `keep` this is the same visit going on: what was sent still runs, and
-    /// edited settings go onto the new text. A text with other edits (a comment) stays whole.
-    load(text, from = 'clock', menuLines = [], keep = false) {
-        const before = this._file, base = before ?? this._start, edited = keep && this.edited;
+    /// settings that were edited since `base` go onto the new text. A text with other edits (a comment) stays whole.
+    load(text, from = 'clock', menuLines = [], keep = false, base = this._file ?? this._start) {
+        const before = this._file, edited = keep && this.text !== base;
         const lines = edited ? changes(base, this.text).map((e) => [e.key, e.to]) : [];
         const whole = edited && before != null && setLines(base, lines) !== this.text;
         if (!keep) this._sent = new Map();
@@ -27,19 +27,26 @@ export class SettingsEditor {
         this._file = from === 'clock' ? this._start : null;
         this._runs = from === 'unread' ? null : readSettings(running(this._start, menuLines));
         let start = this._start;
-        if (this._runs) for (const s of this._sent.values()) {
-            if (this._start !== before && this._runs.has(lower(s.key))) continue;  // the clock has read the new file, and that names the key
+        if (this._runs) for (const [k, s] of this._sent) {
+            // The clock has read a changed file, and that names the key: it is the file's again.
+            if (before != null && this._start !== before && this._runs.has(k)) { this._sent.delete(k); continue; }
             put(this._runs, s.key, s.value);
             if (before == null) start = lay(start, s.key, s.value);
         }
         if (!whole) this.text = setLines(start, lines);
     }
 
-    /// The text as edited. A text box has \n alone, so the line ends of the file go back in.
+    /// SAVE stored `text`, and the clock reads it at once. `menuLines`: the choices of its menu that stand then. What was
+    /// edited since then stays an edit.
+    saved(text, menuLines = []) { this.load(text, 'clock', menuLines, true, text); }
+
+    /// The text as edited. A text box has \n alone, so each line gets its own line end back.
     edit(text) {
-        const base = this._file ?? this._start, plain = (t) => String(t).replace(/\r\n/g, '\n'), now = plain(text);
-        this.text = now === plain(base) ? base : base.includes('\r\n') ? now.replace(/\n/g, '\r\n') : now;
+        const base = this._file ?? this._start, plain = (t) => String(t).replace(/\r\n/g, '\n');
+        this.text = plain(text) === plain(base) ? base : withEnds(text, this.text);
     }
+    /// The text as the clock gets it (clock-settings.js showable). A file that nobody edited stays as it is.
+    get wanted() { return this.edited ? showable(this.text) : this.text; }
     /// The connection went, and with it what is known about the clock: a restart may have undone what was sent.
     unread() { this.from = 'unread'; this._runs = null; this._sent.clear(); if (this._file != null) this._start = this._file; }
     /// Back to the file, or to the text that the emulator runs.
@@ -60,7 +67,7 @@ export class SettingsEditor {
     /// What SEND changes on the clock: [{ key, from, to, fileOnly }]. null is "not set". `from` is undefined
     /// when the clock's settings are not known. fileOnly: a serial line cannot make this change.
     rows() {
-        const edits = changes(this._start, this.text);
+        const edits = changes(this._start, this.wanted);
         let list = edits.map((e) => ({ key: e.key, from: undefined, to: e.to }));
         if (this._runs) {
             const want = new Map(this._runs);
@@ -70,7 +77,7 @@ export class SettingsEditor {
         return list.map((r) => ({ ...r, fileOnly: commandsFor([r]).needFile.length > 0 }));
     }
     /// What SAVE changes in config.txt: [{ key, from, to }], empty without a file.
-    fileRows() { return this._file == null ? [] : changes(this._file, this.text); }
+    fileRows() { return this._file == null ? [] : changes(this._file, this.wanted); }
 
     /// Both together, for the page: [{ key, from, to, on }]. `on` says where the change goes: 'both', 'send'
     /// (the file has it already), 'save' (the clock has it already) or 'file' (serial cannot make it).
@@ -80,11 +87,14 @@ export class SettingsEditor {
         return [...out.values()];
     }
 
-    /// SEND: the serial lines, and the keys that only config.txt can change. From now on the clock runs them.
+    /// SEND: the serial lines, and the keys that only config.txt can change. From now on the clock runs the first, and
+    /// the others are still an edit. (The emulator starts anew with the text, so it takes them all.)
     apply() {
-        const rows = this.rows(), out = commandsFor(rows);
+        const rows = this.rows(), out = commandsFor(rows), was = readSettings(this._start);
+        this.text = this.wanted;
+        if (this.from === 'app') { this.load(this.text, 'app'); return out; }
         for (const r of rows) if (!r.fileOnly) this._note(r.key, r.to);
-        this._start = this.text;
+        this._start = setLines(this.text, rows.filter((r) => r.fileOnly).map((r) => [r.key, was.get(lower(r.key))?.value ?? null]));
         return out;
     }
 
@@ -102,13 +112,6 @@ export class SettingsEditor {
     _note(key, value) {
         this._sent.set(lower(key), { key, value });
         if (this._runs) put(this._runs, key, value);
-    }
-
-    /// SAVE went well. The clock reads the file again at once: a line that changed takes its setting back
-    /// from the clock's menu, and the other choices of the menu stand.
-    saved() {
-        const changed = new Set(this.fileRows().map((r) => lower(r.key)));
-        this.load(this.text, 'clock', this._menu.filter(([key]) => !changed.has(lower(key))));
     }
 }
 
