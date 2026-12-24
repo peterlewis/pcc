@@ -246,6 +246,27 @@ test('CONNECT right after DISCONNECT connects, while the attempt that was given 
     app.setLeft(true); clearTimeout(app._retry);
 });
 
+test('one answer of pccd that gets lost changes nothing, and two in a row say that it is gone', async () => {
+    const app = await start(), had = app.state.bridgeInfo, asked = () => app.bridge.asked.filter((a) => a.path === '/health').length;
+    assert.ok(had && app.rv().wayPccd.startsWith('RUNNING'));
+    app.bridge.routes['/health'] = () => { delete app.bridge.routes['/health']; throw new TypeError('Failed to fetch'); };
+    const before = asked();
+    await app.askPccd();
+    assert.equal(asked(), before + 1);
+    assert.equal(app.state.bridgeInfo, had, 'the app knows of pccd what it knew');
+    await until(() => asked() > before + 1, 'it asks again soon, not after 15 s');
+    await tick(20);
+    assert.deepEqual(app.state.bridgeInfo, had);
+    app.bridge.running = false;                      // pccd has ended
+    await app.askPccd();
+    await until(() => app.state.bridgeInfo === null, 'the second answer in a row that is lost');
+    assert.equal(app.rv().wayPccd, 'NOT RUNNING');
+    app.bridge.running = true;
+    await app.askPccd();
+    assert.ok(app.state.bridgeInfo, 'and it is known again with its first answer');
+    app.setLeft(true); clearTimeout(app._retry);
+});
+
 test('the drive is read for a clock that is there, and for nothing else', async () => {
     const app = await start();
     let picked = 0;

@@ -158,6 +158,11 @@ class Component extends DcLite {
         if (this._pccdUpdating) return;   // don't null bridgeInfo mid-update — it would unmount the panel + its live progress
         return this.realdev.detectBridge().then((j) => {
         const next = j || null, prev = this.state.bridgeInfo;
+        // One answer that gets lost says nothing about pccd: the question has 350 ms, and pccd may be busy. What the
+        // app knows stays, and it asks once more a second later. Two in a row: pccd is gone.
+        clearTimeout(this._askAgain);
+        if (!next && prev && !this._pccdMissed) { this._pccdMissed = true; this._askAgain = setTimeout(probeBridge, 1000); return; }
+        this._pccdMissed = false;
         // A different pccd (updated, restarted, or gone) may answer the per-satellite / position series differently.
         if ((next && next.version) !== (prev && prev.version)) { this._archTrail = null; this._archTrailNone = false; this._archHist = null; this._archPosNone = false; this._horizon = null; }
         if (JSON.stringify(next) !== JSON.stringify(prev || null)) this.setState({ bridgeInfo: next });
