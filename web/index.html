@@ -17,9 +17,9 @@
 <meta property="og:description" content="Settings, satellites and timing for the Precision Clock Mk IV, with an emulator of the clock.">
 <meta property="og:image" content="https://pcc.ptrl.ws/icons/icon-512.png">
 <meta name="twitter:card" content="summary">
-<link rel="stylesheet" href="css/base.css?v=97">
+<link rel="stylesheet" href="css/base.css?v=98">
 <link rel="stylesheet" href="css/pcc-tokens.css?v=6">
-<link rel="stylesheet" href="css/pcc-components.css?v=18">
+<link rel="stylesheet" href="css/pcc-components.css?v=19">
 <noscript><style>#root{display:none}</style></noscript>
 </head>
 <body>
@@ -70,7 +70,7 @@
         </sc-if>
       </div>
       <sc-if value="{{appStaleOn}}" hint-placeholder-val="{{false}}">
-        <button class="head__part" data-state="warn" onClick="{{onAppReload}}">NEW VERSION · RELOAD</button>
+        <button class="head__part" data-state="warn" onClick="{{onAppReload}}"><span class="head__word">NEW VERSION</span>RELOAD</button>
       </sc-if>
       <div class="head__menu" ref="{{refStatusMenu}}">
         <button class="head__part" ref="{{refStatusBtn}}" onClick="{{onHdrStatus}}" aria-expanded="{{hdrPopOn}}" aria-controls="status">
@@ -98,7 +98,7 @@
           </div>
         </sc-if>
       </div>
-      <button class="head__part" onClick="{{onRecLamp}}" title="Recorder"><span class="lamp lamp--round" data-state="{{recLampState}}"></span><span class="head__rec">{{recLamp}}</span></button>
+      <button class="head__part" onClick="{{onRecLamp}}" title="Recorder"><span class="lamp lamp--round" data-state="{{recLampState}}"></span><span class="head__word">{{recLamp}}</span></button>
       <button class="head__part head__wide" ref="{{refMonitorBtn}}" onClick="{{onToggleDrawer}}" aria-expanded="{{drawerOpen}}" aria-controls="monitor"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 3.5L5 6 2 8.5M6.5 9h4"></path></svg>MONITOR</button>
       <div class="head__part head__wide">
         <div class="seg" role="group" aria-label="Theme"><button class="seg__btn" onClick="{{onThemeDark}}" aria-pressed="{{themeDark}}">Dark</button><button class="seg__btn" onClick="{{onThemeLight}}" aria-pressed="{{themeLight}}">Light</button></div>
@@ -172,8 +172,7 @@
             <div class="half">
               <div class="stack">
                 <sc-if value="{{faceNow}}" hint-placeholder-val="{{true}}">
-                  <sc-if value="{{connNoteOn}}" hint-placeholder-val="{{true}}"><p class="note" data-state="{{connNoteSt}}">{{connNote}}</p></sc-if>
-                  <sc-if value="{{connReal}}" hint-placeholder-val="{{false}}"><p class="note">Live. What you change here goes to the clock.</p></sc-if>
+                  <p class="note" role="status" data-state="{{connNoteSt}}">{{connNote}}</p>
                   <sc-if value="{{connectOn}}" hint-placeholder-val="{{true}}">
                     <div class="line">
                       <button class="btn btn--primary" disabled="{{realDisabled}}" onClick="{{onConnectReal}}">{{connectName}}</button>
@@ -217,7 +216,7 @@
             <div class="split">
               <section class="mod">
                 <div class="mod__head"><h2 class="mod__title">Data sources</h2></div>
-                <div><sc-for list="{{dsList}}" as="d" hint-placeholder-count="0"><div class="item"><div><div class="item__k">{{d.name}}</div><div class="item__s">{{d.endpoint}}</div></div><span class="val" data-state="{{d.st}}">{{d.val}}</span><div class="line"><button class="btn btn--mini" disabled="{{d.off}}" onClick="{{d.onPush}}" aria-label="Send {{d.name}}">Send</button><button class="btn btn--mini" aria-pressed="{{d.autoOn}}" disabled="{{d.autoOff}}" onClick="{{d.onAuto}}" aria-label="Auto for {{d.name}}">Auto</button><button class="btn btn--mini" aria-pressed="{{d.pollOn}}" onClick="{{d.onTog}}" aria-label="Poll {{d.name}}">Poll</button><button class="btn btn--mini" onClick="{{d.onDel}}" aria-label="Remove {{d.name}}">Remove</button></div></div></sc-for></div>
+                <div><sc-for list="{{dsList}}" as="d" hint-placeholder-count="0"><div class="item"><div><div class="item__k">{{d.name}}</div><div class="item__s">{{d.endpoint}}</div><div class="val" data-state="{{d.st}}">{{d.val}}</div></div><div class="line"><button class="btn btn--mini" disabled="{{d.off}}" onClick="{{d.onPush}}" aria-label="Send {{d.name}}">Send</button><button class="btn btn--mini" aria-pressed="{{d.autoOn}}" disabled="{{d.autoOff}}" onClick="{{d.onAuto}}" aria-label="Auto for {{d.name}}">Auto</button><button class="btn btn--mini" aria-pressed="{{d.pollOn}}" onClick="{{d.onTog}}" aria-label="Poll {{d.name}}">Poll</button><button class="btn btn--mini" onClick="{{d.onDel}}" aria-label="Remove {{d.name}}">Remove</button></div></div></sc-for></div>
                 <div class="mod__body">
                   <p class="note">A web address with a value for the date row, such as a temperature. Its server must let other pages read it (CORS).</p>
                   <div class="line"><label class="fld">Name<input class="inp" ref="{{refDsName}}" onKeyDown="{{onDsKey}}" autocomplete="off"></label><label class="fld fld--fill">Address<input class="inp inp--fill" ref="{{refDsUrl}}" onKeyDown="{{onDsKey}}" placeholder="https://" spellcheck="false" autocomplete="off"></label></div>
@@ -511,7 +510,7 @@
                     </dl>
                   </sc-if>
                   <div class="mod__body">
-                    <sc-if value="{{connNoteOn}}" hint-placeholder-val="{{true}}"><p class="note" data-state="{{connNoteSt}}">{{connNote}}</p></sc-if>
+                    <p class="note" role="status" data-state="{{connNoteSt}}">{{connNote}}</p>
                     <div class="line">
                       <sc-if value="{{connectOn}}" hint-placeholder-val="{{true}}"><button class="btn btn--primary" disabled="{{realDisabled}}" onClick="{{onConnectReal}}">{{connectName}}</button></sc-if>
                       <sc-if value="{{simBtnOn}}" hint-placeholder-val="{{true}}"><button class="btn" onClick="{{onConnect}}">{{simBtnLabel}}</button></sc-if>
@@ -569,7 +568,8 @@
           </div>
         </sc-if>
         <sc-if value="{{sec_devmodes}}" hint-placeholder-val="{{false}}">
-          <div class="room" data-screen-label="Modes">
+          <fieldset class="room" data-screen-label="Modes" disabled="{{reviewing}}">
+            <sc-if value="{{reviewing}}" hint-placeholder-val="{{false}}"><p class="note">These settings are off in REVIEW.</p></sc-if>
             <div class="split">
               <section class="mod">
                 <div class="mod__head"><h2 class="mod__title">Display modes</h2><span class="mod__stat">{{modesOn}}</span><div class="mod__tools"><button class="btn btn--mini" disabled="{{modeOnly}}" onClick="{{onModePrev}}" aria-label="Previous mode">‹</button><span class="val" role="status">{{modeCurLabel}}</span><button class="btn btn--mini" disabled="{{modeOnly}}" onClick="{{onModeNext}}" aria-label="Next mode">›</button></div></div>
@@ -606,10 +606,11 @@
                 </section>
               </div>
             </div>
-          </div>
+          </fieldset>
         </sc-if>
         <sc-if value="{{sec_devbright}}" hint-placeholder-val="{{false}}">
-          <div class="room" data-screen-label="Brightness">
+          <fieldset class="room" data-screen-label="Brightness" disabled="{{reviewing}}">
+            <sc-if value="{{reviewing}}" hint-placeholder-val="{{false}}"><p class="note">These settings are off in REVIEW.</p></sc-if>
             <div class="half">
               <section class="mod">
                 <div class="mod__head"><h2 class="mod__title">Display</h2></div>
@@ -655,7 +656,7 @@
               </div>
               <div class="mod__foot"><p class="legend">Drag a point, or type its numbers, 0 to 4095. Grey: the curves of the three sensors. {{dacSays}}</p></div>
             </section>
-          </div>
+          </fieldset>
         </sc-if>
         <sc-if value="{{sec_devconfig}}" hint-placeholder-val="{{false}}">
           <div class="room" data-screen-label="Config file">
@@ -702,7 +703,8 @@
           </div>
         </sc-if>
         <sc-if value="{{sec_devadvanced}}" hint-placeholder-val="{{false}}">
-          <div class="room" data-screen-label="Advanced">
+          <fieldset class="room" data-screen-label="Advanced" disabled="{{reviewing}}">
+            <sc-if value="{{reviewing}}" hint-placeholder-val="{{false}}"><p class="note">These settings are off in REVIEW.</p></sc-if>
             <div class="half">
               <section class="mod">
                 <div class="mod__head"><h2 class="mod__title">Tests on the display</h2></div>
@@ -722,7 +724,7 @@
                 </section>
               </div>
             </div>
-          </div>
+          </fieldset>
         </sc-if>
         <sc-if value="{{sec_devupdates}}" hint-placeholder-val="{{false}}">
           <div class="room" data-screen-label="Updates">
@@ -831,6 +833,6 @@
   </div>
 </div>
 </div>
-<script type="module" src="js/app-controller.js?v=316"></script>
+<script type="module" src="js/app-controller.js?v=317"></script>
 </body>
 </html>

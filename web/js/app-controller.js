@@ -6,8 +6,8 @@ import { DcLite } from './dc-lite.js?v=94';
 import * as ASTRO from './astro-fw.js?v=91';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=9';
-import { prepReview, drawReview, tAtX } from './review.js?v=4';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=13';
+import { prepReview, drawReview, tAtX } from './review.js?v=5';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=14';
 import { groundPoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=3';
@@ -48,6 +48,8 @@ const filledEach = (live, recorded) => new Map([...new Set([...recorded.keys(), 
 // How many satellites of each system are in view: 'G8 R5 E6 C4'. QZSS (J) only where there is one.
 const inViewBySystem = (sats, gap) => ['G', 'R', 'E', 'C', 'J'].map((id) => [id, sats.filter((x) => x.visible && x.constId === id).length])
   .filter(([id, n]) => n || id !== 'J').map(([id, n]) => id + n).join(gap);
+// What a chart of the recordings says when the recorder gave no answer.
+const NO_ANSWER = { pccd: 'pccd DID NOT ANSWER', browser: 'THE LOG OF THIS BROWSER CANNOT BE READ' };
 // Where pccd serves this same app on a machine that runs it (BridgeClock.PORT in serial.js, not imported here).
 const LOCAL_APP_URL = 'http://localhost:4192/';
 
@@ -135,7 +137,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=109'), import('./charts.js?v=116'), import('./realdev.js?v=133'), import('./emu-driver.js?v=53'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=110'), import('./charts.js?v=117'), import('./realdev.js?v=134'), import('./emu-driver.js?v=53'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -854,7 +856,7 @@ class Component extends DcLite {
   rvConfig() {
     const st = this.state, ed = this.cfgEd, S = this.session && this.session.S, clock = ed.from !== 'app';
     const here = st.section === 'devconfig', list = here ? ed.list() : [], n = list.filter((c) => c.on === 'both' || c.on === 'send').length;
-    const NOTE = { save: 'CLOCK HAS IT', send: 'FILE HAS IT', file: 'SAVE ONLY', both: '' }, live = !!(S && S.real && S.connected);
+    const NOTE = { save: 'CLOCK HAS IT', send: 'FILE HAS IT', file: 'SAVE ONLY', both: '' }, rv = !!this._reviewing, live = !!(S && S.real && S.connected) && !rv;
     return {
       cfgOfClock: clock, cfgWhose: clock ? 'of the clock' : 'of the emulator',
       cfgStat: ed.edited && ed.from !== 'unread' ? (clock ? 'NOT SAVED' : 'NOT APPLIED') : !clock ? '' : ed.from === 'unread' ? 'NOT READ' : 'READ' + (this._cfgVia === 'bridge' ? ' VIA pccd' : ''),
@@ -863,11 +865,11 @@ class Component extends DcLite {
       cfgListOn: list.length > 0, cfgListOff: !list.length, cfgListTitle: !list.length ? 'No changes' : 'Will change' + (!clock ? '' : !n ? ' in config.txt' : n === list.length ? ' on the clock' : ''),
       cfgList: list.map((c) => ({ k: c.key, key: c.key, from: valueText(c.key, c.from), to: valueText(c.key, c.to), note: clock ? NOTE[c.on] : '' })),
       cfgSendLabel: clock ? (n ? `Send ${n} change${n === 1 ? '' : 's'}` : 'Send') : 'Apply',
-      cfgSendOff: clock ? !(n && live) : !ed.edited, onCfgSend: () => this.sendSettings(),
-      cfgSaveDisabled: !(this.cfgCanSave() && st.cfgWrite && ed.edited), onCfgSave: () => this.saveSettings(),
+      cfgSendOff: clock ? !(n && live) : rv || !ed.edited, onCfgSend: () => this.sendSettings(),
+      cfgSaveDisabled: rv || !(this.cfgCanSave() && st.cfgWrite && ed.edited), onCfgSave: () => this.saveSettings(),
       cfgRevertOff: !ed.edited, onCfgRevert: () => { ed.revert(); this.fillCfgEditor(); this.setState({ cfgSaid: '' }); },
       onCfgImport: () => { if (this.els.cfgFile) this.els.cfgFile.click(); }, onCfgExport: () => this.exportSettings(),
-      cfgSaid: st.cfgSaid || (!clock ? 'APPLY restarts the emulator with this text.'
+      cfgSaid: rv ? `${clock ? 'SEND and SAVE are' : 'APPLY is'} off in REVIEW.` : st.cfgSaid || (!clock ? 'APPLY restarts the emulator with this text.'
         : ed.from === 'unread' ? 'The clock\'s config.txt is not read. SEND sends only the lines that you edit.'
         : 'SEND changes the clock until it restarts. SAVE writes config.txt, and the clock reads it at once.'),
       onCfgWriteToggle: () => { const v = !st.cfgWrite; try { localStorage.setItem('pccweb.cfgWrite', v ? '1' : '0'); } catch (e) {} this.setState({ cfgWrite: v }); },
@@ -1055,10 +1057,7 @@ class Component extends DcLite {
   jumpToApp() {
     if (this.els.dispBar) this.els.dispBar.style.visibility = '';      // dockBar hides it until the clock has landed
     this.setState({ phase: 'app', entryVisible: false, docked: true });
-    this.intoApp();
   }
-  // The entry's button goes with the entry. Who used it with the keyboard goes on from the room.
-  intoApp() { const at = document.activeElement, main = this.els.main; if (main && main.focus && at && this.els.hint === at) main.focus({ preventScroll: true }); }
 
 
   // Closing the docked clock IS closing the hinge, and it is THE ENTRY FOLD RUN BACKWARDS —
@@ -1618,7 +1617,8 @@ class Component extends DcLite {
     if (this._appStaleTick >= 600) { this._appStaleTick = 0; this.checkAppStale(); }
     this.onTickStats();
     this.setState({ tick: this.state.tick + 1 });
-    requestAnimationFrame(() => { this.drawCharts(); this.scrollLog(); });
+    // One frame at a time: a page that is out of sight gets none, and hours of them would all run when it is seen again.
+    if (!this._paintDue) { this._paintDue = true; requestAnimationFrame(() => { this._paintDue = false; this.drawCharts(); this.scrollLog(); }); }
   }
 
   // Run the on-screen face on the CONNECTED clock's GPS time, not host time, so MJD / unix /
@@ -1708,9 +1708,11 @@ class Component extends DcLite {
     if (name === 'stair') return CH.drawStair(el, T, S.pps.samples, 1800, nowS, S.pps.tempHist, S.pps.lastEdge);
     if (name === 'ppmtemp') return CH.drawPpmTemp(el, T, S.pps.samples, this._timing ? this._timing.fit : driftFit([]));
     if (name === 'adev') return CH.drawAdev(el, T, S.stab, this.adevHint());
-    if (name === 'archOffset') return CH.drawArchiveOffset(el, T, this._arch && this._arch.src === 'pccd' ? this._arch.t : null);
-    if (name === 'archAux') return CH.drawArchiveAux(el, T, this._arch && this._arch.t);
-    if (name === 'archSky') return CH.drawArchiveSky(el, T, this._arch && this._arch.s);
+    if (name.startsWith('arch')) {
+      const A = this._arch, why = !A ? 'READING THE RECORDING' : A.failed ? NO_ANSWER[A.src] : 'NOTHING RECORDED IN THIS TIME';
+      if (name === 'archOffset') return CH.drawArchiveOffset(el, T, A && A.src === 'pccd' ? A.t : null, why);
+      return name === 'archAux' ? CH.drawArchiveAux(el, T, A && A.t, why) : CH.drawArchiveSky(el, T, A && A.s, why);
+    }
     if (name === 'signalPath') {
       const pf = this._spPf || this.spCompute();
       if (!pf) return;   // no honest source (standby, or connection without a raw feed) — the absent state owns the panel
@@ -1727,7 +1729,7 @@ class Component extends DcLite {
         opts: { terminator: st.globeTerm, trails: st.globeTrails, labels: st.globeLabels, graticule: st.globeGrat, trailAge: st.skyTrailAge, time: st.globeClock ? new Date(nowMs).toISOString().slice(11, 19) + ' UTC' : '' } };
       return name === 'map' ? CH.drawMap(el, T, g) : CH.drawGlobe(el, T, { ...g, rot: this.globeRot });
     }
-    if (name === 'reviewCanvas') return drawReview(el, T, this._review, this._rvBusy ? 'READING THE RECORDING' : 'NOTHING RECORDED YET');
+    if (name === 'reviewCanvas') return drawReview(el, T, this._review, this._rvBusy ? 'READING THE RECORDING' : this._rvFailed ? NO_ANSWER[this._rvFailed] : 'NOTHING RECORDED YET');
   }
 
   // Wait until `el` has a real layout box, then draw `name` exactly once — so
@@ -1785,7 +1787,7 @@ class Component extends DcLite {
     if (el._pccBound) return;
     el._pccBound = 1;
     const at = (e) => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, on: this.CH.dacPlot(r.width, r.height) }; };
-    const near = (e) => { const { x, y, on } = at(e), far = this.state.dacCurve.map((p) => Math.hypot(x - on.X(p.adc), y - on.Y(p.dac))), least = Math.min(...far); return least > 24 ? null : far.indexOf(least); };
+    const near = (e) => { if (this._reviewing) return null; const { x, y, on } = at(e), far = this.state.dacCurve.map((p) => Math.hypot(x - on.X(p.adc), y - on.Y(p.dac))), least = Math.min(...far); return least > 24 ? null : far.indexOf(least); };
     el.addEventListener('touchstart', (e) => { if (near(e.touches[0]) != null) e.preventDefault(); }, { passive: false });
     el.addEventListener('pointerdown', (e) => {
       this._dacDrag = near(e);
@@ -1835,7 +1837,7 @@ class Component extends DcLite {
   // is read from the firmware, not from the checkbox, so the mark can never contradict the clock.
   dacLive() {
     if (!this.CH) return null;
-    if (this.appMode() === 'connected') {
+    if (this._reviewing || this.appMode() === 'connected') {
       const b = this.brightLive();
       return b && b.src === 'A' ? { adc: b.adc, dac: b.dac } : null;
     }
@@ -1942,7 +1944,7 @@ class Component extends DcLite {
   addDataSource() {
     const g = (k) => this.els[k] ? this.els[k].value.trim() : '';
     let endpoint = g('dsUrl'); if (!endpoint) { this.askFor('dsUrl'); return; }
-    if (!/^[a-z][\w+.-]*:/i.test(endpoint)) endpoint = 'https://' + endpoint;
+    if (!endpoint.includes('://')) endpoint = (/^(localhost|[\w-]+\.local|\d+(\.\d+){3})(?![\w.-])/i.test(endpoint) ? 'http://' : 'https://') + endpoint;     // a server at home speaks http
     const mode = this.state.dsMode || 'json';
     const src = {
       id: 'ds' + Date.now(), name: g('dsName') || endpoint, endpoint, extractMode: mode,
@@ -2225,6 +2227,16 @@ class Component extends DcLite {
   }
   // The rooms as the rail shows them, from top to bottom.
   get RAIL() { return ['display', 'sky', 'timing', 'device', ...(this.DATALINK_SHOW ? ['datalink'] : [])]; }
+  /// A control that goes away while it has the focus (Connect, when the clock is there) hands it to the first one that is left
+  /// beside it, and else to the page: the keyboard and a screen reader go on from there.
+  render() {
+    const had = document.activeElement, around = [], main = this.els.main;
+    for (let p = had && had.parentElement; p && !p.matches('.page, .app__frame, .app'); p = p.parentElement) around.push(p);
+    super.render();
+    if (!around.length || (had.isConnected && !around.some((p) => p.style.display === 'none'))) return;
+    for (const p of around) for (const el of p.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href]')) if (el.offsetParent) return el.focus({ preventScroll: true });
+    if (main && main.focus) main.focus({ preventScroll: true });
+  }
   // Escape closes what lies on top, and gives the focus back to the button that opened it.
   closeTop() {
     const back = (...keys) => { const b = keys.map((k) => this.els[k]).find((el) => el && el.offsetParent !== null); if (b) b.focus(); };
@@ -2669,7 +2681,7 @@ class Component extends DcLite {
       const via = real && !rv && this.realdev && this.realdev.transport ? this.realdev.transport() : null, bi = st.bridgeInfo, rec = this.recorderState(), days = rec.kind === 'pccd' && bi.history;
       const keys = real && st.cfgName ? this.cfgKeyCount(this.cfgEd.text) : 0, age = this.rackFresh();
       return [
-        ['Link', rv ? 'RECORDING' : via === 'bridge' ? 'BRIDGE' : via ? 'SERIAL' : 'EMULATOR', '', rv ? 'NO LINK IN USE' : via === 'bridge' ? 'pccd ' + String((bi && bi.version) || '').split('+')[0] : via ? 'WEB SERIAL' : 'IN THIS BROWSER', conn ? own : 'absent', 'NOT CONNECTED'],
+        ['Link', rv ? 'RECORDING' : via === 'bridge' ? 'BRIDGE' : via ? 'SERIAL' : 'EMULATOR', '', rv ? 'FROM ' + (this._review.source === 'pccd' ? 'pccd' : 'THIS BROWSER') : via === 'bridge' ? 'pccd ' + String((bi && bi.version) || '').split('+')[0] : via ? 'WEB SERIAL' : 'IN THIS BROWSER', conn ? own : 'absent', 'NOT CONNECTED'],
         ['Stream', String(this.linesPerSecond()), 'lines/s', age.rkAge || 'VIRTUAL GPS', !conn ? 'absent' : age.rkFresh === 'live' ? own : age.rkFresh === 'stale' ? 'stale' : 'alert', 'NO CLOCK'],
         ['Fix', conn && S.fix.valid ? fixKind(S.fix) : '—', '', (num(S && S.fix.sats) + ' OF ' + num(S && S.viewed)).replace(/^— OF —$/, 'SATS NOT GIVEN') + (S && S.viewed != null ? ' SATS' : ''), conn ? own : 'absent', why('NO FIX')],
         ['Session', v.cSession, '', real ? 'MK IV' : 'SIMULATED', conn ? own : 'absent', why('NOT RECORDED')],
@@ -2917,10 +2929,10 @@ class Component extends DcLite {
         .map(([k, change]) => ({ k, off, set: () => this.setCdTarget(later(change)) })),
       // ---- data sources: what each one says now, and what can be done with it
       dsList: st.dataSources.map((s) => {
-        const v = this.dsValues.get(s.id), error = !!(v && v.value == null);
+        const v = this.dsValues.get(s.id), error = !!(v && v.value == null), says = !s.enabled ? 'OFF' : !v ? 'READING' : error ? v.error || 'ERROR' : v.value;
         return {
           k: s.id, name: s.name, endpoint: s.endpoint, off,
-          val: !s.enabled ? 'OFF' : !v ? 'READING' : error ? v.error || 'ERROR' : v.value, st: s.enabled && v ? (error ? 'alert' : '') : 'absent',
+          val: says.length > 48 ? says.slice(0, 47) + '…' : says, st: s.enabled && v ? (error ? 'alert' : '') : 'absent',
           autoOn: this.dsAuto(s), autoOff: rv, pollOn: !!s.enabled,
           onPush: () => this.pushDataSource(s),
           onAuto: () => this.toggleDsAuto(s),
@@ -3046,7 +3058,7 @@ class Component extends DcLite {
     const blocked = !bi && this.bridgeProbeBlocked(), hosted = this.hostedPage(), pref = this.localPref(), way = serial || !!bi;
     const via = real && this.realdev && this.realdev.transport ? this.realdev.transport() : null;        // 'bridge' (pccd) or 'serial'
     // A browser that lets no https page talk to this computer (Safari, Firefox): pccd may well run, the page cannot know.
-    const note = real ? ['']
+    const note = real ? [this._reviewing ? 'The clock stays connected. REVIEW shows a recording.' : 'The clock is connected. What you change in the app goes to it.']
       : st.linkLost === 'lost' ? ['The clock is gone from USB. The app connects again when it is back.']
       : st.linkLost ? ['pccd runs, and no clock is on USB. The app connects when there is one.']
       : sim ? ['A simulated clock runs in this page. No data here is from a real one.']
@@ -3060,14 +3072,14 @@ class Component extends DcLite {
       cSession: S && S.t0 && !this._reviewing ? this.fmtDur(Date.now() / 1000 - S.t0) : '—',
       cSats: S && conn ? this.satCount().join(' / ') : '—',
       cAge: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
-      connReal: real, connNote: note[0], connNoteOn: !!note[0], connNoteSt: note[1] || false,
+      connReal: real, connNote: note[0], connNoteSt: note[1] || false,
       cPort: this.portName(S), cDrive: drive[0], cDriveSt: drive[1],
       cOutOn: real && !!this.computerOut(), cOut: this.computerOut() + ' OUT',
       // Connect to a clock (Web Serial needs the click). Not offered while one is connected.
       onConnectReal: () => this.connectRealDevice(),
       connectOn: !real, realDisabled: !way, connectName: st.linkLost ? 'Try now' : 'Connect device',
       // A simulation, for a visitor without a clock.
-      simOn: !!st.sim, simBtnOn: !real && !st.linkLost, simBtnLabel: st.sim ? 'Stop the simulation' : 'Simulate',
+      simOn: !!st.sim, simBtnOn: !real, simBtnLabel: st.sim ? 'Stop the simulation' : 'Simulate',
       onConnect: () => this.setSim(!this.state.sim),
       leaveOn: real || !!st.linkLost,
       onDisconnect: () => { if (conn || st.linkLost) this.leaveClock(); },
@@ -3150,7 +3162,8 @@ class Component extends DcLite {
 
   // BRIGHTNESS: of the clock and of its picture on this page, the colon, and the curve from light to brightness.
   rvBright() {
-    const st = this.state, conn = this.appMode() === 'connected', b = this.brightLive(), late = this.brightOverdue(), who = conn ? 'clock' : 'emulator';
+    const st = this.state, rv = !!this._reviewing, conn = rv || this.appMode() === 'connected', b = this.brightLive(), who = conn ? 'clock' : 'emulator';
+    const none = rv ? 'The recording does not have it.' : this.brightOverdue() ? 'The firmware of this clock does not report it.' : 'Waiting for the clock.';
     const emu = !conn && this.emu && this.emu.balanceState ? this.emu.balanceState() : null, dark = b && b.src === 'S', preset = this.dacPresetName();
     const typed = (i, key) => (e) => { const v = e.target.value.trim(); e.target.value = String(this.setDacPoint(i, { [key]: v ? +v : NaN })[key]); };
     const colon = (key, name) => ({ k: key, name, on: st.colon === key, set: () => this.set2({ colon: key }) });
@@ -3164,7 +3177,7 @@ class Component extends DcLite {
       onGamma: (e) => { const g = +e.target.value; this.setState({ gamma: g }); this.allFaces((f) => f.setBrightness(Math.pow(this.state.brightness, g))); },
       // The light: what the simulated sensor reads, or what the sensor of the clock says that it read ($PMBRIT).
       ambientVal: b ? b.adc : st.ambientAdc, ambientLabel: (b ? b.adc : conn ? '—' : st.ambientAdc) + ' / 4095', ambientDisabled: conn,
-      ambientNote: !conn ? 'For the emulator. 0 is dark.' : b ? 'Measured by the clock.' : late ? 'The firmware of this clock does not report it.' : 'Waiting for the clock.',
+      ambientNote: !conn ? 'For the emulator. 0 is dark.' : b ? 'Measured by the clock.' : none,
       onAmbient: (e) => {
         const v = Math.max(0, Math.min(4095, (+e.target.value) | 0));
         this.setState({ ambientAdc: v });
@@ -3175,7 +3188,7 @@ class Component extends DcLite {
       colonNote: this.pulsing() || st.colon === 'solid' ? 'A pattern lasts two seconds, from an even second of UTC.' : 'Dark: there is no pulse.',
       // Equal light for a digit with few segments and one with many. The emulator says how it is set, a clock what it does now.
       balSeg: emu ? emu.seg : !b ? '—' : dark ? 'DISPLAY OFF' : b.segk ? String(b.segk) : 'OFF', balColon: emu ? emu.colon : !b ? '—' : dark ? 'DISPLAY OFF' : b.colon + ' / 256',
-      balNote: b ? 'What the clock does now.' : !conn ? 'Set in config.txt, or on the menu of the clock.' : late ? 'The firmware of this clock does not report it.' : 'Waiting for the clock.',
+      balNote: b ? `What the clock ${rv ? 'did then' : 'does now'}.` : !conn ? 'Set in config.txt, or on the menu of the clock.' : none,
       // The curve: five points, on the picture and as numbers.
       dacPts: st.dacCurve.map((p, i) => ({
         k: i, n: 'P' + (i + 1), adc: p.adc, dac: p.dac, adcName: `Point ${i + 1}, light`, dacName: `Point ${i + 1}, brightness`, sendName: `Send point ${i + 1}`,
@@ -3192,11 +3205,11 @@ class Component extends DcLite {
 
   // ADVANCED: tests on the display, how often it is drawn, a restart.
   rvAdvanced() {
-    const st = this.state, S = this.session && this.session.S, rv = !!this._reviewing, off = rv || this.appMode() === 'standby';
+    const st = this.state, S = this.session && this.session.S, off = this.appMode() === 'standby';
     const pick = (k, name) => ({ k, name, on: st.diag === k, off, set: () => this.set2(k === 'off' ? { diag: k } : { diag: k, standby: false }) });
     return {
       tests: [pick('off', 'OFF'), pick('test', 'DISPLAY TEST'), pick('vbat', 'BATTERY'), pick('satview', 'SAT VIEW'), pick('ttff', 'FIRST FIX TIME')],
-      testsNote: rv ? 'Off in REVIEW.' : off ? 'A test needs a clock, or a simulation.' : 'A test stays on the display until OFF.',
+      testsNote: off ? 'A test needs a clock, or a simulation.' : 'A test stays on the display until OFF.',
       mxVal: st.matrixFreq, onMx: (e) => { this.setState({ matrixFreq: e.target.value }); this.command('MATRIX_FREQUENCY = ' + e.target.value); },
       onReboot: () => {
         if (!(this.session && this.session.S.connected && !this.session.S.rebooting)) return;
@@ -3242,7 +3255,7 @@ class Component extends DcLite {
   /// How to read the sky plot, how far back its tracks go when that is less than the span, and where the horizon comes from.
   skyLegend() {
     const st = this.state, says = ['North is up. The rings are 30° and 60° high. Size: signal strength. Filled: used in the fix.'];
-    if (this.appMode() === 'simulation' && !this._reviewing && !this.emu.state().satsReal) return 'No orbits from CelesTrak, so this simulation has no satellites.';
+    if (this.appMode() === 'simulation' && !this._reviewing && this.emu && !this.emu.state().satsReal) return 'No orbits from CelesTrak, so this simulation has no satellites.';
     if (!this.session || st.section !== 'satellites') return says[0];
     const { short } = this.skyHistory();
     if (short != null && (st.skyTrails || st.skyHeatmap)) says.push(`The ${st.skyTrails ? 'trails reach' : 'heat map reaches'} back ${reach(short)}.`);
@@ -3288,7 +3301,7 @@ class Component extends DcLite {
     const folds = S && S.pps.msFolds ? ' · MS-RACE FOLDED ×' + S.pps.msFolds : '';
     return {
       ppsBanner: off ? 'NO CLOCK' : out ? 'COMPUTER ' + out + ' OUT'
-        : locked ? (device ? '$PMTXTS · LIVE' + folds : 'SIMULATED PULSES')
+        : locked ? (device ? `$PMTXTS · ${this._reviewing ? 'RECORDED' : 'LIVE'}` + folds : 'SIMULATED PULSES')
         : !none ? 'NO PULSE FOR ' + age
         : device && S.fix.valid && !early ? 'NO $PMTXTS · NEEDS THE EXTENDED FIRMWARE' : (S.fix.valid ? '' : 'NO FIX · ') + 'NO PULSE YET',
       ppsState: off ? 'absent' : !device ? 'sim' : locked && !out ? 'live' : 'warn',
@@ -3539,11 +3552,18 @@ class Component extends DcLite {
       this.realdev.fetchBridgeHistory({ series: 'timing', from, to, points: 700 }),
       this.realdev.fetchBridgeHistory({ series: 'sky', from, to, points: 400 }),
     ]).then(([t, s]) => {
-      this._arch = { t, s, range, at: Date.now(), src: 'pccd' };
       this._archBusy = false;
+      if (range !== (this.state.archRange || '24h')) { this.fetchArchive(); return; }     // another span was chosen meanwhile
+      this._arch = { t, s, range, at: Date.now(), src: 'pccd' };
       this.setState({});
       this.drawChart('archOffset'); this.drawChart('archAux'); this.drawChart('archSky');
-    }).catch(() => { this._archBusy = false; this._arch = { t: [], s: [], range, at: Date.now(), src: 'pccd' }; this.setState({}); });
+    }).catch(() => this.archiveFailed('pccd', range));
+  }
+  /// The question failed. The charts keep what they have, and without anything they say so. It is asked again in ten seconds.
+  archiveFailed(src, range) {
+    const had = this._arch && this._arch.src === src && this._arch.range === range ? this._arch : { t: [], s: [], range, src, failed: true };
+    this._archBusy = false; this._arch = { ...had, at: Date.now() - 50000 };
+    this.setState({}); this.drawCharts();
   }
   // The browser log's 1-minute rollups for the range, bucketed like pccd's /history (700 timing,
   // 400 sky points) so the charts draw the same shape from either source. The log has no chrony
@@ -3563,11 +3583,12 @@ class Component extends DcLite {
       for (const x of spans) for (let d = Math.floor(x.m0 / 86400); d <= Math.floor(x.m1 / 86400); d++) days.add(d);
       this._archLog = { days: days.size, since: spans.length ? new Date(first * 1000).toISOString().slice(0, 10) : '' };
       if (this.state.bridgeInfo && this.state.bridgeInfo.history) { this._archBusy = false; return; }   // pccd arrived meanwhile: its record wins
-      this._arch = { ...this.archFromMinutes(rows, span ? to - span : first, to), range, at: Date.now(), src: 'browser' };
       this._archBusy = false;
+      if (range !== (this.state.archRange || '24h')) { this.fetchArchive(); return; }
+      this._arch = { ...this.archFromMinutes(rows, span ? to - span : first, to), range, at: Date.now(), src: 'browser' };
       this.setState({});
       this.drawChart('archAux'); this.drawChart('archSky');
-    }).catch((e) => { console.warn('archive (browser log) failed', e); this._archBusy = false; this._arch = { t: [], s: [], range, at: Date.now(), src: 'browser' }; this.setState({}); });
+    }).catch((e) => { console.warn('archive (browser log) failed', e); this.archiveFailed('browser', range); });
   }
   archFromMinutes(rows, from, to) {
     const bucket = (n, add, out) => {
@@ -4066,10 +4087,11 @@ class Component extends DcLite {
   }
 
   rvExport() {
-    const S = this.session && this.session.S, had = !!(S && (S.source || this._reviewing)), fixes = had ? S.posHist.length : 0, lines = had ? S.nmeaLog.filter((l) => l.dir === 'rx' && l.text[0] === '$').length : 0;
+    const rv = !!this._reviewing, now = this.session && this.session.S, S = (!rv && now && now.ended) || now, had = !!(S && (S.source || rv));
+    const fixes = had ? S.posHist.length : 0, lines = had ? S.nmeaLog.filter((l) => l.dir === 'rx' && l.text[0] === '$').length : 0;
     let way = 0; if (had) for (const t of S.trails.values()) way += t.length;
     // One source in each file, and its name says which: pcc-clock, pcc-simulation or pcc-recording.
-    const file = (name, says, size, n, end, type, make) => ({ k: name, name, says, size, off: !n, label: `Download ${name} of this session`, save: () => this.dl('pcc-' + (this._reviewing ? 'recording' : S.source) + end, type, this.session[make]()) });
+    const file = (name, says, size, n, end, type, make) => ({ k: name, name, says, size, off: !n, label: `Download ${name} of this session`, save: () => this.dl('pcc-' + (rv ? 'recording' : S.source) + end, type, this.session[make](S)) });
     return {
       sesItems: [
         file('POSITION CSV', 'Place, height, DOP and type of each fix', fixes ? `${many(fixes, 'row')}, ${Math.max(1, Math.round(fixes * 0.1))} KB` : '', fixes, '.csv', 'text/csv', 'toCSV'),
@@ -4078,8 +4100,8 @@ class Component extends DcLite {
         file('SATELLITES CSV', 'Where each satellite was, and its signal, every 30 s', way ? many(way, 'point') : '', way, '-sats.csv', 'text/csv', 'toSatCSV'),
         file('NMEA', 'The last lines, as received', lines ? many(lines, 'line') : '', lines, '.nmea', 'text/plain', 'toNMEA'),
       ],
-      sesNote: !had ? 'No session yet. Connect the clock, or start a simulation.'
-        : (S.t0 ? `This session began ${new Date(S.t0 * 1000).toISOString().slice(0, 19).replace('T', ' ')} UTC.` : 'This session has ended.') + ' The page keeps it until it is closed.',
+      sesNote: !had ? 'No session yet. Connect the clock, or start a simulation.' : S === now.ended ? 'This session has ended. Its files stay here until the next one begins.'
+        : ((from) => (rv ? `The recording from ${from} UTC to the moment that REVIEW shows.` : `This session began ${from} UTC. The page keeps its last hour, and 90 minutes of the satellites.`))(new Date(S.t0 * 1000).toISOString().slice(0, 19).replace('T', ' ')),
       ...this.rvRecorder(), ...this.rvRewind(),
     };
   }
@@ -4097,7 +4119,7 @@ class Component extends DcLite {
         ['Pulse phase', pulse ? num(pulse.us, 2) : '', 'µs', 'FROM THE SECOND', '', there ? 'NO PULSE YET' : why],
       ]),
       rvOff: off, rvPlay: this._reviewPlaying ? 'Pause' : 'Play', reviewing: !!this._reviewing, rvTime: off ? 'No recording' : moment.slice(0, 19).replace('T', ' ') + ' UTC', rvAt: R ? Math.round(1000 * (R.playT - R.tMin) / (R.tMax - R.tMin)) : 0,
-      rvNote: off ? (this._rvBusy ? 'Reading the recording.' : 'Nothing is recorded yet. Connect the clock.') : 'Drag to a moment, or move with the arrow keys. Play is 120 times as fast as the clock. Green: the clock was there.',
+      rvNote: off ? (this._rvBusy ? 'Reading the recording.' : this._rvFailed === 'pccd' ? 'pccd did not answer.' : this._rvFailed ? 'The log of this browser cannot be read.' : 'Nothing is recorded yet. Connect the clock.') : 'Drag to a moment, or move with the arrow keys. Play is 120 times as fast as the clock. Green: the clock was there.',
       onReviewPlayPause: () => { this._reviewPlaying ? this.reviewPause() : this.reviewPlay(); },
       onReviewDrive: () => { this._reviewing ? this.exitReview() : this.enterReview(); },
       onRvKey: (e) => {
@@ -4228,7 +4250,7 @@ class Component extends DcLite {
     const tMin = Date.parse(st.from + ':00:00Z') / 1000, tMax = Math.floor(Date.now() / 1000);
     if (!Number.isFinite(tMin) || !(tMax > tMin)) return null;
     const N = 800, w = (tMax - tMin) / N;
-    const get = (series) => this.realdev.fetchBridgeHistory({ series, from: tMin, to: tMax, points: N }).catch(() => []);
+    const get = (series) => this.realdev.fetchBridgeHistory({ series, from: tMin, to: tMax, points: N });
     const [sky, tim] = await Promise.all([get('sky'), get('timing')]);
     // pccd writes a sky row a minute while the clock streams; a run of empty buckets is a gap.
     const runs = [], gap = Math.max(150, 1.6 * w);
@@ -4283,7 +4305,7 @@ class Component extends DcLite {
   async openReview() {
     const kind = this.reviewSource();
     if (!kind || (this.appMode() === 'simulation' && !this._reviewing)) return;
-    this._rvBusy = true;
+    this._rvBusy = true; this._rvFailed = null;
     const seq = this._rvSeq = (this._rvSeq || 0) + 1;    // the last one to begin wins
     try {
       const m = kind === 'pccd' ? await this.reviewModelPccd() : await this.reviewModelBrowser();
@@ -4306,9 +4328,9 @@ class Component extends DcLite {
       this.reviewPause();
       this.renderReview();
       this.reviewSeek(R.playT);
-    } catch (e) { console.warn('openReview failed', e); }
+    } catch (e) { console.warn('openReview failed', e); if (seq === this._rvSeq) { this._rvFailed = kind; if (this._rvRead) this._rvRead.at -= 50000; } }     // asked again in ten seconds
     finally { if (seq === this._rvSeq) this._rvBusy = false; }
-    this.setState({});
+    this.renderReview();
   }
   renderReview() { this.drawChart('reviewCanvas'); this.setState({}); }
   // Move the playhead; the replay follows (latest seek wins) and repaints when its frame lands.

@@ -30,7 +30,7 @@ test('FACE says once that no clock is connected, with the ways on beside it', as
 test('with a clock FACE offers no connection, and says where its controls go', async () => {
     const app = await withClock(), says = words(hero(app));
     assert.deepEqual(buttons(hero(app)).filter((b) => /connect|simulat|try/i.test(b)), []);
-    assert.match(says, /What you change here goes to the clock/);
+    assert.match(says, /What you change in the app goes to it/);
     assert.match(says, /The menu \(hold 1 \+ 2\) changes nothing on the clock\./);
 });
 
@@ -164,6 +164,22 @@ test('DATA SOURCES: without an address nothing is added, and the cursor goes the
     app.els.dsUrl = { value: ' ', focus: () => focus++ };
     press(app, 'display', 'Add');
     assert.deepEqual([app.state.dataSources, focus], [[], 1]);
+});
+
+test('DATA SOURCES: an address without a scheme gets the one that its server speaks', async () => {
+    const app = await standby(), add = (value) => { app.els.dsUrl = { value }; app.addDataSource(); return app.state.dataSources.at(-1).endpoint; };
+    for (const [typed, kept] of [['example.com/x.json', 'https://example.com/x.json'], ['example.com:8443/x', 'https://example.com:8443/x'], ['http://example.com/x', 'http://example.com/x'], ['HTTPS://example.com', 'HTTPS://example.com'],
+        ['homeassistant.local:8123/api/states', 'http://homeassistant.local:8123/api/states'], ['localhost:8080/value', 'http://localhost:8080/value'], ['192.168.1.20/value', 'http://192.168.1.20/value'], ['local.example.com', 'https://local.example.com']])
+        assert.equal(add(typed), kept);
+});
+
+test('DATA SOURCES: a value is on a line of its own, and a long one is cut', async () => {
+    const source = { id: 'a', name: 'TEMP', endpoint: 'https://feed.test/t', extractMode: 'json', jsonKeyPath: '', displayFormat: '{v}', pollSec: 3600, enabled: true };
+    const app = await standby({ local: { 'pccweb.dataSources': JSON.stringify([source]) }, web: { 'https://feed.test/t': () => ({ list: Array(500).fill(21.5) }) } });
+    await until(() => app.dsValues.get('a')?.value, 'the first answer');
+    const row = one(mod(app, 'Data sources'), '.item'), says = one(row, '.val');
+    assert.deepEqual([words(says).length, words(says).slice(0, 14), words(says).at(-1)], [48, '{"list":[21.5,', '…']);
+    assert.equal(says.parentNode, one(row, '.item__k').parentNode, 'under the name, so that it takes no width from it');
 });
 
 test('a data source that fails says why', async () => {

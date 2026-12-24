@@ -35,6 +35,7 @@
 html, body { margin:0; padding:0; background:var(--bg); overflow:hidden; }
 *, ::before, ::after { box-sizing:border-box; }
 body { font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased; }
+fieldset { min-width:0; margin:0; padding:0; border:0; }
 .nojs { margin:34px; font:14px/1.618 var(--sans); color:var(--txt); }
 ::selection { background:var(--led-glow); }
 :focus-visible { outline:2px solid var(--txt-hi); outline-offset:2px; }

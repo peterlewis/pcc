@@ -2,7 +2,7 @@
 // No DOM.
 import { noPulses } from './ppsts.js?v=19';
 import { driftFit } from './readings.js?v=3';
-import { createRealDevice } from './realdev.js?v=133';
+import { createRealDevice } from './realdev.js?v=134';
 import { maidenhead } from './astro-fw.js?v=91';
 
 // ---------------------------------------------------------------- session
@@ -15,6 +15,7 @@ export function createSession({ history = 1560 } = {}) {
   const S = {
     obs, obsUserSet: false, connected: false, rebooting: false,
     source: null,              // whose lines these are: 'simulation' or 'clock'. It stays after the end, with the lines.
+    ended: null,               // what the last session left for the downloads, while no other has begun
     t0: null, ttff: null,      // when this session began, and how long the first fix took (seconds; null: none, not known)
     fix: { valid: false, lat: obs.lat, lon: obs.lon, alt: null, hdop: null, pdop: null, vdop: null, sats: 0, type: 0 },
     sats: [], viewed: null,    // the satellites, and how many are in view (null: the receiver has not listed them)
@@ -50,7 +51,7 @@ export function createSession({ history = 1560 } = {}) {
     },
     connect() {
       if (S.source !== 'simulation') S.nmeaLog.length = 0;
-      S.source = 'simulation'; S.connected = true; begun = false;
+      S.source = 'simulation'; S.ended = null; S.connected = true; begun = false;
       S.t0 = Math.floor(Date.now() / 1000); S.ttff = null;
     },
     disconnect() { S.connected = false; S.rebooting = false; usb.replayEnd(); },
@@ -60,8 +61,9 @@ export function createSession({ history = 1560 } = {}) {
     },
     log,
     // ---- exports ----
-    // One source in each file, and nothing in the place of a value that the receiver did not give.
-    toCSV() {
+    // One source in each file, and nothing in the place of a value that the receiver did not give. `S` is the session
+    // that runs, or the one that has ended (S.ended).
+    toCSV(S = this.S) {
       const rows = ['t_iso,lat,lon,alt_m,east_m,north_m,hdop,pdop,vdop,sats,fix'], at = (v, n) => (v == null ? '' : v.toFixed(n));
       // Join DOP / fix to positions by TIMESTAMP, not array offset: posHist is pushed only on a
       // valid fix while dopHist/fixHist are pushed every second, so any fix outage desynchronises
@@ -73,13 +75,13 @@ export function createSession({ history = 1560 } = {}) {
       }
       return rows.join('\n');
     },
-    toGPX() {
+    toGPX(S = this.S) {
       const pts = S.posHist.filter((_, i) => i % 5 === 0).map((p) =>
         `      <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}">${p.alt == null ? '' : `<ele>${p.alt.toFixed(1)}</ele>`}<time>${new Date(p.t * 1000).toISOString()}</time></trkpt>`).join('\n');
       return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="PCC Web"><trk><name>PCC ${S.source || 'session'}</name><trkseg>\n${pts}\n</trkseg></trk></gpx>`;
     },
-    toJSON() {
-      const round1 = (v) => (v == null ? null : +v.toFixed(1));
+    toJSON(S = this.S) {
+      const round1 = (v) => (v == null ? null : +v.toFixed(1)), { obs } = S;
       return JSON.stringify({
         source: S.source,
         session: { started: S.t0 ? new Date(S.t0 * 1000).toISOString() : null, observer: obs, grid: maidenhead(obs.lat, obs.lon) },
@@ -88,13 +90,13 @@ export function createSession({ history = 1560 } = {}) {
         satellites: S.sats.filter((s) => s.visible).map((s) => ({ id: s.key, az: round1(s.az), el: round1(s.el), cn0: round1(s.cn0), used: s.used })),
       }, null, 2);
     },
-    toNMEA() { return S.nmeaLog.filter((l) => l.dir === 'rx' && l.text[0] === '$').map((l) => l.text).join('\n'); },
+    toNMEA(S = this.S) { return S.nmeaLog.filter((l) => l.dir === 'rx' && l.text[0] === '$').map((l) => l.text).join('\n'); },
     // Satellite history CSV — the sky views' own buffers exported: trails (az/el @ 30 s/pt) joined
     // with the C/N0 sample nearest each point (cn0Hist @ 1 s/pt; blank if none within 15 s — the
     // two histories have different retention, so either can outlive the other). Rows grouped by
     // satellite, chronological within each. 'used' exists only in the live snapshot, not in the
     // per-point history, so it is omitted rather than back-filled from the present.
-    toSatCSV() {
+    toSatCSV(S = this.S) {
       const rows = ['t_iso,sat,az_deg,el_deg,cn0_dbhz'];
       for (const key of [...S.trails.keys()].sort()) {
         const cn0 = S.cn0Hist.get(key) || [];

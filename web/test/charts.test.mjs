@@ -10,6 +10,7 @@ import { drawArchiveOffset, drawContinuity, drawDop, drawCn0Elev, drawCn0Time, d
 import { decimate } from '../js/decimate.js';
 import { horizon } from '../js/horizon.js';
 import { landFrom, onGlobe, onMap } from '../js/land.js';
+import { drawReview, prepReview } from '../js/review.js';
 
 const NOW = 1798027200;
 const TOK = { inset: '#010101', line: '#222', lineSoft: '#191919', line2: '#333', txt: '#fff', txt2: '#aaa', txt3: '#777', led: '#e00', acq: '#fa0', lock: '#0c8', none: '#f63', gps: '#48f', glo: '#e44', gal: '#fb4', bds: '#4bf' };
@@ -247,4 +248,28 @@ test('a long recording is thinned to one point for each pixel, and keeps its pea
     assert.deepEqual([few.length, few[0], few.at(-1), few.includes(row[3210])], [610, row[0], row.at(-1), true]);
     assert.ok(few.every((p, i) => row.includes(p) && (!i || p.t > few[i - 1].t)), 'its own points, in their order');
     assert.equal(decimate(row.slice(0, 600), 610).length, 600);
+});
+
+test('REWIND: no line over a time without the clock, nor over one without the reading', () => {
+    // As pccd gives it: a row of the sky each minute, one of the pulses every 8 s, and both begin and end where they are.
+    const model = (hours, away, hole, noFix = 0) => {
+        const tMin = NOW - hours * 3600, there = (t) => t < away || t >= away + hole, sky = [], pulses = [], runs = [];
+        for (let t = tMin; t <= NOW; t++) if (there(t)) { if (t % 60 === 7) sky.push(t); if (t % 8 === 0) pulses.push(t); }
+        for (const t of sky) if (runs.length && t - runs.at(-1).t1 <= 150) runs.at(-1).t1 = t + 7; else runs.push({ t0: t - 7, t1: t + 7 });
+        return prepReview({ source: 'pccd', tMin, tMax: NOW, runs, points: {
+            temp: pulses.map((t) => ({ t, v: 24 + (t % 800) / 300 })), ppm: pulses.map((t) => ({ t, v: -17 + (t % 720) / 900 })),
+            sats: sky.filter((t) => !(t > NOW - 3600 && t < NOW - 3600 + noFix)).map((t) => ({ t, v: 9 + (t % 3) })) } });
+    };
+    /// How many lines go over the time from `a` to `b`.
+    const over = (R, a, b) => {
+        const c = drawn((c) => drawReview(c, TOK, R), 900, 233);
+        const X = (t) => R._plot.x0 + (t - R.tMin) / (R.tMax - R.tMin) * R._plot.w; let n = 0;
+        for (const ink of [TOK.acq, TOK.txt, TOK.led]) for (const line of strokes(c, ink)) line.forEach(([x], i) => { if (i && line[i - 1][0] <= X(a) + 3 && x >= X(b) - 3) n++; });
+        return n;
+    };
+    for (const [hours, minutes] of [[3, 40], [3, 5], [10, 120], [24, 300]]) for (let s = 0; s < 60; s += 7) {
+        const away = NOW - hours * 1800 + s;
+        assert.equal(over(model(hours, away, minutes * 60), away, away + minutes * 60), 0, `${hours} h, away for ${minutes} min, from second ${s}`);
+    }
+    assert.equal(over(model(3, NOW, 0, 1200), NOW - 3600, NOW - 3600 + 1200), 0, '20 minutes without a fix');
 });

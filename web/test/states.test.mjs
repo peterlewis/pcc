@@ -1,7 +1,7 @@
 process.env.TZ = 'Europe/London';               // the browser's zone
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { run, startApp } from './app.mjs';
+import { run, startApp, withClock } from './app.mjs';
 import { tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 
@@ -137,4 +137,19 @@ test('pccd starts after the page: the settings come with the connection, not wit
     await app.connectRealDevice();
     await connected(app);
     assert.equal(app.state.colon, 'solid');
+});
+
+test('a page that was out of sight for hours paints once when it is seen again', async () => {
+    const app = await withClock(), waiting = [], own = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (f) => waiting.push(f);          // no browser runs these for a page that is hidden
+    app._paintDue = false;                                              // the test app had no frames before this
+    try {
+        let painted = 0; app.drawCharts = () => painted++;
+        for (let i = 0; i < 600; i++) app.onTick();
+        assert.equal(waiting.length, 1);
+        waiting.pop()();
+        assert.equal(painted, 1);
+        app.onTick(); app.onTick();
+        assert.equal(waiting.length, 1, 'and it goes on');
+    } finally { globalThis.requestAnimationFrame = own; }
 });

@@ -15,7 +15,7 @@
 // drag) feeds only the new lines. Hours are fetched once and cached; a newer seek supersedes an older
 // one mid-feed.
 
-import { createRealDevice } from './realdev.js?v=133';
+import { createRealDevice } from './realdev.js?v=134';
 import { noPulses } from './ppsts.js?v=19';
 
 export const WINDOW_S = 2700;      // 45 min before the playhead
@@ -73,7 +73,7 @@ function makeFrame(obs) {
     bins: new Set(), passes: 0, peakEl: 0, obsCount: 0,
     pps: noPulses(),
     tc: null, star: null, stab: null, bright: null,
-    fixAgeT: 0, lastRxT: 0, deviceTimeMs: 0, deviceTimeAtHost: 0, t0: 0,
+    fixAgeT: 0, lastRxT: 0, deviceTimeMs: 0, deviceTimeAtHost: 0, t0: 0, ttff: null,
   };
 }
 
@@ -81,7 +81,7 @@ function makeFrame(obs) {
 // feed shows through); the caller snapshots them before REVIEW and restores them after.
 export const FRAME_FIELDS = ['sats', 'viewed', 'fix', 'posHist', 'dopHist', 'fixHist', 'cn0Hist', 'trails', 'gtrails', 'pps',
   'tc', 'star', 'stab', 'bright', 'fixAgeT', 'lastRxT', 'deviceTimeMs', 'deviceTimeAtHost',
-  'passes', 'obsCount', 'peakEl', 'bins', 't0', 'nmeaLog'];
+  'passes', 'obsCount', 'peakEl', 'bins', 't0', 'ttff', 'nmeaLog'];
 
 export class StreamReplay {
   // kind: 'pccd' | 'browser'. fetchText(fromS, toS) → the recorded text for that window.

@@ -124,6 +124,7 @@ a:hover { color:var(--led); }
 .item__k { font:400 var(--fs-2)/var(--lh-1) var(--mono); color:var(--txt-hi); }
 .item__s { font:400 var(--fs-2)/var(--lh-1) var(--sans); color:var(--txt2); }
 .item__k, .item__s { overflow-wrap:anywhere; }
+.item > .line { grid-column:2 / -1; }
 .item__n { font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); text-align:right; color:var(--txt3); }
 @container room (max-width: 480px) { .item { grid-template-columns:minmax(0,1fr) auto; } .item__n { grid-column:1; grid-row:2; text-align:left; } .item > .line { grid-column:1 / -1; } }
 
@@ -137,7 +138,7 @@ a:hover { color:var(--led); }
 .btn--primary:hover, .btn--go:hover, .btn--danger:hover, .btn--warn:hover { background:var(--strip); }
 .btn[aria-pressed="true"] { color:var(--led); border-color:var(--led); background:var(--led-fill); }
 .btn--mini, .mod__head .btn { padding:var(--sp-1) var(--sp-3); }
-.btn[disabled] { color:var(--txt3); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn:disabled { color:var(--txt3); border-color:var(--line); background:transparent; cursor:not-allowed; }
 
 /* One of a few: a row of buttons, one of them pressed. */
 .seg { display:inline-flex; flex-wrap:wrap; max-width:100%; border:1px solid var(--line2); border-radius:var(--r-1); }
@@ -145,7 +146,7 @@ a:hover { color:var(--led); }
 .seg__btn + .seg__btn { box-shadow:-1px 0 0 var(--line2); }
 .seg__btn:hover { color:var(--txt-hi); }
 .seg__btn[aria-pressed="true"] { color:var(--led); background:var(--led-fill); }
-.seg__btn[disabled] { color:var(--txt3); cursor:not-allowed; }
+.seg__btn:disabled { color:var(--txt3); cursor:not-allowed; }
 .seg__btn:focus-visible { outline-offset:-2px; }
 .mod__head .seg__btn { padding:var(--sp-1) var(--sp-3); }
 
@@ -157,8 +158,8 @@ a:hover { color:var(--led); }
 .switch[aria-checked="true"]::before { background-image:linear-gradient(var(--led),var(--led)); background-position:100% 0; border-color:var(--led); box-shadow:0 0 var(--sp-2) var(--led-glow); }
 .pick::before { width:var(--sp-4); background-image:none; }
 .pick[aria-pressed="true"]::before { background:var(--led) content-box; padding:2px; border-color:var(--led); box-shadow:0 0 var(--sp-2) var(--led-glow); }
-.switch[disabled], .pick[disabled] { color:var(--txt3); cursor:not-allowed; }
-.switch[disabled]::before, .pick[disabled]::before { filter:grayscale(1); box-shadow:none; }
+.switch:disabled, .pick:disabled { color:var(--txt3); cursor:not-allowed; }
+.switch:disabled::before, .pick:disabled::before { filter:grayscale(1); box-shadow:none; }
 
 /* A field has its name in its label. You type into a recess, so its lower edge is the firm one. */
 .fld { display:inline-flex; align-items:center; gap:var(--sp-3); min-width:0; font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; color:var(--txt2); }
@@ -170,7 +171,7 @@ a:hover { color:var(--led); }
 .inp--fill { flex:1; width:100%; }
 .inp::placeholder { color:var(--txt3); opacity:1; }
 .inp[aria-invalid="true"] { border-color:var(--none); }
-.inp[disabled] { color:var(--txt3); border-color:var(--line); cursor:not-allowed; }
+.inp:disabled { color:var(--txt3); border-color:var(--line); cursor:not-allowed; }
 textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); white-space:pre; overflow:auto; resize:vertical; }
 .inp--tall { width:100%; height:var(--h-plot-4); }
 @container room (max-width: 776px) { .inp--tall { height:var(--h-plot-3); } }
@@ -183,7 +184,7 @@ textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); whit
 .range { grid-column:1 / -1; appearance:none; width:100%; height:var(--sp-5); margin:0; padding:0; background:linear-gradient(var(--line2),var(--line2)) center / 100% 2px no-repeat, repeating-linear-gradient(90deg,var(--line2) 0 1px,transparent 1px var(--sp-4)) center / 100% var(--sp-3) no-repeat; cursor:pointer; }
 .range::-webkit-slider-thumb { appearance:none; width:var(--sp-3); height:var(--sp-5); border:0; border-radius:0; background:linear-gradient(90deg,var(--led) 0 var(--sp-1),var(--panel) var(--sp-1) var(--sp-2),var(--led) var(--sp-2)); }
 .range::-moz-range-thumb { width:var(--sp-3); height:var(--sp-5); border:0; border-radius:0; background:linear-gradient(90deg,var(--led) 0 var(--sp-1),var(--panel) var(--sp-1) var(--sp-2),var(--led) var(--sp-2)); }
-.range[disabled] { cursor:not-allowed; filter:grayscale(1); }
+.range:disabled { cursor:not-allowed; filter:grayscale(1); }
 
 /* ---- pictures and code ----------------------------------------------------------------------------------------- */
 /* A chart is a readout, and dark in both themes: give it data-theme="dark". */
@@ -277,7 +278,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
   .rail__foot { display:none; }
 }
 @container app (max-width: 610px) {
-  .head[data-docked] .brand, .head__two span, .head__rec { display:none; }
+  .head[data-docked] .brand, .head__two span, .head__word { display:none; }
   .app__body { flex-direction:column-reverse; }
   .rail { flex-direction:row; width:auto; padding-bottom:env(safe-area-inset-bottom); border-right:0; border-top:1px solid var(--line); }
   .nav { flex:1; justify-content:center; height:var(--sp-7); }
@@ -347,5 +348,5 @@ button.head__part:focus-visible { outline-offset:-2px; }
 /* The clock's two buttons, and both together. */
 .mbtn { display:grid; min-width:var(--w-field-1); padding:var(--sp-2) var(--sp-4); background:var(--strip); border:1px solid var(--line2); border-radius:var(--r-1); color:var(--txt-hi); font:700 var(--fs-3)/var(--lh-2) var(--mono); text-align:center; cursor:pointer; user-select:none; touch-action:none; transition:border-color var(--t-2); }
 .mbtn:hover { border-color:var(--txt3); }
-.mbtn[disabled] { color:var(--txt3); border-color:var(--line); cursor:not-allowed; }
-.mbtn:active:not([disabled]), .mbtn[data-held] { border-color:var(--led); color:var(--led); background:var(--led-fill); }
+.mbtn:disabled { color:var(--txt3); border-color:var(--line); cursor:not-allowed; }
+.mbtn:active:not(:disabled), .mbtn[data-held] { border-color:var(--led); color:var(--led); background:var(--led-fill); }

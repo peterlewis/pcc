@@ -3,7 +3,7 @@ process.env.TZ = 'Europe/London';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { run, startApp } from './app.mjs';
-import { pressOn } from './markup.mjs';
+import { control, pressOn } from './markup.mjs';
 import { tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 
@@ -99,7 +99,8 @@ test('SIMULATE while the app waits for the clock: a simulation with the settings
     const app = await start();
     pressOn(app, 'devbright', 'SOLID'); sent(app);
     app.bridge.plugged = false; app.bridge.drop();
-    app.setSim(true);
+    control(app, 'display', 'Simulate');             // FACE has it too
+    pressOn(app, 'connect', 'Simulate');
     app.frame(1000);
     assert.deepEqual([app.appMode(), app.state.linkLost, app.cfgEd === app.appCfg, app.state.colon, app.emu.colonName()], ['simulation', null, true, 'heartbeat', 'heartbeat']);
     pressOn(app, 'devbright', 'TOGGLE');

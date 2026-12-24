@@ -267,6 +267,32 @@ test('the recordings are of the real clock: a simulation does not show them', as
     assert.deepEqual([v.archShown, v.archAbsent, v.archAbsentMsg], [false, true, 'The recordings are of the real clock. End the simulation to see them.']);
 });
 
+test('the recordings: while they are read and after a failure there is another text than for an empty time', async () => {
+    const app = inside(await startApp({ clock: false, left: true, health: { history: { from: '2026-12-20', days: 4, bytes: 2400000, retain: 365 } } }));
+    const sky = 't,fix,used,hdop,nsats,cn0_mean,cn0_max\n', timing = 't,off_min,off_max,off_mean,jit,ppm,temp\n', says = () => { const c = app.els.archSky = fakeCanvas(700, 233); app.drawChart('archSky'); return c.labels()[0].text; };
+    const answer = (rows) => (u) => new Response(u.searchParams.get('series') === 'sky' ? sky + rows : timing);
+    let open; app.bridge.routes['/history'] = () => new Promise((r) => { open = r; });
+    app.go('archive'); app.setArchRange('7d'); await tick(20);
+    assert.equal(says(), 'READING THE RECORDING');
+    app.bridge.routes['/history'] = () => new Response('', { status: 500 });
+    open(new Response('', { status: 500 })); await tick(20);
+    assert.equal(says(), 'pccd DID NOT ANSWER');
+    app.bridge.routes['/history'] = answer(''); app.fetchArchive(true); await tick(20);
+    assert.equal(says(), 'NOTHING RECORDED IN THIS TIME');
+    app.bridge.routes['/history'] = answer('1798020000,3,9,0.9,12,40,45\n1798020600,3,9,0.9,12,40,45\n'); app.fetchArchive(true); await tick(20);
+    const drawn = says(); assert.doesNotMatch(drawn, /NOTHING|READING|ANSWER/);
+    app.bridge.routes['/history'] = () => new Response('', { status: 503 }); app.fetchArchive(true); await tick(20);
+    assert.equal(says(), drawn, 'a refresh that fails takes nothing away');
+});
+
+test('another time span while the first one is still read: the chart has the one that is chosen', async () => {
+    const app = inside(await startApp({ clock: false, left: true, health: { history: { from: '2026-12-20', days: 4, bytes: 2400000, retain: 365 } } })), spans = [], wait = [];
+    app.bridge.routes['/history'] = (u) => new Promise((r) => { spans.push(u.searchParams.get('to') - u.searchParams.get('from')); wait.push(() => r(new Response('t\n'))); });
+    app.go('archive'); app.setArchRange('7d'); await tick(10); app.setArchRange('6h'); await tick(10);
+    for (let i = 0; i < 4; i++) { wait.splice(0).forEach((go) => go()); await tick(10); }
+    assert.deepEqual([spans.at(-1), app._arch.range], [21600, '6h']);
+});
+
 test('in Standby the charts say that there is no clock', async () => {
     const app = inside(await startApp({ pccd: false }));
     for (const name of ['phase', 'stair', 'ppmtemp', 'adev']) {

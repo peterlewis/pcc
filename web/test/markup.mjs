@@ -69,10 +69,15 @@ export function control(app, section, label) {
     if (found.length !== 1) throw new Error(`${section} has ${found.length} controls called "${label}"`);
     return found[0];
 }
+/// Whether it is off: by itself, or because the whole group is.
+export const off = (el) => has(el, 'disabled') || (!!el.parentNode && el.parentNode.nodeType === 1 && up(el.parentNode));
+const up = (el) => (el.tagName === 'FIELDSET' && has(el, 'disabled')) || (!!el.parentNode && el.parentNode.nodeType === 1 && up(el.parentNode));
+/// Every control of a page.
+export const controls = (app, section) => all(page(app, section), (el) => CONTROLS.includes(el.tagName));
 /// Press it, as a person does.
 export function press(app, section, label) {
     const el = control(app, section, label);
-    if (has(el, 'disabled')) throw new Error(`"${label}" cannot be pressed`);
+    if (off(el)) throw new Error(`"${label}" cannot be pressed`);
     el.fire('click');
 }
 /// Press it on its page, and come back.
@@ -80,6 +85,7 @@ export function pressOn(app, section, label) { const at = app.state.section; pre
 /// Put a value into it: 'input' while the person types or drags, 'change' at the end. Returns what the field has then.
 export function enter(app, section, label, value, event = 'input') {
     const el = control(app, section, label);
+    if (off(el)) throw new Error(`"${label}" cannot be changed`);
     el.value = value; el.fire(event);
     return el.value;
 }

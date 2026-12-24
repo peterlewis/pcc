@@ -1,7 +1,7 @@
 // SKY: what its pages say, and what their controls do when a person uses them. (ARCHIVE is in timing.test.mjs.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inside, run, second, setTime, startApp, until, withClock, withSim } from './app.mjs';
+import { inside, readout, run, second, setTime, startApp, until, withClock, withSim } from './app.mjs';
 import { all, control, enter, has, one, press, room, words } from './markup.mjs';
 import { fakeCanvas, frame, gsa, gsv, nodeEmu } from './fakes.mjs';
 
@@ -212,9 +212,45 @@ test('EXPORT: the downloads of this session', async (t) => {
     hear(app, T0 + 130, 129);
     assert.deepEqual(list(files(app)).map((r) => r[0]), ['POSITION CSV', 'SESSION JSON', 'TRACK GPX', 'SATELLITES CSV', 'NMEA']);
     assert.match(list(files(app))[0][1], /^130 rows, \d+ KB$/);
-    assert.match(words(files(app)), /This session began 2026-12-24 12:00:00 UTC\. The page keeps it until it is closed\./);
+    assert.match(words(files(app)), /This session began 2026-12-24 12:00:00 UTC\. The page keeps its last hour, and 90 minutes of the satellites\./);
     for (const b of all(files(app), 'button')) b.fire('click');
     assert.deepEqual(got, ['pcc-clock.csv', 'pcc-clock.json', 'pcc-clock.gpx', 'pcc-clock-sats.csv', 'pcc-clock.nmea']);
+});
+
+test('EXPORT: a session that has ended can still be saved, until the next one begins', async (t) => {
+    const app = await clock(t), files = () => mod(app, 'export', 'Downloads of this session'), got = {};
+    app.dl = (name, type, text) => { got[name] = text; };
+    const save = () => { for (const b of all(files(), 'button')) if (!has(b, 'disabled')) b.fire('click'); return { ...got }; };
+    hear(app, T0 + 130, 600);
+    const before = save(), rows = list(files());
+    assert.equal(Object.keys(before).length, 5);
+    await app.leaveClock(); app.onTick();
+    assert.deepEqual(list(files()), rows, 'the same files, as long');
+    assert.deepEqual(save(), before, 'and the same in them');
+    assert.match(words(files()), /This session has ended\. Its files stay here until the next one begins\./);
+    assert.deepEqual([app.session.S.posHist.length, app.session.S.trails.size, readout(app, 'Satellites')[0]], [0, 0, '—'], 'the rooms have nothing of it');
+    app.setSim(true);
+    assert.deepEqual(list(files()).map((r) => r[1]).filter((n) => /\b(7\d\d|146) /.test(n)), [], 'and then they are gone');
+    app.setSim(false);
+});
+
+test('EXPORT: a clock that goes away leaves its session behind', async (t) => {
+    const app = await clock(t), files = () => list(mod(app, 'export', 'Downloads of this session'));
+    hear(app, T0 + 130, 60);
+    const rows = files();
+    app.bridge.plugged = false; app.bridge.drop(); await until(() => app.appMode() !== 'connected', 'the clock is gone');
+    app.onTick(); app.onTick();
+    assert.deepEqual(files(), rows);
+});
+
+test('EXPORT: in REVIEW the files are of the recording', async (t) => {
+    const app = await recorded(t);
+    app.go('export'); await until(() => app._review, 'the recording is there');
+    const from = app._review.playT - 3600;
+    app.reviewSeek(from); await until(() => app._replay.t === from && !app._replay.loading, 'read');
+    app.enterReview();
+    assert.match(words(mod(app, 'export', 'Downloads of this session')), new RegExp(`The recording from ${new Date((from - 2700) * 1000).toISOString().slice(0, 19).replace('T', ' ')} UTC to the moment that REVIEW shows\\.`));
+    app.exitReview();
 });
 
 test('EXPORT: a simulation has no recording', async (t) => {
@@ -276,4 +312,34 @@ test('REWIND: without a recording', async () => {
     assert.deepEqual(all(box, 'button').map((b) => [words(b), has(b, 'disabled')]), [['Play', true], ['Review in all rooms', true]]);
     assert.deepEqual(Object.values(rack(box)), Array(6).fill(['—', 'NO RECORDING', 'absent']));
     assert.match(words(box), /Nothing is recorded yet\./);
+});
+
+test('REVIEW: each page speaks of the recording, and not of the clock that is there now', async (t) => {
+    const app = await recorded(t), at = T0 - 3600, S = app.session.S;
+    S.ttff = 42;                                             // this connection took 42 s to its first fix
+    app.go('export'); await until(() => app._review, 'the recording is there');
+    app.reviewSeek(at); await until(() => app._replay.t === at && !app._replay.loading, 'read');
+    const live = rows(mod(app, 'position', 'Precision'));
+    assert.deepEqual(live['First fix after connecting'], ['42 s', '']);
+    app.enterReview(); app.onTick();
+    assert.equal(rows(mod(app, 'position', 'Precision'))['First fix after connecting'][0], '—');
+    assert.match(stat(mod(app, 'timing', 'Phase'))[0], /^\$PMTXTS · RECORDED/);
+    assert.deepEqual([readout(app, 'Link')[0], readout(app, 'Link')[1]], ['RECORDING', 'FROM pccd']);
+    const light = words(room(app, 'devbright'));
+    assert.doesNotMatch(light, /The firmware of this clock does not report it|Waiting for the clock|For the emulator/);
+    assert.match(light, /The recording does not have it\./);
+    app.exitReview();
+    assert.deepEqual(rows(mod(app, 'position', 'Precision'))['First fix after connecting'], ['42 s', '']);
+});
+
+test('REWIND: a recording that cannot be read is no empty one', async (t) => {
+    const app = await recorded(t), good = app.bridge.routes['/history'], chart = () => { const c = app.els.reviewCanvas = fakeCanvas(700, 233); app.drawChart('reviewCanvas'); return c.labels()[0].text; };
+    app.bridge.routes['/history'] = () => new Response('', { status: 500 });
+    app.go('export'); app.readRecorder(); await until(() => !app._rvBusy, 'the answer');
+    assert.equal(chart(), 'pccd DID NOT ANSWER');
+    assert.match(words(room(app, 'export')), /pccd did not answer\./);
+    app.bridge.routes['/history'] = good; app.readRecorder();
+    assert.equal(chart(), 'pccd DID NOT ANSWER', 'not at once');
+    setTime(Date.now() + 11000); app.readRecorder(); await until(() => app._review, 'ten seconds later it is asked again');
+    assert.doesNotMatch(chart(), /ANSWER|NOTHING/);
 });

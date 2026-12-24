@@ -5,8 +5,9 @@
 // is under the pointer. The tracks come from the recorder's summaries; the frame at playT comes from its lines, which
 // streamreplay.js plays again.
 
-import { c2d, clear, dateTicks, frame, say, signed, tag, yTicks } from './charts.js?v=116';
+import { c2d, clear, dateTicks, frame, say, signed, tag, yTicks } from './charts.js?v=117';
 import { decimate } from './decimate.js?v=2';
+import { joined, usualStep } from './readings.js?v=3';
 
 const BAR = 13, GAP = 5;                          // px: the bar on top, and the space between two tracks
 const TRACKS = [
@@ -15,12 +16,25 @@ const TRACKS = [
   { key: 'ppm', name: 'drift, ppm', ink: 'led', digits: 1 },
 ];
 
+/// The points of a track, each with the number of its line. A line ends where the clock was away, and where this reading
+/// stopped. The runs and the points come from different records, so a point can stand a little inside the time without
+/// the clock: the middle of that time is where one line ends and the next one begins.
+function inLines(points, runs) {
+  const away = runs.slice(1).map((r, i) => (runs[i].t1 + r.t0) / 2), step = usualStep(points);
+  let line = 0, next = 0;
+  return points.map((p, i) => {
+    let ends = i > 0 && !joined(points[i - 1], p, step);
+    while (away[next] < p.t) { next++; ends = true; }
+    return { ...p, line: ends ? ++line : line };
+  });
+}
+
 /// `runs`: [{ t0, t1 }], when the clock sent its lines, oldest first. `points`: { temp, sats, ppm }, each [{ t, v }].
 /// All times are in seconds, the whole goes from tMin to tMax.
 export function prepReview({ tMin, tMax, runs = [], points = {}, source = '' }) {
   if (!(tMin < tMax)) tMax = tMin + 1;
   const there = runs.map((r) => ({ t0: Math.max(tMin, r.t0), t1: Math.min(tMax, r.t1) })).filter((r) => r.t1 > r.t0);
-  const tracks = TRACKS.map((k) => ({ ...k, pts: (points[k.key] || []).filter((p) => p.v != null && Number.isFinite(p.v)).sort((a, b) => a.t - b.t) }));
+  const tracks = TRACKS.map((k) => ({ ...k, pts: inLines((points[k.key] || []).filter((p) => p.v != null && Number.isFinite(p.v)).sort((a, b) => a.t - b.t), there) }));
   return { source, runs: there, tracks, tMin, tMax, playT: tMax, _plot: null };
 }
 
@@ -48,13 +62,12 @@ export function drawReview(canvas, tok, R, nothing = 'NOTHING RECORDED YET') {
       const least = k.pts.reduce((a, p) => Math.min(a, p.v), Infinity), most = k.pts.reduce((a, p) => Math.max(a, p.v), -Infinity), digits = most - least < 1 ? Math.max(1, k.digits) : k.digits;
       const pad = Math.max((most - least) * 0.2, 0.5 * 10 ** -digits), lo = least - pad, hi = most + pad, Y = (v) => lane.Y((v - lo) / (hi - lo));
       yTicks(ctx, tok, lane, (signed(least, digits) === signed(most, digits) ? [most] : [least, most]).map((v) => ({ v, f: (v - lo) / (hi - lo) })), (v) => signed(v, digits));
-      // One point for each pixel, and no line over a time without the clock.
+      // One point for each pixel.
       ctx.strokeStyle = tok[k.ink]; ctx.lineWidth = 1.25; ctx.beginPath();
-      let last = null, run = 0;
+      let last = null;
       for (const p of decimate(k.pts, Math.max(3, fr.iw | 0))) {
-        while (run < R.runs.length && R.runs[run].t1 < p.t) run++;
-        if (last && last.run === run) ctx.lineTo(X(p.t), Y(p.v)); else { ctx.moveTo(X(p.t), Y(p.v)); ctx.lineTo(X(p.t) + 1, Y(p.v)); }
-        last = { run };
+        if (last && last.line === p.line) ctx.lineTo(X(p.t), Y(p.v)); else { ctx.moveTo(X(p.t), Y(p.v)); ctx.lineTo(X(p.t) + 1, Y(p.v)); }
+        last = p;
       }
       ctx.stroke();
     }

@@ -109,9 +109,14 @@ export function createRealDevice(session, opts = {}) {
         if (held) { clearOnRelease = true; return; }
         wipeTelemetry();
     }
-    function wipeTelemetry() {
+    /// The session is over and the rooms are empty at once. What it measured stays for the downloads, until the next one begins.
+    function endSession() {
+        if (S.t0 != null) S.ended = { ...S, obs: { ...S.obs }, posHist: [...S.posHist], dopHist: [...S.dopHist], fixHist: [...S.fixHist], trails: new Map(S.trails), cn0Hist: new Map(S.cn0Hist), nmeaLog: [...S.nmeaLog] };
         freshTelemetry();
         S.t0 = null;
+    }
+    function wipeTelemetry() {
+        endSession();
         // Restore the observer we adopted from the device fix back to whatever it
         // was before connecting, so the sim resumes from the honest default.
         if (obsAtConnect) { S.obs.lat = obsAtConnect.lat; S.obs.lon = obsAtConnect.lon; S.obsUserSet = !!obsAtConnect.userSet; obsAtConnect = null; }
@@ -574,7 +579,7 @@ export function createRealDevice(session, opts = {}) {
             S.connected = true;
             // The monitor and the downloads hold the lines of one source: a simulation's go now.
             if (S.source !== 'clock') S.nmeaLog.splice(0, S.nmeaLog.indexOf(before) + 1);
-            S.source = 'clock';
+            S.source = 'clock'; S.ended = null;
             freshTelemetry();
             S.t0 = Math.floor(Date.now() / 1000);
             // Allow one observer seed from the device's first fix; remember the current observer
@@ -647,8 +652,8 @@ export function createRealDevice(session, opts = {}) {
             S.pps = { ...noPulses(), list, samples, tempHist, tempT, phaseRef };
             S.t0 = Math.floor(ms / 1000);
         },
-        /// Nothing more comes, and nothing stays.
-        replayEnd() { ingesting = false; freshTelemetry(); S.t0 = null; },
+        /// Nothing more comes.
+        replayEnd() { ingesting = false; endSession(); },
         replayLine(ms, text, tx) {
             vNow = ms;
             if (tx) { log(String(text).trim(), false, 'tx'); return; }

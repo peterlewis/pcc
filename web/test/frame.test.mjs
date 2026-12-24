@@ -58,6 +58,40 @@ test('MONITOR: its button says if it is open, and closed it cannot be reached', 
     assert.deepEqual([app.state.drawerOpen, focused], [false, null], 'a focus outside of it stays where it is');
 });
 
+test('a control that goes away hands the focus to the one left beside it, and else to the page', async () => {
+    const app = inside(await startApp({ pccd: false })), engine = Object.getPrototypeOf(Object.getPrototypeOf(app)), draw = engine.render;
+    const el = (cls, ...kids) => {
+        const e = { style: {}, isConnected: true, parentElement: null, matches: (q) => q.split(', ').includes(cls), focus() { document.activeElement = e; },
+            get offsetParent() { for (let p = e; p; p = p.parentElement) if (p.style.display === 'none') return null; return document; },
+            querySelectorAll: () => kids.flatMap((k) => [...(k.cls === 'button' ? [k] : []), ...k.querySelectorAll()]) };
+        e.cls = cls; for (const k of kids) k.parentElement = e;
+        return e;
+    };
+    const connect = el('button'), leave = el('button'), other = el('button'), off = el('sc-if', connect), on = el('sc-if', leave), room = el('.room', el('.line', off, on), other), page = el('.page', room, el('button'));
+    app.els.main = el('main', page); on.style.display = 'none';
+    const render = (change) => { engine.render = change; try { app.render(); } finally { engine.render = draw; } };
+    document.activeElement = connect;
+    render(() => {}); assert.equal(document.activeElement, connect, 'it stays: so does the focus');
+    render(() => { off.style.display = 'none'; on.style.display = 'contents'; }); assert.equal(document.activeElement, leave, 'Connect is gone, and Disconnect is there');
+    render(() => { leave.isConnected = false; on.style.display = 'none'; }); assert.equal(document.activeElement, other, 'nothing is left in its line');
+    render(() => { room.style.display = 'none'; }); assert.equal(document.activeElement, app.els.main, 'nor in its room');
+});
+
+test('what the connection does is said to a screen reader too, in FACE and on CONNECTION', async () => {
+    const app = inside(await startApp()), says = (section) => { app.go(section); return all(show(app), '.note').filter((p) => p.getAttribute('role') === 'status').map(words); };
+    await until(() => app.appMode() === 'connected');
+    for (const section of ['display', 'connect']) assert.deepEqual(says(section), ['The clock is connected. What you change in the app goes to it.']);
+    app.rv().onDisconnect();
+    for (const section of ['display', 'connect']) assert.deepEqual(says(section), ['No clock is connected. The page shows the time of this computer.']);
+});
+
+test('a new version is out: on a phone the button is one word', async () => {
+    const app = inside(await startApp({ pccd: false }));
+    app.setState({ appStale: true });
+    const button = all(show(app), 'button').find((b) => /RELOAD/.test(words(b)));
+    assert.deepEqual([words(button), words(one(button, '.head__word'))], ['NEW VERSION RELOAD', 'NEW VERSION']);
+});
+
 test('the status menu: a button that opens and closes it, Escape, and a click beside it', async () => {
     const app = await withClock(), button = () => all(show(app), 'button').find((b) => b.getAttribute('aria-controls') === 'status');
     let focused = null; app.els.statusBtn = { focus: () => { focused = 'button'; } }; app.els.statusMenu = { contains: (el) => el === 'in it' };

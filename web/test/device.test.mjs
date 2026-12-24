@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inside, run, startApp, until, withClock, withSim } from './app.mjs';
-import { all, control, enter, has, one, press, room, words } from './markup.mjs';
+import { all, control, controls, enter, has, name, off, one, press, room, words } from './markup.mjs';
 import { tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 
@@ -164,4 +164,26 @@ test('UPDATES: what is there, and what GitHub has', async () => {
     assert.match(words(room(alone, 'devupdates')), /pccd does not run on this computer/);
     press(alone, 'devupdates', 'Open CONNECTION');
     assert.equal(alone.state.section, 'connect');
+});
+
+test('in REVIEW the settings are off: nothing on these pages reaches the clock', async () => {
+    const app = await withClock(), pages = ['devmodes', 'devbright', 'devconfig', 'devadvanced'];
+    app.go('devconfig'); app.els.cfgEditor = { value: app.cfgEd.text + '\npage_ms = 4000\n' }; app.rv().onCfgInput(); app.setState({ cfgWrite: true });
+    const live = pages.map((p) => controls(app, p).filter((el) => !off(el)).length);
+    app._review = { playT: Date.now() / 1000 - 60, source: 'pccd' }; app._replay = { seek() {}, kind: 'pccd' }; app.enterReview();
+    const went = [];
+    for (const p of pages) {
+        for (let i = 0; i < controls(app, p).length; i++) {
+            const el = controls(app, p)[i], label = name(el);
+            if (off(el) || /^(FACE|SKY|TIMING|DEVICE|Import|Export|Revert|Allow)|Exit to live/.test(label)) continue;
+            went.push(...sent(app, () => { if (el.tagName === 'BUTTON') el.fire('click'); else { el.value = el.tagName === 'SELECT' ? 'Etc/UTC' : '40'; el.fire('input'); el.fire('change'); } }).map((line) => `${p}, ${label}: ${line}`));
+            await tick(0);
+        }
+    }
+    await tick(250);                                        // a slider sends when it rests
+    assert.deepEqual(went, []);
+    for (const p of ['devmodes', 'devbright', 'devadvanced']) assert.match(words(room(app, p)), /off in REVIEW/i, p);
+    assert.match(words(room(app, 'devconfig')), /off in REVIEW/i);
+    app.exitReview();
+    assert.deepEqual(pages.map((p) => controls(app, p).filter((el) => !off(el)).length), live, 'and on again after it');
 });

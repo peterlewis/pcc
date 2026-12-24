@@ -1119,10 +1119,10 @@ function usScale(lo, hi) {
   const ms = Math.max(-lo, hi) >= 1000;
   return [[0.1, 0.5, 0.9].map((f) => ({ f, v: lo + (hi - lo) * f })), (v) => (ms ? signed(v / 1000, 1) : signed(v)), ms ? 'ms' : 'µs'];
 }
-export function drawArchiveOffset(canvas, tok, rows) {
+export function drawArchiveOffset(canvas, tok, rows, nothing = 'NOTHING RECORDED IN THIS TIME') {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  if (!rows || !rows.length) { say(ctx, w, h, tok, 'NOTHING RECORDED IN THIS TIME'); return; }
+  if (!rows || !rows.length) { say(ctx, w, h, tok, nothing); return; }
   const [t0, t1] = spanOf(rows);
   let lo = Infinity, hi = -Infinity;
   for (const r of rows) { if (r.off_min < lo) lo = r.off_min; if (r.off_max > hi) hi = r.off_max; }
@@ -1144,10 +1144,10 @@ export function drawArchiveOffset(canvas, tok, rows) {
   if (lo < 0 && hi > 0) { ctx.strokeStyle = tok.line; ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.moveTo(fr.m.l, Y(0)); ctx.lineTo(fr.m.l + fr.iw, Y(0)); ctx.stroke(); ctx.globalAlpha = 1; }
   tag(ctx, tok, fr, 'tl', unit);
 }
-export function drawArchiveAux(canvas, tok, rows) {
+export function drawArchiveAux(canvas, tok, rows, nothing = 'NOTHING RECORDED IN THIS TIME') {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  if (!rows || !rows.length) { say(ctx, w, h, tok, 'NOTHING RECORDED IN THIS TIME'); return; }
+  if (!rows || !rows.length) { say(ctx, w, h, tok, nothing); return; }
   const [t0, t1] = spanOf(rows);
   /// One of the two lines on its own scale, or null: its values can be missing.
   const scale = (key, digits, unit) => {
@@ -1167,10 +1167,10 @@ export function drawArchiveAux(canvas, tok, rows) {
     draw('temp', heat, tok.acq, 1); tag(ctx, tok, fr, 'tr', 'die °C', tok.acq);
   }
 }
-export function drawArchiveSky(canvas, tok, rows) {
+export function drawArchiveSky(canvas, tok, rows, nothing = 'NOTHING RECORDED IN THIS TIME') {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  if (!rows || !rows.length) { say(ctx, w, h, tok, 'NOTHING RECORDED IN THIS TIME'); return; }
+  if (!rows || !rows.length) { say(ctx, w, h, tok, nothing); return; }
   const [t0, t1] = spanOf(rows), fr = frame(ctx, w, h, tok, { mr: 34 }), X = (t) => fr.X((t - t0) / (t1 - t0));
   const Yc = (v) => fr.Y(Math.min(v, 56) / 56);                  // C/N0 fixed 0..56 dB-Hz
   const most = rows.reduce((a, r) => Math.max(a, r.used || 0), 1), Yu = (v) => fr.Y(v / (most + 2));
