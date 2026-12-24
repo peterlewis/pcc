@@ -444,6 +444,28 @@ static void far_over(void){
   g_far_n=0;
 }
 
+// ---- the rate of the clock's cycle counter -------------------------------------------------------
+// The clock counts cycles of its own oscillator (DWT, 80 MHz) and names the count at each pulse. The difference of
+// two pulses is the rate, and the rate turns the count from a USB frame to the pulse into time.
+// A reading is the difference as it came, so one early pulse, or a gap in which the 32-bit count went round, gives
+// a number that is no rate. An oscillator moves by parts in a million, slowly: a reading within RATE_NEAR of the
+// learned rate refines it, and any other one changes nothing. Only a rate that holds for RATE_LOST readings
+// without a break replaces the learned one (the oscillator was changed, or the first rate was wrong); the first
+// rate itself takes RATE_FIRST readings that agree.
+#define RATE_NEAR  1e-4      // 100 ppm, 8000 cycles: far above the drift of one second, far below a wrong reading
+#define RATE_FIRST 2
+#define RATE_LOST  8
+typedef struct { double f; int have; double cand; int ncand; } Rate;
+static int rate_note(Rate *r, double d){                      // 1: a learned rate was replaced
+  if (!(d>60000000 && d<100000000)){ r->ncand=0; return 0; }
+  if (r->have && fabs(d-r->f) <= r->f*RATE_NEAR){ r->f=0.9*r->f+0.1*d; r->ncand=0; return 0; }
+  if (r->ncand && fabs(d-r->cand) <= r->cand*RATE_NEAR){ r->cand=0.9*r->cand+0.1*d; r->ncand++; }
+  else { r->cand=d; r->ncand=1; }
+  if (r->ncand < (r->have ? RATE_LOST : RATE_FIRST)) return 0;
+  int was=r->have; r->f=r->cand; r->have=1; r->ncand=0;
+  return was;
+}
+
 // ---- SOF-clock regression (Linux [sof]-class path; validated against IOKit on macOS) --------------
 // The firmware names, for each PPS, the USB SOF frame nearest the edge and the DWT cycle offset from
 // that SOF to the edge. macOS learns that frame's host time from IOKit; Linux has no such API — but
@@ -1940,6 +1962,30 @@ static int self_test(void){
         cfg_sync_line(b); }
       if (g_cfgset.n!=S[i].n){ fprintf(stderr,"cfg set FAIL %u: %d lines taken\n",i,g_cfgset.n); fail=1; } }
     g_cfgset.open=0; g_cfgset.n=0; opt_cfgsync=save; }
+  // The rate of the clock's counter: one reading far from the learned rate changes nothing, a rate that stays does.
+  { Rate r={80e6,0,0,0}; int bad=0, said=0;
+    #define STEADY(n) for (int i=0;i<(n);i++) said+=rate_note(&r,80000010.0+(double)(i%7-3))
+    rate_note(&r,64000000.0); if (r.have) bad|=1;                       // the first reading alone is no rate
+    rate_note(&r,80000010.0); if (r.have) bad|=1;                       // nor are two that do not agree
+    rate_note(&r,80000012.0); if (!r.have || fabs(r.f-80000011.0)>2) bad|=1;
+    STEADY(30); if (fabs(r.f-80000010.0)>4 || said) bad|=2;
+    double f=r.f;
+    rate_note(&r,64000000.0); rate_note(&r,96000000.0); if (r.f!=f) bad|=4;      // a pulse that came early, and the long second after it
+    rate_note(&r,75100000.0); if (r.f!=f) bad|=4;                       // 162 s without a message: the 32-bit count went round three times
+    rate_note(&r,120000000.0); rate_note(&r,-80000010.0); if (r.f!=f || !r.have) bad|=4;
+    rate_note(&r,80009000.0); if (r.f!=f) bad|=4;                       // 112 ppm away in one second: no oscillator does that
+    STEADY(5); if (fabs(r.f-80000010.0)>4) bad|=8;
+    for (int i=0;i<7;i++) said+=rate_note(&r,72000000.0+(double)(i%3));
+    if (fabs(r.f-80000010.0)>4 || said) bad|=16;                        // seven seconds at another rate: not yet
+    said+=rate_note(&r,72000001.0); if (fabs(r.f-72000001.0)>2 || said!=1) bad|=16;   // the eighth: the oscillator has changed
+    for (int i=0;i<4;i++) rate_note(&r,80000010.0);
+    rate_note(&r,72000001.0); for (int i=0;i<4;i++) rate_note(&r,80000010.0);
+    if (fabs(r.f-72000001.0)>2) bad|=32;                                // the other rate has to hold without a break
+    r=(Rate){80e6,0,0,0}; said=0;
+    for (int i=0;i<600;i++) said+=rate_note(&r,80000000.0+40.0*i);      // a drift of 0.5 ppm each second is followed
+    if (!r.have || fabs(r.f-(80000000.0+40.0*599))>500 || said) bad|=64;
+    #undef STEADY
+    if (bad){ fprintf(stderr,"counter rate FAIL (0x%x)\n",bad); fail=1; } }
   // The pulse message counts when its checksum is right, and has two digits and nothing after them.
   { static const struct { const char *l; int ok; } M[] = {
       { "$PMTXTS,7,1798000000,0,79990,79999,-40,12,32,7*2F", 1 },
@@ -3029,7 +3075,7 @@ int main(int argc, char **argv){
 
   int sfd=-1, others=0; double next_retry=0;            // others: USB serial ports that are not the clock's
   char line[512]; int li=0, overrun=0;
-  double f_dwt=80e6; int haveRate=0; uint32_t prevDwt=0; int havePrev=0;
+  Rate rate={80e6,0,0,0}; uint32_t prevDwt=0; int havePrev=0;
 
   while (!g_stop){
     double t_iter = now_mono_ns();   // spin-guard: iteration start; did_serial gates the floor sleep
@@ -3079,7 +3125,7 @@ int main(int argc, char **argv){
 #else
         fprintf(stderr,"[pccd] serial open: %s  (arrival timestamps — Linux has no USB frame clock; ~ms accuracy)\n",dev);
 #endif
-        havePrev=0; haveRate=0; li=0; overrun=0; pf_reset(); reg_reset(); raw_head=raw_cnt=0;   // fresh session, empty raw window
+        havePrev=0; rate.have=0; rate.ncand=0; li=0; overrun=0; pf_reset(); reg_reset(); raw_head=raw_cnt=0;   // fresh session, empty raw window
       } else {
         // Nothing to open. Say so ONCE per outage (mirrors the chrony-EACCES warn-once above): a
         // launchd pccd otherwise logs the listen banner then goes silent — same signature as a hang.
@@ -3149,23 +3195,24 @@ int main(int argc, char **argv){
               if ((x.flags & 3) == 3) date_note((double)x.epoch);
               if ((x.flags & 3) == 3 && x.epoch>=946684800UL && x.epoch<4102444800UL)      // 2000..2099: any other is no date of a clock, and gets no day file
                 hist_C(x.epoch, x.subms, x.systick, x.load, x.ext, x.dwt_pps);                 // the clock's own 1 Hz phase
-              if (x.ext && havePrev){ int32_t d=(int32_t)(x.dwt_pps-prevDwt);
-                if (d>60000000 && d<100000000){ f_dwt = haveRate ? 0.9*f_dwt+0.1*d : (double)d; haveRate=1; } }
+              if (x.ext && havePrev){ double was=rate.f;
+                if (rate_note(&rate,(double)(int32_t)(x.dwt_pps-prevDwt)))
+                  fprintf(stderr,"[pccd] the clock's cycle counter now runs at %.0f per second (it was %.0f)\n",rate.f,was); }
               if (x.ext){ prevDwt=x.dwt_pps; havePrev=1; }
               if ((x.flags & 3) == 3){                   // require valid(b0)+pps(b1); rtc(b2) NOT required
                 double pps_wall; const char *how; double late=0; int stray=0;   // late: ms from the pulse to its message
                 // Portable SOF-regression anchor (runs on every platform when the SOF fields + a
                 // DWT-rate estimate are present). NAN until it has REG_MIN history.
-                double reg_mono = (x.ext && haveRate)
-                  ? reg_pps_mono(x.sof_frame, x.dwt_pps, x.dwt_sof, (double)x.epoch, rx_mono, f_dwt)
+                double reg_mono = (x.ext && rate.have)
+                  ? reg_pps_mono(x.sof_frame, x.dwt_pps, x.dwt_sof, (double)x.epoch, rx_mono, rate.f)
                   : NAN;
-                if (x.ext && gotF && haveRate){
+                if (x.ext && gotF && rate.have){
                   // IOKit hardware anchor — macOS production, and the ground truth we grade the
                   // regression against: place the named frame on the host clock, step DWT to the edge.
                   long dframe=(long)((x.sof_frame-(unsigned)(hf&0x7FF))&0x7FF);
                   if (dframe>1024) dframe-=2048;
                   double sof_mono = hmono + (double)dframe*1.0e6;             // 1 frame = 1 ms
-                  double pps_mono = sof_mono + (double)(int32_t)(x.dwt_pps-x.dwt_sof)/f_dwt*1e9;
+                  double pps_mono = sof_mono + (double)(int32_t)(x.dwt_pps-x.dwt_sof)/rate.f*1e9;
                   pps_wall = wall_of_mono_ns(pps_mono); how="sof"; late=(rx_mono-pps_mono)*1e-6; stray=!pulse_on_time(pps_mono,rx_mono);
                   if (!isnan(reg_mono) && !stray){ double d=pps_mono-reg_mono; reg_dsum+=d; reg_dsq+=d*d; reg_dn++; }
                 } else if (!isnan(reg_mono)){
