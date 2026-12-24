@@ -52,6 +52,17 @@ test('what a column holds cannot make it wider than its place', () => {
     }
 });
 
+// The link of the hinge is the top layer of the clock: one half of it lies on each board, with a pin in each.
+test('the hinge lies over both boards, so no half of its link is hidden', () => {
+    const z = (part) => +(kit.match(new RegExp(`(?:^|[\\n,}])\\s*\\.${part}\\s*\\{[^}]*z-index:\\s*(\\d+)`)) || [0, 0])[1];
+    const layers = { board: z('board'), pivot: z('pivot'), hinge: z('hinge') };
+    assert.ok(layers.hinge > layers.board && layers.hinge > layers.pivot, JSON.stringify(layers));
+    // Each view (entry, header, FACE) has its hinge in the part that turns, after the date board: the order above is theirs.
+    const app = read('index.html'), views = [...app.matchAll(/<div class="pivot"[^>]*>([\s\S]*?)<div class="hinge"/g)];
+    assert.equal(views.length, 3);
+    for (const [, before] of views) assert.match(before, /<div class="board"/);
+});
+
 test('a link has the colours of the kit, not those of the browser', () => {
     assert.match(kit, /^a \{ color:inherit; text-decoration:underline 1px var\(--led\);/m);
     assert.match(page, /<a href=/, 'and the reference page shows one');

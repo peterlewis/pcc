@@ -320,6 +320,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .board { z-index:1; }
 .board canvas { position:absolute; }
 .pivot { position:absolute; left:0; top:0; z-index:2; width:0; height:0; }
+.hinge { z-index:3; }   /* the link lies on both boards: it is the top layer */
 .pin { position:absolute; border-radius:50%; background:radial-gradient(circle at 50% 44%, var(--clock-bezel) 0 34%, var(--clock-pin) 34% 52%, var(--clock-cap) 52%); }
 .dock { flex:1; display:flex; align-items:center; gap:var(--sp-3); min-width:0; padding:0 var(--sp-4) 0 var(--sp-5); }
 .dock__stage { flex:none; position:relative; }
