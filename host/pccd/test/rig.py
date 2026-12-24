@@ -1,9 +1,12 @@
 # rig.py: a stand-in clock and a running pccd, shared by the tests.
 # The clock is a pseudo-terminal, its drive and the recordings are temporary folders, and the port is a
 # free one, so no test opens the real clock, its drive or port 4192.
-import fcntl, json, os, pty, select, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import atexit, fcntl, json, os, pty, select, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 
-PCCD = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./pccd")
+# The tests run a copy in a folder of its own. pccd also looks beside its program, and moves the recordings of an
+# old version that it finds there: run from host/pccd, a test would take them and delete them with its own folder.
+_bin = tempfile.mkdtemp(prefix="pccd-test-bin-"); atexit.register(shutil.rmtree, _bin, ignore_errors=True)
+PCCD = shutil.copy2(os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./pccd"), _bin)
 _results = []
 
 

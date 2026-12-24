@@ -2,7 +2,7 @@
 # As a service (root) they are for root and the folder's group; run by hand, for that user alone.
 # Run: python3 test/private_test.py ./pccd
 import os, stat, time
-from rig import Pccd, check, finish, sentence, wait_for
+from rig import PCCD, Pccd, check, finish, sentence, wait_for
 
 mode = lambda p: oct(stat.S_IMODE(os.stat(p).st_mode))
 DIR, FILE = ("0o750", "0o640") if os.geteuid() == 0 else ("0o700", "0o600")
@@ -41,8 +41,11 @@ with Pccd("-R", "36500", "-F", "3650", hist=before) as d: look(d, True)
 print("-- pccd's own folder, from an older pccd")
 with Pccd("-R", "36500", "-F", "3650", hist=before, own_folder=True) as d: look(d, False)
 print("-- pccd's own folder, new")
+beside = os.path.join(os.path.dirname(PCCD), "history"); os.makedirs(beside)      # beside the copy that the tests run
+with open(os.path.join(beside, "2026-07-04.log"), "w") as f: f.write("x\n")
 with Pccd(own_folder=True) as d:
     d.pulse(int(time.time())); wait_for(lambda: os.path.isdir(d.hist) and len(os.listdir(d.hist)) >= 2, 3)
     got = {n: mode(os.path.join(d.hist, n)) for n in ["."] + os.listdir(d.hist)}
     check("it is closed from the start", len(got) >= 3 and set(got.values()) == {DIR, FILE}, got)
+    check("recordings of an old version beside the program move in", "2026-07-04.log" in got and not os.path.exists(beside), got)
 finish()
