@@ -97,8 +97,8 @@ with Pccd("-w", web) as d:
     check("when they have gone there is room again", wait_for(lambda: d.get("/big.bin", timeout=5).status == 200, 5))
 
 # ---- a client that is slow, and a drive that does not answer (the time limits are one second here) ----
-hang = os.path.join(web, "hang")
-with Pccd("-w", web, binary=pretend(), env={"PRETEND_HANG": hang}) as d:
+hang = os.path.join(web, "hang"); busy = os.path.join(web, "busy")
+with Pccd("-w", web, binary=pretend(), env={"PRETEND_HANG": hang, "PRETEND_BUSY": busy}) as d:
     slow = ask(d, "/big.bin", 4096); part = socket.create_connection(("127.0.0.1", d.port)); part.settimeout(3); part.sendall(b"GET / HTTP/1.1\r\n")
     t = time.time(); check("a request that does not arrive is dropped", status(part) == 0 and time.time() - t < 2, "%.1f s" % (time.time() - t))
     time.sleep(1.5); n = 0
@@ -118,19 +118,34 @@ with Pccd("-w", web, binary=pretend(), env={"PRETEND_HANG": hang}) as d:
     os.unlink(hang); got = [status(s) for s in socks]
     check("...8 wait for it, and more are told to try again", (got.count(200), got.count(503)) == (8, 4), got)
     check("...and it is there again when it answers", wait_for(lambda: d.get("/drive").status == 200, 5))
+    open(busy, "w").close(); s = ask(d, "/drive"); s.settimeout(20); t = time.time(); got = status(s)    # a second of a processor: longer on a busy computer
+    check("an answer that would never be ready is given up", got == 0, (got, "%.1f s" % (time.time() - t)))
+    os.unlink(busy)
+
+# ---- times that no calendar has ----
+with Pccd() as d:
+    slow = []
+    for s in ("stream", "stream&format=nmea", "timing", "sats", "phase&format=stable32", "pos&format=csv"):
+        for a, b in (("1e300", "2e300"), ("9e18", "1"), ("-1e300", "1e300"), ("nan", "inf"), ("1e19", "")):
+            t = time.time(); r = d.get("/history?series=%s&from=%s&to=%s" % (s, a, b), timeout=2)
+            if not r.status or time.time() - t > 1: slow.append((s, a, b, r.status, "%.1f s" % (time.time() - t)))
+    check("a request with a time that no calendar has is answered at once", not slow, slow)
 shutil.rmtree(web, ignore_errors=True)
 
 # ---- a chronyd that has stopped reading its socket ----
 with Pccd("-r", chrony=True) as d:
     wait_for(lambda: "chrony SOCK connected" in d.log(), 3)
-    while time.time() % 1 > 0.1: time.sleep(0.005)          # start of a second: the pulses agree with this clock
-    sent = 0; t = time.time()
-    while time.time() - t < 0.35 and d.pulse(int(t), sent): sent += 1
-    ok, sec = d.health(1.5)
+    sent = 0
+    for _ in range(10):                                      # until its socket is full: on a busy computer one burst is not enough
+        while time.time() % 1 > 0.1: time.sleep(0.005)      # start of a second: the pulses agree with this clock
+        t = time.time()
+        while time.time() - t < 0.35 and d.pulse(int(t), sent): sent += 1
+        if "is not reading" in d.log(): break
+    ok, sec = d.health(1.5); said = d.log().count("is not reading")       # before the socket is emptied: then it can be full a second time
     d.chrony.setblocking(False); got = 0
     try:
         while d.chrony.recv(256): got += 1
     except OSError: pass
     check("samples reach chrony", got > 0, got)
-    check("a chronyd that stops reading loses samples, and nothing else", ok and sec < 0.5 and sent > got and d.log().count("is not reading") == 1 and "reconnecting" not in d.log(), "sent %d, taken %d, %.2f s" % (sent, got, sec))
+    check("a chronyd that stops reading loses samples, and nothing else", ok and sec < 0.5 and sent > got and said == 1 and "reconnecting" not in d.log(), "sent %d, taken %d, said %d times, %.2f s" % (sent, got, said, sec))
 finish()

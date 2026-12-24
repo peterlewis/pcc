@@ -29,8 +29,11 @@ def together(d, rounds):
             if r.status != 409: break
         out.append(r.status)
     for i in range(rounds):
-        out = []; t = threading.Thread(target=app, args=(i, out)); t.start(); menu(d, 100 + i, page_ms=str(1000 + i)); t.join()
-        both = lambda: "# round %d\r\n" % i in disk(cfg) and "page_ms = %d\r\n" % (1000 + i) in disk(cfg)
+        out = []; t = threading.Thread(target=app, args=(i, out)); t.start(); asked = [d.commands().count(b"menu_export")]; menu(d, 100 + i, page_ms=str(1000 + i)); t.join()
+        def both():                             # a set that arrives while the one before is written: pccd asks for it once more, and the clock answers
+            n = d.commands().count(b"menu_export")
+            if n > asked[0]: asked[0] = n; menu(d, 100 + i, page_ms=str(1000 + i))
+            return "# round %d\r\n" % i in disk(cfg) and "page_ms = %d\r\n" % (1000 + i) in disk(cfg)
         if not (wait_for(both, 3) and out == [200]): lost.append((i, out, disk(cfg)))
     return lost
 
@@ -67,6 +70,13 @@ with Pccd(drive={"config.txt": TEXT, "SETTINGS.BIN": b"\x01" * 100}) as d:
     lost = together(d, 12)
     check("both arrive, 12 times out of 12", not lost, lost[:1])
     check("and nothing else is left on the drive", sorted(os.listdir(d.drive)) == ["SETTINGS.BIN", "config.txt"], os.listdir(d.drive))
+
+    # ---- a save whose copy of the old file cannot be stored ----
+    kept = os.path.join(d.hist, "config-backups"); r = save(d, TEXT.replace("2000", "2001"))
+    check("a save says that the old file is kept", r.json().get("backup") is True, r.body)
+    if os.geteuid():                            # root writes anywhere
+        n = len(backups(d)); os.chmod(kept, 0o500); r = save(d, TEXT.replace("2000", "2002")); os.chmod(kept, 0o700)
+        check("...or that it is not", (r.status, r.json().get("backup"), len(backups(d))) == (200, False, n) and "2002" in disk(cfg), (r.status, r.body))
 
     # ---- a save that cannot finish ----
     if os.geteuid():                            # root writes anywhere
@@ -111,6 +121,8 @@ SLOW = {"binary": pretend(), "env": {"PRETEND_SLOW": "150"}, "own_group": True}
 with Pccd(drive={"config.txt": TEXT}, **SLOW) as d:
     mounted(d); lost = together(d, 4)
     check("a slow drive: a save and the menu both arrive, 4 times out of 4", not lost, lost[:1])
+    time.sleep(0.6); n = d.commands().count(b"menu_export"); menu(d, 900, page_ms="3001"); time.sleep(0.1); menu(d, 901, page_ms="3002")
+    check("menu choices that come while others are written: pccd asks for them again", wait_for(lambda: d.commands().count(b"menu_export") > n, 4), d.log()[-300:])
 # A stop in the middle of a save. systemd asks every process to stop, launchd asks pccd and ends the rest after it.
 for name, ask in (("systemd", os.killpg), ("launchd", os.kill)):
     with Pccd(drive={"config.txt": TEXT}, **SLOW) as d:

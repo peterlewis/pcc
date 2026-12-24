@@ -59,7 +59,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/file.h>                      /* flock: one clean-up of the recordings at a time */
-#include <sys/resource.h>                  /* setpriority: the gzip child runs niced */
+#include <sys/resource.h>                  /* setpriority: the gzip child runs niced; setrlimit: an answer ends */
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
@@ -638,6 +638,27 @@ static FILE *hist_open_day(const char *day, int *piped){
 }
 static void hist_close_day(FILE *fp, int piped){ if (piped) pclose(fp); else fclose(fp); }
 static int g_clean_due = 0;              // a file was closed: 1 = compress closed hours, 2 = the days, and what is too old
+// When a recording cannot be written (a full disk, a folder that is not ours), the log says so once, and /health for
+// as long as it lasts. The next line tries again.
+#ifndef REC_S                            // shorter in a test
+#define REC_S 60                         // seconds without another failure: then it is written again
+#endif
+static char   g_rec_err[96] = "";
+static double g_rec_bad = 0;
+static void rec_failed(int e){
+  g_rec_bad=now_mono_ns();
+  if (!strcmp(g_rec_err,strerror(e))) return;
+  snprintf(g_rec_err,sizeof g_rec_err,"%s",strerror(e)); fprintf(stderr,"[pccd] the recording cannot be written: %s\n",g_rec_err);
+}
+static void rec_look(void){
+  if (!g_rec_err[0] || now_mono_ns()-g_rec_bad<REC_S*1e9) return;
+  g_rec_err[0]=0; fprintf(stderr,"[pccd] the recording is written again\n");
+}
+// Write out what `f` holds. After a failure a row may stand there in part: the next one begins on a line of its own.
+static void rec_flush(FILE *f){
+  if (fflush(f)==0 && !ferror(f)) return;
+  rec_failed(errno); fputc('\n',f); clearerr(f);
+}
 // Open (or rotate to) the file for `now`. Returns g_histf or NULL when disabled/unwritable.
 static FILE *hist_file(time_t now){
   if (!opt_hist) return NULL;
@@ -647,13 +668,15 @@ static FILE *hist_file(time_t now){
   mkdir(opt_hist,0755);
   char p[4400]; snprintf(p,sizeof p,"%s/%s.log",opt_hist,day);
   g_histf = fopen(p,"a");
-  if (g_histf){ fcntl(fileno(g_histf),F_SETFD,FD_CLOEXEC); setvbuf(g_histf,NULL,_IOLBF,0); snprintf(g_hist_day,sizeof g_hist_day,"%s",day); g_clean_due=3; }   // CLOEXEC: don't leak the log fd across self-update exec / curl subprocs
+  if (!g_histf) rec_failed(errno);
+  else { fcntl(fileno(g_histf),F_SETFD,FD_CLOEXEC); snprintf(g_hist_day,sizeof g_hist_day,"%s",day); g_clean_due=3; }   // CLOEXEC: don't leak the log fd across self-update exec / curl subprocs
   return g_histf;
 }
 static void hist_T(double wall, double off){
   FILE *f = hist_file((time_t)wall); if (!f) return;
   fprintf(f,"T,%.0f,%.1f,%.1f,%.3f,%.1f\n", wall, off*1e6, pf_last_sig*1e6,
           g_have_tstats?g_last_ppm:0.0, g_have_tstats?g_last_temp:0.0);
+  rec_flush(f);
 }
 // NMEA-lite: only the fields the S row needs. Tolerant of empty fields; no checksum re-verify
 // (same policy as the $PMTXTS path — the clock's USB CDC link doesn't corrupt).
@@ -717,6 +740,7 @@ static void hist_P(double now){
   if (now - hs_fix.seen > 15 || hs_fix.fix <= 0) return;      // no fresh fix -> nothing real to record
   fprintf(f,"P,%.0f,%.6f,%.6f,%.1f,%.2f,%.2f,%.2f,%d,%d\n", now, hs_fix.lat, hs_fix.lon, hs_fix.alt,
           hs_fix.hdop, hs_fix.pdop, hs_fix.vdop, hs_fix.type, hs_used(now));
+  rec_flush(f);
 }
 // C row: one per $PMTXTS second with valid+pps. Keeps its own previous-second state for the DWT delta
 // and the 1 ms fold; that state advances even with the recorder off, so a later file starts consistent.
@@ -743,7 +767,7 @@ static void hist_C(unsigned long epoch, unsigned long subms, unsigned long systi
   if (ext){ hc_prev_dwt = dwt; hc_have_dwt = 1; } else hc_have_dwt = 0;
   hc_prev_epoch = epoch;
   FILE *f = hist_file((time_t)epoch); if (!f || isnan(ns)) return;
-  fprintf(f,"C,%lu,%s,%.1f\n", epoch, dt, ns);
+  fprintf(f,"C,%lu,%s,%.1f\n", epoch, dt, ns); rec_flush(f);
 }
 static void hist_S(double now){
   FILE *f = hist_file((time_t)now); if (!f) return;
@@ -755,7 +779,7 @@ static void hist_S(double now){
     fprintf(f,"%s%s%d:%d:%d:%d", first?"":";", hs_sat[i].tk, hs_sat[i].prn, hs_sat[i].az, hs_sat[i].el, hs_sat[i].cn0);
     first=0;
   }
-  fputc('\n',f);
+  fputc('\n',f); rec_flush(f);
 }
 // ---- the full stream ------------------------------------------------------------------------------
 // Every line the clock sends and every command written to it, as received, one file per UTC hour:
@@ -786,7 +810,8 @@ static int raw_name(const char *n){
 // program: the child holds a lock on the folder until its last gzip has ended.
 // Old recordings go only while this computer's date is right: a pulse from the clock agreed with it, within an
 // hour, and it has gone on evenly since. On a wrong date everything here looks old. (While the computer sleeps
-// the monotonic clock stands still: then the next pulse has to agree first.)
+// the monotonic clock stands still: then the next pulse has to agree first.) Nothing is compressed on a wrong date
+// either: the hour that it left looks closed, and is written again when the date comes back.
 #define HIST_GZ_AFTER 7                  // days: the last week stays plain, so the 6H / 24H / 7D windows read at once
 static int    g_clean_child = 0;
 static double g_date_mono = 0, g_date_wall = 0;   // when a pulse last agreed with the date: mono-ns (0 = the last one did not), and that date
@@ -797,14 +822,15 @@ static int  date_ok(time_t now){ return g_date_mono>0 && fabs(((double)now-g_dat
 //   Stored already, with something else: the date was wrong once and this hour came twice. The new part goes
 //   behind the old one; a .gz may hold several.
 //   A .gz that is damaged was cut short while the plain file was still here: it is replaced.
+//   A file that has grown meanwhile is being written again (the date came back): it stays, for the next turn.
 static const char STORE[] =
   "PATH=/usr/bin:/bin\n"
-  "for f do z=\"$f.gz\" t=\"$f.gz.new\"; rm -f \"$t\"\n"
+  "for f do z=\"$f.gz\" t=\"$f.gz.new\" n=$(($(wc -c <\"$f\"))); rm -f \"$t\"\n"
   "  if [ -s \"$z\" ] && gzip -t \"$z\" 2>/dev/null; then\n"
-  "    if gzip -dc \"$z\" | tail -c $(($(wc -c <\"$f\"))) | cmp -s - \"$f\"; then rm -f \"$f\"; continue; fi\n"
+  "    if gzip -dc \"$z\" | tail -c $n | cmp -s - \"$f\"; then rm -f \"$f\"; continue; fi\n"
   "    cat \"$z\" >\"$t\" && gzip -c \"$f\" >>\"$t\"\n"
   "  else gzip -c \"$f\" >\"$t\"\n"
-  "  fi && gzip -t \"$t\" && touch -c -r \"$f\" \"$t\" && mv -f \"$t\" \"$z\" && rm -f \"$f\" || rm -f \"$t\"\n"
+  "  fi && gzip -t \"$t\" && touch -c -r \"$f\" \"$t\" && [ $(wc -c <\"$f\") -eq $n ] && mv -f \"$t\" \"$z\" && rm -f \"$f\" || rm -f \"$t\"\n"
   "done";
 #define CLEAN_MAX 512                    // files in one go; the rest at the next turn of the hour
 // The recorder's own files in one folder, by name (`kind`), whose first `len` characters are the date. Older
@@ -830,7 +856,7 @@ static void clean_run(time_t now, int dated, int wait){
   if (!g_rawf) raw_hour_of(now,g_raw_hour,sizeof g_raw_hour);   // no line yet since the start: the next one goes into this hour's file
   child_init(-1); setpriority(PRIO_PROCESS,0,10);
   int lock=open(opt_hist,O_RDONLY);                             // stays open in the shell and its gzip
-  if (lock>=0 && flock(lock,LOCK_EX|LOCK_NB)!=0 && errno==EWOULDBLOCK) _exit(0);
+  for (int i=0; lock>=0 && flock(lock,LOCK_EX|LOCK_NB)!=0 && errno==EWOULDBLOCK; i++){ if (i==100) _exit(0); usleep(50000); }   // macOS lets go of a lock a moment after its owner has ended
   char *argv[CLEAN_MAX+5]={ (char*)"sh", (char*)"-c", (char*)STORE, (char*)"sh" }, **list=argv+4; int n=0;
   char dir[4400], old[16]="", week[16]; snprintf(dir,sizeof dir,"%s/stream",opt_hist);
   if (dated && opt_raw_days>0) raw_hour_of(now-(time_t)opt_raw_days*86400,old,sizeof old);
@@ -843,31 +869,34 @@ static void clean_run(time_t now, int dated, int wait){
 }
 static void clean_when_due(void){
   if (!g_clean_due || g_clean_child) return;
-  time_t now=time(NULL); int dated=date_ok(now); if (!dated && !(g_clean_due&1)) return;
-  clean_run(now,dated,0); g_clean_due = dated ? 0 : 2;              // the rest waits for a pulse that confirms the date
+  time_t now=time(NULL); int dated=date_ok(now); if (!dated && (g_date_wall>0 || !(g_clean_due&1))) return;
+  clean_run(now,dated,0); g_clean_due = dated ? 0 : 2;              // no pulse yet: what is too old waits for one that confirms the date
 }
 static FILE *raw_file(double ms){
   if (!opt_hist || opt_raw_days<=0) return NULL;
-  char hr[16]; raw_hour_of((time_t)(ms/1000.0),hr,sizeof hr);
+  char hr[16]; raw_hour_of((time_t)(ms/1000.0),hr,sizeof hr); static char held[1<<16];   // a second of lines, written at once. Without it musl takes 1 KB
   if (g_rawf && !strcmp(hr,g_raw_hour)) return g_rawf;
   if (g_rawf){ fclose(g_rawf); g_rawf=NULL; }
   char dir[4400], p[4500]; snprintf(dir,sizeof dir,"%s/stream",opt_hist); mkdir(dir,0755);
   snprintf(p,sizeof p,"%s/%s.nmea",dir,hr);
   g_rawf=fopen(p,"a");
-  if (g_rawf){
-    fcntl(fileno(g_rawf),F_SETFD,FD_CLOEXEC); setvbuf(g_rawf,NULL,_IOFBF,1<<16);
+  if (!g_rawf) rec_failed(errno);
+  else {
+    fcntl(fileno(g_rawf),F_SETFD,FD_CLOEXEC); setvbuf(g_rawf,held,_IOFBF,sizeof held);
     snprintf(g_raw_hour,sizeof g_raw_hour,"%s",hr); g_clean_due=3;
   }
   return g_rawf;
 }
-static void raw_flush(void){ if (g_rawf) fflush(g_rawf); }
+static void raw_flush(void){ if (g_rawf) rec_flush(g_rawf); }
 // One line into the stream at time `ms` (tx: a command written to the clock). Flushed about once a
 // second, so at most a second is lost if the process dies.
 static void raw_line_at(double ms, const char *line, int tx){
   FILE *f=raw_file(ms); if (!f) return;
   int n=(int)strcspn(line,"\r\n");
   fprintf(f,"%.0f %s%.*s\n",ms,tx?"> ":"",n,line);
-  if (fabs(ms-g_raw_flushed)>=1000.0){ fflush(f); g_raw_flushed=ms; }      // fabs: the date can go back
+  if (fabs(ms-g_raw_flushed)<1000.0) return;                   // fabs: the date can go back
+  rec_flush(f); g_raw_flushed=ms;
+  struct stat st; if (fstat(fileno(f),&st)==0 && !st.st_nlink){ fclose(f); g_rawf=NULL; }   // the file has been removed: the next line begins it again
 }
 static void raw_line(const char *line, int tx){ raw_line_at(wall_ms(),line,tx); }
 // Stream the window [from,to] (epoch s) to a client: as recorded (series=stream), or as plain NMEA with
@@ -914,11 +943,11 @@ static const char *qval(const char *qs, const char *key){
 }
 // Pass-through readout: the first row of type `typ` in each bucket, its payload (the text after `skip`
 // commas) re-emitted behind the row's epoch. sats (S rows -> `t,<sat list>`) and pos (P rows ->
-// `t,lat,lon,...`) both decimate this way, since neither aggregates into a mean sensibly.
+// `t,lat,lon,...`) both decimate this way, since neither aggregates into a mean sensibly. A file is not always in
+// the order of time (the computer's date was wrong, and was set), so each bucket has a place of its own.
 static char *hist_pass(char typ, int skip, const char *hdr, double from, double to, long points, size_t *blen){
-  size_t cap=65536, o=0; char *out=malloc(cap); if(!out) return NULL;
-  o += (size_t)snprintf(out,cap,"%s\n",hdr);
-  long last=-1;                                               // bucket of the last row sent (rows are time-ordered)
+  char **row=calloc((size_t)points,sizeof *row), *out; if (!row) return NULL;
+  size_t cap=strlen(hdr)+2, o;
   for (time_t d = (time_t)from - ((time_t)from % 86400); d <= (time_t)to; d += 86400){
     char day[16]; hist_day_of(d,day,sizeof day);
     int piped; FILE *fp=hist_open_day(day,&piped); if(!fp) continue;
@@ -926,17 +955,18 @@ static char *hist_pass(char typ, int skip, const char *hdr, double from, double 
     while (fgets(ln,sizeof ln,fp)){
       if (ln[0]!=typ || ln[1]!=',') continue;
       double t=atof(ln+2); if (t<from||t>to) continue;
-      long i=(long)((t-from)*points/(to-from)); if (i<=last) continue;
+      long i=(long)((t-from)*points/(to-from)); if (i<0) i=0; if (i>=points) i=points-1;
       const char *s=ln; for (int k=0;k<skip && s;k++){ s=strchr(s,','); if(s) s++; }
-      if (!s) continue;
-      size_t sl=strcspn(s,"\r\n");
-      if (o+sl+32 > cap){ size_t nc=2*cap+sl; char *nb=realloc(out,nc); if(!nb){ free(out); hist_close_day(fp,piped); return NULL; } out=nb; cap=nc; }
-      o += (size_t)snprintf(out+o,cap-o,"%.0f,%.*s\n",t,(int)sl,s);
-      last=i;
+      if (!s || row[i]) continue;
+      size_t sl=strcspn(s,"\r\n"), n=sl+32;
+      if ((row[i]=malloc(n))) cap += (size_t)snprintf(row[i],n,"%.0f,%.*s\n",t,(int)sl,s);
     }
     hist_close_day(fp,piped);
   }
-  *blen=o; return out;
+  if ((out=malloc(cap))) o=(size_t)snprintf(out,cap,"%s\n",hdr);
+  for (long i=0;i<points;i++) if (row[i]){ if (out) o+=(size_t)snprintf(out+o,cap-o,"%s",row[i]); free(row[i]); }
+  free(row); if (out) *blen=o;
+  return out;
 }
 static char *hist_query(const char *qs, size_t *blen){
   char series[8]="timing"; double from=0, to=(double)time(NULL); long points=800;
@@ -1273,8 +1303,8 @@ static int drive_put(const char *path, int how, const char *text, size_t n){
   if (close(fd)!=0 && !e) e=errno;
   return e;
 }
-static void cfg_backup(const char *old, size_t n){
-  if (!opt_hist) return;
+static int cfg_backup(const char *old, size_t n){                // 1 when it is kept
+  if (!opt_hist) return 0;
   char dir[4300], p[4400], when[32]; time_t now=time(NULL); struct tm tmv; localtime_r(&now,&tmv);
   strftime(when,sizeof when,"%Y%m%d-%H%M%S",&tmv);
   snprintf(dir,sizeof dir,"%s/config-backups",opt_hist); mkdir(dir,0777);
@@ -1285,12 +1315,14 @@ static void cfg_backup(const char *old, size_t n){
     e=drive_put(p,O_CREAT|O_EXCL,old,n);
   }
   if (e) fprintf(stderr,"[pccd] config.txt was not backed up: %s\n",strerror(e));
+  return !e;
 }
-// `text` in place of config.txt (`old`), which is kept in config-backups/. The new file is written beside it
-// and swapped in, so the clock never sees half of one; without room for it, the old one stays. 0, or errno.
-static int cfg_store(const char *full, const char *old, size_t on, const char *text, size_t n){
+// `text` in place of config.txt (`old`), which is kept in config-backups/: `*kept` says whether it is. The new file
+// is written beside it and swapped in, so the clock never sees half of one; without room for it, the old one stays.
+// 0, or errno.
+static int cfg_store(const char *full, const char *old, size_t on, const char *text, size_t n, int *kept){
   signal(SIGTERM,SIG_IGN); signal(SIGINT,SIG_IGN);             // a stop request waits for this: here, and in drive_wait()
-  cfg_backup(old,on);
+  *kept=cfg_backup(old,on);
   char tmp[1400]; snprintf(tmp,sizeof tmp,"%s/config.txt.pccd-new",g_drive);
   unlink(tmp);                                                 // left by a write that was cut short
   int e=drive_put(tmp,O_CREAT|O_EXCL,text,n);
@@ -1390,6 +1422,7 @@ static void sha1_hex(const char *b, size_t n, char out[41]){
 #ifndef READER_S            // shorter in a test
 #define READER_S  30        // seconds in which a client takes nothing of its answer: then it is left
 #define REQUEST_S 8         // seconds that a request may take to arrive
+#define ANSWER_S  600       // seconds of a processor that an answer may take. A month of the stream takes under a minute
 #endif
 // ---- config.txt follows the clock's menu ($PMCFG) --------------------------------------------------
 // A setting changed with the clock's own buttons is kept in SETTINGS.BIN, where config.txt cannot show
@@ -1479,7 +1512,7 @@ static void cfg_sync_apply(void){
   strftime(when,sizeof when,"%Y-%m-%d %H:%M",&tmv);
   snprintf(mark,sizeof mark,CFG_MARK " %s: %d setting%s from the clock's menu (pccd)",when,g_cfgset.n,g_cfgset.n==1?"":"s");
   if (!cfg_upsert(old,got,g_cfgset.it,g_cfgset.n,mark,&neu,&nn)) _exit(0);        // the file already says all of it
-  int e=cfg_store(full,old,got,neu,nn);
+  int kept, e=cfg_store(full,old,got,neu,nn,&kept);
   if (e) fprintf(stderr,"[pccd] config sync: could not write %d setting%s to %s: %s\n",g_cfgset.n,g_cfgset.n==1?"":"s",full,strerror(e));
   else   fprintf(stderr,"[pccd] config sync: wrote %d menu setting%s into %s\n",g_cfgset.n,g_cfgset.n==1?"":"s",full);
   _exit(0);
@@ -2097,19 +2130,21 @@ static void drive_request(Client *c, const char *method, const char *want, const
   }
   const char *was=qval(q,"was"), *text=c->buf+hl;
   if (was && (strncmp(was,ver,40) || (was[40] && was[40]!='&'))){ http_say(c,"409 Conflict","config.txt has changed since it was read\n"); return; }
+  int kept=1;
   if ((size_t)cl!=n || memcmp(now,text,n)){
-    int e=cfg_store(full,now,n,text,(size_t)cl);
+    int e=cfg_store(full,now,n,text,(size_t)cl,&kept);
     if (e){ char m[200]; snprintf(m,sizeof m,"config.txt was not saved: %s\n",strerror(e)); fprintf(stderr,"[pccd] %s",m); http_say(c,"500 Internal Server Error",m); return; }
     fprintf(stderr,"[pccd] wrote %ld bytes to %s\n",cl,full);
     sha1_hex(text,(size_t)cl,ver);
   }
-  char body[128]; int bn=snprintf(body,sizeof body,"{\"ok\":true,\"bytes\":%ld,\"version\":\"%s\"}",cl,ver);
+  char body[160]; int bn=snprintf(body,sizeof body,"{\"ok\":true,\"bytes\":%ld,\"version\":\"%s\",\"backup\":%s}",cl,ver,kept?"true":"false");
   http_cors(c,"200 OK","application/json",NULL,body,(size_t)bn);
 }
 // Fork a child to answer one client, so a long read or a slow client never holds up the timing loop.
 // Returns 1 in the child (answer, then _exit) and 0 in the parent, where nothing is left to do: the child
 // has the socket, or the client was told to try again. The child starts with a copy of everything the
-// loop knows, so /health and /raw are as good from there. A client that takes nothing for READER_S is left.
+// loop knows, so /health and /raw are as good from there. A client that takes nothing for READER_S is left, and
+// an answer that is still being worked out after ANSWER_S is given up: there is room for MAXKID of them.
 static int respond_detached(Client *c, int drive){
   int d=0; if (drive) while (d<MAXDRV && g_drv[d]) d++;
   pid_t k = g_kids<MAXKID && d<MAXDRV ? fork() : -1;
@@ -2118,6 +2153,7 @@ static int respond_detached(Client *c, int drive){
   child_init(c->fd);
   fcntl(c->fd,F_SETFL,0);
   struct timeval tv={READER_S,0}; setsockopt(c->fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
+  struct rlimit cpu={ANSWER_S,ANSWER_S}; setrlimit(RLIMIT_CPU,&cpu);
   return 1;
 }
 // GET /history: the stream (series=stream), an export (format=), or the decimated rows. Always answers
@@ -2136,6 +2172,7 @@ static void history_respond(Client *c, const char *q){
       if (from<=0) from=to-3600;
       double span = nmea ? (double)opt_raw_days*86400.0 : 86400.0;
       if (to-from>span) from=to-span;
+      if (from>to) from=to;                                    // some computers count hours from such a time without end
       char d0[16], acao[300], h[900]; raw_hour_of((time_t)from,d0,sizeof d0); cors_allow(c,acao,sizeof acao);
       int hn = nmea
         ? snprintf(h,sizeof h,"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n%sContent-Disposition: attachment; filename=\"pccd-%s.nmea\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",acao,d0)
@@ -2220,7 +2257,7 @@ static void http_or_upgrade(Client *c){
       if (len>0 && len<(int)sizeof path){ memcpy(path,p2,(size_t)len); path[len]=0; }
     } }
   if (!strcmp(method,"POST") && body_missing(c)) return;    // the rest of the body is still on its way
-  if (!strncmp(path,"/history",8)){ raw_flush(); if (g_histf) fflush(g_histf); }   // the child reads what we have written
+  if (!strncmp(path,"/history",8)) raw_flush();             // the child reads what we have written
   if (!respond_detached(c,!strncmp(path,"/drive",6))) return;
   http_answer(c,method,path);
   _exit(0);                                                 // not exit(): the stdio buffers belong to the parent
@@ -2272,13 +2309,14 @@ static void http_answer(Client *c, const char *method, char *path){
     // liveness, not just presence: is the tty open, when did the last accepted PPS land, what was
     // it, and how many samples have flowed vs been rejected — so the app can tell a streaming clock
     // from one that unplugged (serial_open:false) or went quiet (last_sample_age_s grows unbounded).
-    char json[4096], agebuf[32], offbuf[32], farbuf[32]="null", histbuf[320], drivebuf[2100];
+    char json[4096], agebuf[32], offbuf[32], farbuf[32]="null", histbuf[600], drivebuf[2100];
     if (g_far_n>=FAR_MIN && now_mono_ns()-g_far_mono<10e9) snprintf(farbuf,sizeof farbuf,"%.3f",g_far);   // the computer is out by this much: no pulse is used
     if (g_last_sample_mono>0){
       snprintf(agebuf,sizeof agebuf,"%.3f",(now_mono_ns()-g_last_sample_mono)*1e-9);
       snprintf(offbuf,sizeof offbuf,"%.9f",g_last_offset);
     } else { snprintf(agebuf,sizeof agebuf,"null"); snprintf(offbuf,sizeof offbuf,"null"); }
     hist_summary(histbuf,sizeof histbuf);
+    if (g_rec_err[0]){ size_t n=strlen(histbuf); char e[200]; json_esc(e,sizeof e,g_rec_err); snprintf(histbuf+n,sizeof histbuf-n,",\"history_error\":\"%s\"",e); }   // nothing is recorded: the app does it meanwhile
     if (g_drive[0]){ char e[2060]; json_esc(e,sizeof e,g_drive); snprintf(drivebuf,sizeof drivebuf,"\"%s\"",e); }
     else if (g_drive_err[0]){ char e[400]; json_esc(e,sizeof e,g_drive_err); snprintf(drivebuf,sizeof drivebuf,"null,\"drive_error\":\"%s\"",e); }   // mounted, unreadable: the app says so
     else snprintf(drivebuf,sizeof drivebuf,"null");
@@ -2892,7 +2930,7 @@ int main(int argc, char **argv){
       if (opt_hist && t_iter > next_snap){ hist_S((double)time(NULL)); next_snap = t_iter + 60e9; }
       if (opt_hist && t_iter > next_pos){ hist_P((double)time(NULL)); next_pos = t_iter + 10e9; }
       if (t_iter > next_drive){ drive_scan(); next_drive = t_iter + 5e9; } }
-    clean_when_due();
+    clean_when_due(); rec_look();
     upd_turn();
     // Self-heal the $PMTXTS stream: port open but nothing landing for 60 s → re-assert `pps = on`.
     // Covers a clock reboot (back to the pps=off config default), a reflash, and any app that switched

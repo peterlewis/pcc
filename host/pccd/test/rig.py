@@ -11,12 +11,12 @@ _results = []
 
 
 def pretend():
-    """A copy of pccd that a test can give a wrong date and a bad drive (pretend.h). A client that is slow or says
-    nothing is left after one second there."""
+    """A copy of pccd that a test can give a wrong date and a bad drive (pretend.h). Its limits are one second: a
+    client that is slow or says nothing, an answer that keeps a processor busy, a recording that failed once."""
     out, here = os.path.join(_bin, "pccd-pretend"), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if not os.path.exists(out):
         libs = ["-framework", "IOKit", "-framework", "CoreFoundation"] if sys.platform == "darwin" else ["-lm"]
-        r = subprocess.run([os.environ.get("CC", "cc"), "-O1", "-DREADER_S=1", "-DREQUEST_S=1", "-include", os.path.join(here, "test/pretend.h"),
+        r = subprocess.run([os.environ.get("CC", "cc"), "-O1", "-DREADER_S=1", "-DREQUEST_S=1", "-DANSWER_S=1", "-DREC_S=1", "-include", os.path.join(here, "test/pretend.h"),
                             "-o", out, os.path.join(here, "pccd.c"), *libs], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode: print(r.stdout.decode()[-2000:]); sys.exit("FAIL  pretend.h does not compile into pccd.c")
     return out

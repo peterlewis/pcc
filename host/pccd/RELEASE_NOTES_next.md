@@ -15,6 +15,8 @@ Daemons on v0.4.1+ update in place: **DEVICE → UPDATES → UPDATE NOW**.
 - **config.txt is safer to change.** A save from the app keeps the file as it was in
   `<history>/config-backups/`, and is refused if the clock's menu has changed the file since the app
   read it.
+- **It says when it cannot record.** With a full disk the log and `/health` (`history_error`) give
+  the reason, and the app records in the browser until there is room.
 - **It says when the computer's time is too far out.** Pulses more than 0.5 s away are not used. The
   log and `/health` (`far_offset_s`) now say so; set the computer's time once and they count again.
 
@@ -31,7 +33,7 @@ the clock is, and send commands to the clock. Another program on the same comput
 - **Other accounts cannot open the recordings**, which say where the clock is. Programs on this
   computer can still ask pccd for them, as the app does.
 - **A wrong date deletes nothing.** Old recordings go only while the clock agrees with the
-  computer's date.
+  computer's date, and the charts show every row of a day that began with a wrong one.
 - **The installer keeps your options.** Every installed file belongs to root.
 
 ## Changed

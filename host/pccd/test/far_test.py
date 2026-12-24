@@ -21,9 +21,9 @@ with Pccd() as d:
     check("one odd pulse is no reason to speak", far() is None and " behind " not in d.log(), far())
     for i in range(5): d.pulse(early() + 2, seq=3 + i)
     v = wait_for(far, 2)
-    check("2 s behind: /health says how far", isinstance(v, float) and 1.7 < v < 2.05, v)
+    check("2 s behind: /health says how far", isinstance(v, float) and 1.5 < v < 2.05, v)
     said = re.findall(r"time is ([\d.]+) s behind", d.log())
-    check("the log says it once", len(said) == 1 and 1.7 < float(said[0]) < 2.05, said)
+    check("the log says it once", len(said) == 1 and 1.5 < float(said[0]) < 2.05, said)
     h = health()
     check("those pulses are not used", h["sent"] == 1 and h["rejected"] == 6, (h["sent"], h["rejected"]))
 

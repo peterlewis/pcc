@@ -17,7 +17,7 @@ def build(name, version, app, lost=None):
         with open(os.path.join(web, f), "w") as o: o.write(t)
     if lost: os.chmod(os.path.join(web, lost), 0)
     with open(os.path.join(d, "defs.h"), "w") as o: o.write('#define PCCD_VERSION "%s"\n#define PCCD_SIGNED_BY "%s"\n' % (version, RULE))
-    env = {**os.environ, "PCC_WEB": web, "PCC_OUT": os.path.join(d, "out"), "PCC_CFLAGS": "-O0 -include " + os.path.join(d, "defs.h")}
+    env = {**os.environ, "PCC_WEB": web, "PCC_OUT": os.path.join(d, "out"), "PCC_CFLAGS": "-O0 -include %s -include %s" % (os.path.join(d, "defs.h"), os.path.join(HERE, "pretend.h"))}
     if MAC: env["PCCD_SIGN_ID"] = "-"
     r = subprocess.run(["bash", os.path.join(HERE, "..", "dist.sh"), "local"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if r.returncode and not lost: print(r.stdout.decode()); sys.exit("dist.sh local failed")
@@ -154,9 +154,25 @@ with Pccd(binary=OLD, env={"PCCD_UPDATE_BASE": url}) as d:
     offer(made["new"]); got, w = ask(d)
     check("the same release again changes nothing", got and got[-1].startswith("already-current"), got)
 
+def old_again():
+    wait_for(lambda: not unfinished(), 3); shutil.rmtree(INST)
+    with tarfile.open(made["old"]) as t: t.extractall(os.path.dirname(INST), filter="fully_trusted") if sys.version_info >= (3, 12) else t.extractall(os.path.dirname(INST))
+
+
+# config.txt is being written when the new version is ready to start.
+old_again(); offer(made["new"]); hold = os.path.join(TOP, "hold"); open(hold, "w").close()
+with Pccd(binary=OLD, env={"PCCD_UPDATE_BASE": url, "PRETEND_HOLD": hold}) as d:
+    wait_for(lambda: d.get("/drive").json()["mounted"], 7); at = os.path.join(d.drive, "config.txt"); out = []
+    runs = lambda: d.get("/health", timeout=0.5).status == 200 and version(d) == "99.0.0"
+    save = threading.Thread(target=lambda: out.append(d.get("/drive?file=config.txt", method="POST", body=b"page_ms = 1500\r\n", origin="https://pcc.ptrl.ws", timeout=30).status)); save.start()
+    wait_for(lambda: os.path.isdir(os.path.join(d.hist, "config-backups")), 5); w = d.ws(); w.send("pccd:update")
+    ready = w.lines(20, lambda o: any("pccd:update done" in l for l in o)); early = wait_for(runs, 0.8)
+    os.unlink(hold); ran = wait_for(runs, 9); save.join()
+    with open(at, "rb") as f: now = f.read()
+    check("a save that is still being written is finished before the new version starts", ready[-1:] and not early and ran and (now, out) == (b"page_ms = 1500\r\n", [200]), (ready[-1:], early, ran, now, out))
+
 # Stopped in the middle of a download: it ends at once, and leaves nothing.
-wait_for(lambda: not unfinished(), 3); shutil.rmtree(INST); offer(made["new"], slow=8.0)
-with tarfile.open(made["old"]) as t: t.extractall(os.path.dirname(INST), filter="fully_trusted") if sys.version_info >= (3, 12) else t.extractall(os.path.dirname(INST))
+old_again(); offer(made["new"], slow=8.0)
 with Pccd(binary=OLD, env={"PCCD_UPDATE_BASE": url}) as d:
     w = d.ws(); w.lines(0.2); w.send("pccd:update"); w.lines(3, lambda o: any("downloading" in l for l in o)); time.sleep(0.3)
     check("a stop request ends a download", d.stop(1.0))

@@ -405,6 +405,10 @@ clock streaming: about 3.4 MB a day plain and 0.7 MB compressed, so a year is ro
 275 MB. `/health` reports what is on disk and the retention window
 (`"history":{"from","days","bytes","retain"}`) and the app's ARCHIVE caption states both.
 
+When nothing can be recorded (a full disk, or a folder that pccd may not write in), the log says
+so and `/health` gives the reason in `history_error`. The app then records in the browser. The next
+line from the clock tries again, so the recording goes on when there is room.
+
 ### The full stream
 
 Beside the rows, pccd keeps every line the clock sends and every command written to it, as
@@ -456,7 +460,7 @@ be this computer's (`localhost`, `127.0.0.1` or `[::1]`, any port); a request to
 name is refused.
 
 - `GET /health` — liveness + capabilities JSON: `version`, `device`, `serial_open`,
-  sample counters, `updatable`, `webrefresh`, `history` (above), `raw` (pre-gate
+  sample counters, `updatable`, `webrefresh`, `history` and `history_error` (above), `raw` (pre-gate
   samples held), `drive` (where the clock's drive is mounted, or null; `drive_error` says
   why it cannot be read), `far_offset_s` (how far this computer's time is from the clock's
   while pulses are not used for that reason, else null).
@@ -473,8 +477,8 @@ name is refused.
   can be written, and only with an allowed `Origin` (the same list as the WebSocket). With
   `&was=<X-Version>` it answers 409 and writes nothing if the file has changed since you
   read it, for example from the clock's menu. The file as it was goes into
-  `<history>/config-backups/`; the new one is written beside it and swapped in, so the
-  clock never reads half a file. `OPTIONS` answers CORS preflights. The drive is the FAT
+  `<history>/config-backups/`; `"backup":false` in the answer says that it could not. The new
+  one is written beside it and swapped in, so the clock never reads half a file. `OPTIONS` answers CORS preflights. The drive is the FAT
   volume on the clock's own USB device, whatever its name; pccd looks for it every 5 s.
   **macOS:** macOS does not let a LaunchDaemon read a removable volume, so `/health`
   reports `"drive":null,"drive_error":"Operation not permitted"` and the app reads the
