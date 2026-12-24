@@ -15,7 +15,7 @@ let n = 0;
 
 const bytes = (v) => (typeof v === 'string' ? new TextEncoder().encode(v) : new Uint8Array(v));
 
-/// Start the app. `files` is the pretend clock's drive ({ 'config.txt': text or bytes, ... }), read through pccd. Like
+/// Start the app. The one before it is closed, as when a page is loaded again. `files` is the pretend clock's drive ({ 'config.txt': text or bytes, ... }), read through pccd. Like
 /// pccd it stores a file only over the version that was read. `app.bridge.drive` holds it, `app.bridge.text(name)` reads it.
 /// `clock: false` starts pccd without a clock on USB, `pccd: false` without pccd. `left`: the user pressed
 /// DISCONNECT in this tab before, so the app does not connect by itself.
@@ -37,9 +37,13 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     set('indexedDB', { open: () => ({}) });          // a database that never opens: the browser log stays off
     set('requestAnimationFrame', () => 0);          // no frames by themselves: a test calls app.frame()
     set('cancelAnimationFrame', () => {});
-    for (const name of ['setInterval', 'setTimeout']) {   // the app's timers must not keep the test alive
+    for (const name of ['setInterval', 'setTimeout']) {   // the app's timers must not keep the test alive, and they end with its page
         const real = globalThis[name];
-        if (!real.unrefs) set(name, Object.assign((...a) => { const t = real(...a); if (new Error().stack.includes(new URL('js/', web).href)) t.unref?.(); return t; }, { unrefs: true }));
+        if (!real.unrefs) set(name, Object.assign((run, ...a) => {
+            if (!new Error().stack.includes(new URL('js/', web).href)) return real(run, ...a);
+            const page = n, t = real((...v) => { if (page === n) run(...v); }, ...a);
+            t.unref?.(); return t;
+        }, { unrefs: true }));
     }
     const drive = { ...files }, version = (name) => 'v' + createHash('sha1').update(bytes(drive[name])).digest('hex').slice(0, 12);
     const bridge = fakeBridge({

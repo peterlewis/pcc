@@ -96,7 +96,7 @@ export function fakeSocket({ device = '/dev/cu.usbmodem1', refuse = false } = {}
             this.url = url; this.open = false;
             me.sockets.push(this);
             setTimeout(() => {
-                if (me.refuse) { this.onerror?.({}); this.onclose?.({}); return; }
+                if (me.refuse || this.shut) { this.onerror?.({}); this.onclose?.({}); return; }
                 this.open = true;
                 this.onopen?.({});
                 this.onmessage?.({ data: `#PCCD v1 device=${me.device}` });
@@ -104,7 +104,7 @@ export function fakeSocket({ device = '/dev/cu.usbmodem1', refuse = false } = {}
         }
         get readyState() { return this.open ? 1 : 3; }
         send(text) { me.sent.push(String(text).replace(/\r?\n$/, '')); }
-        close() { if (!this.open) return; this.open = false; setTimeout(() => this.onclose?.({})); }
+        close() { this.shut = true; if (!this.open) return; this.open = false; setTimeout(() => this.onclose?.({})); }
     };
     const live = () => me.sockets.filter((s) => s.open);
     me.line = (text) => { for (const s of live()) s.onmessage?.({ data: text }); };

@@ -61,9 +61,15 @@ web/
     └── datasources.js / datalink/  # REST date-row sources; Timex Datalink (hidden, WIP)
 ```
 
-## Honesty model
+## Three states
 
-Three states, never mixed: **Standby** (system time, no telemetry), **Simulation** (opt-in, labelled, virtual GPS through the real firmware path), **Connected** (a real Mk IV; its data never mingles with simulated). Persistence is opt-in and kind-separated.
+They never mix:
+
+- **Standby**: the computer's time on the clock's face, no measurements.
+- **Simulation**: only on request, and labelled. A virtual GPS feeds the real firmware.
+- **Connected**: a real Mk IV. What was not measured is a dash.
+
+What the app sends to a clock by itself: requests for a report (`tc_dump`, `adev_dump`, `hdev_dump`), and `nmea`, `pps` and `brightness_report` when those lines do not come. DISCONNECT sets `nmea` and `brightness_report` back, and ends a text or a countdown on the display. `pps` stays on, because the computer's time may depend on it. Everything else is sent by a click, and only SAVE writes to the clock's drive.
 
 ## Feedback
 

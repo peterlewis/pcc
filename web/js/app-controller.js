@@ -546,7 +546,7 @@ class Component extends DcLite {
     const S = this.session && this.session.S;
     if (!S || on === !!this.state.sim || (on && S.real)) return;
     if (this._reviewing) this.exitReview();  // REVIEW has S: give it back first
-    if (on && this.cfgEd !== this.appCfg || this._connecting) this.stopWaiting();
+    if (on && (this.cfgEd !== this.appCfg || this._connecting)) this.stopWaiting();
     this.setState({ sim: on });
     this._emuLast = performance.now();       // resume the emulator cleanly (no dt spike from the pause)
     if (on) {
