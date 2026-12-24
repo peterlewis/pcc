@@ -10,7 +10,7 @@
 // Renders with no hardware attached (standalone precision-clock emulator) and mirrors a
 // live device via applyDeviceFrame().
 
-import { COLON, HOLE, PITCH } from './clock-parts.js?v=1';
+import { COLON, HOLE, PITCH } from './clock-parts.js?v=2';
 
 // ----------------------------------------------------------------------------------------
 // 1. FONTS  (generated directly from firmware; both boards decode as a..g = bit0..bit6)
@@ -85,7 +85,7 @@ const COLON_W = (PITCH / 2) * MM; // 12.065 mm  colon cell: half a step (the cov
 
 const DEFAULT_TOKENS = {
   led: '#ff3b2e',
-  ledDim: '#4d1813',
+  ledDim: '#44464c',
   ledGlow: 'rgba(255,59,46,0.55)',
   inset: '#040506',
 };

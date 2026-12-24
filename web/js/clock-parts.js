@@ -18,7 +18,7 @@ export const PIVOT = { x: 12, fromSeam: 6 };              // a pin: 6 mm from th
 export const BLOCK = { w: 12, l: 22.56 };                 // the black 6 mm Delrin piece on each hinge column
 export const COVER = { w: 12 };                           // the clip-on cover at the far end, and a colon cover
 export const HOLE = { screw: 1.5, button: 1.75, sensor: 2.5, boss: 3.5, colon: 1.575 };   // radii
-export const COLON = { dv: 11.3, dh: 1.85 };              // the two lamps of a colon: 11.3 apart, the upper one 1.85 to the right
+export const COLON = { w: 12, h: 34.2, dv: 11.3, dh: 1.85 };   // a colon's cover, and its two lamps: 11.3 apart, the upper one 1.85 to the right
 
 const FAR = PANE.x1 - COVER.w / 2;                        // 265.365: the middle of the cover at the far end
 /// Round and pressable parts. Two more screws hold the link: those are its two pins (PIVOT).
@@ -44,6 +44,8 @@ export const RECTS = [
 // So a digit takes 24.13 mm, and a colon or the cover at the far end takes half of that. mitxela's photographs agree.
 export const PITCH = 24.13;
 export const DIGITS_X0 = PANE.x0 + BLOCK.w;               // 18: the first digit starts at the hinge column
+// The package of a digit, from the data sheet of the part (KYX-1106, a 1 inch digit).
+export const MODULE = { w: 24.0, h: 34.0 };
 // The screws. The drawings have only their 3 mm holes. mitxela's photographs show black button heads with a hex
 // socket, about 5.5 mm across: that is an M3 button head (ISO 7380: head 5.7 mm, socket 2 mm across the flats).
 // r is the radius of the head. hex is the radius about the corners of the socket.

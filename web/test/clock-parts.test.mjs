@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PANE, LINK, BLOCK, COVER, HOLE, HEAD, PITCH, DIGITS_X0, PIVOT, PARTS, RECTS, partList } from '../js/clock-parts.js';
+import { PANE, LINK, BLOCK, COVER, COLON, HOLE, HEAD, MODULE, PITCH, DIGITS_X0, PIVOT, PARTS, RECTS, partList } from '../js/clock-parts.js';
 import { CLOCKFACE_CORE } from '../js/clockface.js';
 import { createClockFaceSVG } from '../js/clockface-svg.js';
 
@@ -72,6 +72,7 @@ test('the covers at the far ends and their holes are those of colons.scad', () =
     assert.equal(num(/vtt9812fh\(\)[\s\S]*?cylinder\(d=([\d.]+),h=5\)/), HOLE.sensor * 2);          // 5
     assert.equal(num(/vtt9812fh\(\)[\s\S]*?cylinder\(d=([\d.]+),h=2\.8\)/), HOLE.boss * 2);         // 7
     assert.equal(num(/^led_dia=([\d.]+);/m), HOLE.colon * 2);                                       // 3.15
+    assert.deepEqual([COLON.w, COLON.h], [num(/^w=([\d.]+);/m), num(/^h=revD \? ([\d.]+) :/m)]);                  // 12.0 by 34.2
     for (const row of ['date', 'time']) {
         const c = RECTS.find((r) => r.row === row && r.kind === 'cover');
         assert.deepEqual([c.x, c.y, c.w, c.h], [PANE.x1 - COVER.w, 0, COVER.w, PANE.h]);
@@ -115,14 +116,13 @@ function board(row, opts = {}) {
     const svg = holder.children[0], [vx, vy, vw, vh] = svg.attrs.viewBox.split(' ').map(Number), k = (PANE.x1 - PANE.x0) / vw;
     const all = (n, tag, out = []) => { if (n.tag === tag) out.push(n); for (const c of n.children) all(c, tag, out); return out; };
     const mm = (n) => ({ n, x: PANE.x0 + (+n.attrs.cx - vx) * k, y: (+n.attrs.cy - vy) * k, r: +n.attrs.r * k });
-    const parts = svg.children.find((c) => c.attrs.class === 'cf-hw');
+    const parts = svg.children.find((c) => c.attrs.class === 'cf-hw'), body = svg.children.find((c) => c.attrs.class === 'cf-body');
+    const box = (n) => [PANE.x0 + (+n.attrs.x - vx) * k, (+n.attrs.y - vy) * k, +n.attrs.width * k, +n.attrs.height * k].map((v) => +v.toFixed(6));
+    const solid = (kind) => all(body, 'rect').filter((r) => r.attrs.class === 'cf-' + kind).map(box);
     const lamps = () => all(svg.children.find((c) => c.attrs.class === 'cf-crisp'), 'circle').map(mm);
-    return { face, svg, parts, all, mm, lamps, shape: [vw * k, vh * k], x: (v) => PANE.x0 + (v - vx) * k, y: (v) => (v - vy) * k };
+    return { face, svg, parts, body, solid, all, mm, lamps, shape: [vw * k, vh * k], x: (v) => PANE.x0 + (v - vx) * k, y: (v) => (v - vy) * k };
 }
 const has = (list, x, y, r) => list.some((c) => Math.abs(c.x - x) < 1e-6 && Math.abs(c.y - y) < 1e-6 && Math.abs(c.r - r) < 1e-6);
-const edges = (b, kind) => { const d = b.all(b.parts, 'path').find((p) => p.attrs.class === 'cf-' + kind).attrs.d.match(/-?[\d.]+/g).map(Number);
-    const xs = d.filter((n, i) => i % 2 === 0).map(b.x), ys = d.filter((n, i) => i % 2 === 1).map(b.y); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
-
 test('a board on the screen has the shape of the real one, and its digits start at the hinge column', () => {
     for (const row of ['date', 'time']) {
         const b = board(row);
@@ -139,17 +139,13 @@ test('each board carries its block, its cover, its screws, and its buttons or it
         for (const p of own) {
             if (p.kind === 'screw') assert.ok(has(round, p.x, p.y, HEAD.r), p.id + ' has its head');
             if (p.kind === 'button') assert.ok(has(round, p.x, p.y, HOLE.button), p.id + ' fills its hole');
-            if (p.kind === 'sensor') assert.ok(has(round, p.x, p.y, HOLE.sensor) && has(round, p.x, p.y, HOLE.boss), p.id + ' has its window and its boss');
+            if (p.kind === 'sensor') assert.ok(has(round, p.x, p.y, HOLE.sensor), p.id + ' shows in its window');
         }
         // Nothing round is drawn where the clock has nothing.
         for (const c of round) assert.ok(own.some((p) => Math.abs(p.x - c.x) < 1e-6 && Math.abs(p.y - c.y) < 1e-6), `${row}: a circle at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}`);
         assert.equal(b.all(b.parts, 'polygon').length, 2, 'a hex socket in each of the two screws');
-        // The block shows the two edges that are not the edge of the board. The cover shows its one inner edge.
-        const block = RECTS.find((r) => r.row === row && r.kind === 'block'), [x0, y0, x1, y1] = edges(b, 'block');
-        near(x1, block.x + block.w, 'the inner edge of the block');
-        near(row === 'date' ? y1 : y0, row === 'date' ? block.y + block.h : block.y, 'the end of the block at the link');
-        const [cx0, cy0, cx1, cy1] = edges(b, 'cover');
-        assert.deepEqual([cx0, cx1, cy0, cy1].map((n) => +n.toFixed(6)), [PANE.x1 - COVER.w, PANE.x1 - COVER.w, 0, PANE.h]);
+        // The block of the hinge and the cover are solid parts, of the sizes in the drawings.
+        for (const kind of ['block', 'cover']) { const r = RECTS.find((q) => q.row === row && q.kind === kind); assert.deepEqual(b.solid(kind), [[r.x, r.y, r.w, r.h].map((v) => +v.toFixed(6))], kind); }
     }
 });
 
@@ -193,4 +189,34 @@ test('a drawn button passes its press and its release on, and a finger can hit i
     assert.ok(r >= 4 && 2 * r <= apart, `a target of ${r} mm, and the two do not overlap`);
     // The small clock in the header shows the buttons and does nothing with them.
     assert.equal(board('date').all(board('date').parts, 'circle').filter((c) => c.heard.pointerdown).length, 0);
+});
+
+// The front of the clock is its parts: a black package for each digit (24.0 by 34.0 mm in the data sheet of the
+// KYX-1106), a printed cover for each colon, and thin seams between them.
+test('each digit has its own package and each colon its cover, under the lamps', () => {
+    for (const row of ['date', 'time']) {
+        const b = board(row), modules = b.solid('module'), colons = b.solid('colon');
+        assert.deepEqual([modules.length, colons.length], row === 'date' ? [10, 0] : [9, 2]);
+        for (const [x, y, w, h] of [...modules, ...colons]) near(y + h / 2, PANE.h / 2, 'centred across the board');
+        for (const [x, y, w, h] of modules) assert.deepEqual([w, h], [MODULE.w, MODULE.h]);
+        for (const [x, y, w, h] of colons) assert.deepEqual([w, h], [COLON.w, COLON.h]);
+        // Side by side from the hinge column to the cover, each in the middle of its step, none over another.
+        const row10 = [...modules, ...colons].sort((p, q) => p[0] - q[0]);
+        let at = DIGITS_X0;
+        for (const [x, y, w] of row10) { const step = w > COLON.w ? PITCH : PITCH / 2; near(x + w / 2, at + step / 2, 'the middle of its step'); at += step; }
+        near(at, DIGITS_X0 + 10 * PITCH, 'ten steps of digits');
+        const order = b.svg.children.map((c) => c.attrs.class);
+        assert.ok(order.indexOf('cf-body') < order.indexOf('cf-glow') && order.indexOf('cf-crisp') < order.indexOf('cf-hw'), order.join(' '));
+    }
+});
+
+// The light is over the top left of the page. A date board that is turned (the clock is open) keeps it there.
+test('the light falls from the top left, whichever way a board is turned', () => {
+    const b = board('date'), grad = (tag, cls) => b.all(b.svg, tag).find((g) => g.attrs.class === cls).attrs;
+    const head = () => [+grad('radialGradient', 'cf-head').fx, +grad('radialGradient', 'cf-head').fy], face = () => +grad('linearGradient', 'cf-face').y1 < +grad('linearGradient', 'cf-face').y2;
+    assert.ok(head()[0] < 0.5 && head()[1] < 0.5 && face());
+    b.face.setInverted(true);
+    assert.ok(head()[0] > 0.5 && head()[1] > 0.5 && !face());
+    b.face.setInverted(false);
+    assert.ok(head()[0] < 0.5 && head()[1] < 0.5 && face());
 });

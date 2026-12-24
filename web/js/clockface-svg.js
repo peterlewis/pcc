@@ -6,8 +6,8 @@
 // in the firmware's own H-units, the browser rasterizes at native resolution: always crisp,
 // no dpr / backing-store bookkeeping.
 
-import { CLOCKFACE_CORE } from './clockface.js?v=92';
-import { DIGITS_X0, HEAD, HOLE, PANE, RECTS, partList } from './clock-parts.js?v=1';
+import { CLOCKFACE_CORE } from './clockface.js?v=93';
+import { COLON, DIGITS_X0, HEAD, HOLE, MODULE, PANE, RECTS, partList } from './clock-parts.js?v=2';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs) => {
@@ -37,6 +37,14 @@ const HW_VBR = (mm) => mm / 34.2;                 // a length in mm → viewBox
 const HW_BOARD_L = HW_VBX(PANE.x0), HW_BOARD_R = HW_VBX(PANE.x1);
 const HW_BOARD_ASPECT = (PANE.x1 - PANE.x0) / PANE.h;
 const HW_HIT = 4.4;                               // mm: what a finger gets of a 3.5 mm button. The two are 9 mm apart.
+// The materials of the clock. base.css has each colour once (the clock is dark in both themes). The value here is
+// the same one, for a page without that style sheet.
+const FACE = 'var(--clock-face, #0b0c0f)', FACE_HI = 'var(--clock-face-hi, #1a1c22)';      // the black face of a digit
+const SEAM = 'var(--clock-seam, #22252c)';                                                  // the edge of a part
+const PRINT = 'var(--clock-print, #0d0e11)', DELRIN = 'var(--clock-delrin, #121419)';       // printed covers, the hinge
+const HEAD_HI = 'var(--clock-head-hi, #565b66)', HEAD_MID = 'var(--clock-head, #1c1e23)', HEAD_LO = 'var(--clock-head-lo, #08090b)';   // a screw head
+const LENS = 'var(--clock-lens, #8d8987)', LENS_LO = 'var(--clock-lens-lo, #3f3d3c)';       // the light sensor
+const HOLLOW = 'var(--inset, #040506)';                                                     // a socket, a button's hole
 // Lit-only glow layer. The bloom is a GPU-composited CSS drop-shadow on the GLOW group (whose
 // polys are shown only where a segment is lit), NOT an feGaussianBlur (which re-rasterises
 // every frame and tanks paint) and NOT on the crisp layer (which would halo off-segments too).
@@ -79,6 +87,7 @@ export function createClockFaceSVG(container, opts = {}) {
 
   // SVG scaffolding + built element refs (created once, mutated per frame).
   let svg, glowGroup, crispGroup;
+  let lights = null;   // the gradients that depend on where the light is (boards with parts only)
   let cellEls = []; // per row: array of cell descriptors with element handles
 
   function resolveTokens(override) {
@@ -173,6 +182,8 @@ export function createClockFaceSVG(container, opts = {}) {
     glowGroup = el('g', { class: 'cf-glow' });
     glowGroup.style.filter = 'drop-shadow(0 0 0.3px var(--face-glow, rgba(255,59,46,0.55)))';
     crispGroup = el('g', { class: 'cf-crisp' });
+    lights = null;
+    if (state.hardware) svg.appendChild(buildBody(defs));   // the parts lie under the lamps
     svg.appendChild(glowGroup);
     svg.appendChild(crispGroup);
     // In the hardware-calibration overlay, fade the lit digits back to 50% so the furniture
@@ -200,46 +211,67 @@ export function createClockFaceSVG(container, opts = {}) {
 
   const refs = { bg: null };
 
-  // The parts of a board, in the plain line drawing of the rest of the clock: no gloss, one hairline. A board is
-  // drawn in its own frame (clock-parts.js), so its parts turn with it when the clock opens.
+  // A board is drawn in its own frame (clock-parts.js, in mm), so its parts turn with it when the clock opens.
   const rowMid = () => (layout.rows[0] ? layout.rows[0].top : 0) + GEO.cellH / 2;
   const HW_VBY = (mm) => rowMid() + (mm - PANE.h / 2) / 34.2;   // mm down from the top edge of the board → viewBox y
+
+  // The front of a board is its parts, side by side: the block of the hinge, a black package for each digit, a
+  // printed cover for each colon, and the cover at the far end. A seam shows between them.
+  function buildBody(defs) {
+    const g = el('g', { class: 'cf-body' }), row = layout.rows[0];
+    const stop = (at, colour) => { const s = el('stop', { offset: at }); s.style.stopColor = colour; return s; };
+    const gradient = (tag, name, attrs, stops) => { const n = el(tag, { class: 'cf-' + name, id: `cf-${name}-${id}`, ...attrs }); for (const [at, colour] of stops) n.appendChild(stop(at, colour)); return defs.appendChild(n); };
+    lights = {
+      face: gradient('linearGradient', 'face', { gradientUnits: 'userSpaceOnUse', x1: 0, x2: 0 }, [[0, FACE_HI], [0.42, FACE], [1, FACE]]),
+      head: gradient('radialGradient', 'head', { cx: 0.5, cy: 0.5, r: 0.5 }, [[0, HEAD_HI], [0.5, HEAD_MID], [1, HEAD_LO]]),
+      lens: gradient('radialGradient', 'lens', { cx: 0.5, cy: 0.5, r: 0.5 }, [[0, LENS], [1, LENS_LO]]),
+    };
+    applyLight();
+    const solid = (kind, x, y, w, h, fill, corner) => {
+      const n = el('rect', { class: 'cf-' + kind, x: HW_VBX(x), y: HW_VBY(y), width: HW_VBR(w), height: HW_VBR(h), rx: HW_VBR(corner), 'stroke-width': HW_VBR(0.2) });
+      n.style.fill = fill; n.style.stroke = SEAM;
+      return g.appendChild(n);
+    };
+    for (const cell of row ? row.cells : []) {
+      const mid = DIGITS_X0 + (row.offX + cell.cx) * 34.2;   // mm
+      if (cell.kind === 'colon') solid('colon', mid - COLON.w / 2, (PANE.h - COLON.h) / 2, COLON.w, COLON.h, PRINT, 0.4);
+      else solid('module', mid - MODULE.w / 2, (PANE.h - MODULE.h) / 2, MODULE.w, MODULE.h, `url(#cf-face-${id})`, 0.5);
+    }
+    for (const p of RECTS) if (row && p.row === row.type) solid(p.kind, p.x, p.y, p.w, p.h, p.kind === 'block' ? DELRIN : PRINT, 0);
+    return g;
+  }
+  // The light is over the top left of the page. A date board that is turned (the clock is open) keeps it there.
+  function applyLight() {
+    if (!lights) return;
+    const turned = state.inverted, top = HW_VBY(0), bottom = HW_VBY(PANE.h);
+    lights.face.setAttribute('y1', turned ? bottom : top);
+    lights.face.setAttribute('y2', turned ? top : bottom);
+    for (const g of [lights.head, lights.lens]) { g.setAttribute('fx', turned ? 0.64 : 0.36); g.setAttribute('fy', turned ? 0.68 : 0.32); }
+  }
+
+  // What is fixed onto the parts: screws, buttons, the light sensor. They lie over the lamps' layer.
   function buildHardware() {
     const g = el('g', { class: 'cf-hw' });
-    const uw = HW_VBR(0.5);   // the hairline
+    const uw = HW_VBR(0.2);   // the edge of a part
     const paint = (node, fill, line) => { node.style.fill = fill; node.style.stroke = line || 'none'; if (line) node.setAttribute('stroke-width', uw); return g.appendChild(node); };
-    const LINE = 'var(--clock-bezel, #2b2f38)', CAP = 'var(--clock-cap, #14161a)', EYE = 'var(--inset, #040506)', LENS = 'var(--clock-pin, #3e434d)';
     const rowType = layout.rows[0] && layout.rows[0].type;
-    // The block of the hinge and the cover at the far end. Only the edges inside the board are drawn: the others
-    // are the edge of the board itself.
-    for (const p of RECTS) {
-      if (p.row !== rowType) continue;
-      const x0 = HW_VBX(p.x), x1 = HW_VBX(p.x + p.w), y0 = HW_VBY(p.y), y1 = HW_VBY(p.y + p.h), d = [];
-      if (p.x > PANE.x0) d.push(`M${x0} ${y0}L${x0} ${y1}`);
-      if (p.x + p.w < PANE.x1) d.push(`M${x1} ${y0}L${x1} ${y1}`);
-      if (p.y > 0) d.push(`M${x0} ${y0}L${x1} ${y0}`);
-      if (p.y + p.h < PANE.h) d.push(`M${x0} ${y1}L${x1} ${y1}`);
-      paint(el('path', { d: d.join(''), class: 'cf-' + p.kind, 'stroke-linecap': 'square' }), 'none', LINE);
-    }
-    // A black M3 button head with its hex socket.
+    // A black M3 button head: domed, with its hex socket.
     const screw = (x, y) => {
-      paint(el('circle', { cx: x, cy: y, r: HW_VBR(HEAD.r) }), CAP, LINE);
+      paint(el('circle', { cx: x, cy: y, r: HW_VBR(HEAD.r) }), `url(#cf-head-${id})`, HEAD_LO);
       const pts = [];
       for (let i = 0; i < 6; i++) pts.push((x + HW_VBR(HEAD.hex) * Math.cos(i * Math.PI / 3)) + ',' + (y + HW_VBR(HEAD.hex) * Math.sin(i * Math.PI / 3)));
-      paint(el('polygon', { points: pts.join(' ') }), EYE);
+      paint(el('polygon', { points: pts.join(' ') }), HOLLOW);
     };
-    // The light sensor: a 5 mm window in the 7 mm boss of its cover.
-    const sensor = (x, y) => {
-      paint(el('circle', { cx: x, cy: y, r: HW_VBR(HOLE.boss) }), 'none', LINE);
-      paint(el('circle', { cx: x, cy: y, r: HW_VBR(HOLE.sensor) }), LENS, LINE);
-    };
-    // A button: the cap of the switch in its 3.5 mm hole.
+    // The light sensor: its pale face in the 5 mm window of its cover.
+    const sensor = (x, y) => { paint(el('circle', { cx: x, cy: y, r: HW_VBR(HOLE.sensor) }), `url(#cf-lens-${id})`, SEAM); };
+    // A button: the cap of the switch, down in its 3.5 mm hole.
     const button = (x, y, idx) => {
-      const cap = paint(el('circle', { cx: x, cy: y, r: HW_VBR(HOLE.button) }), CAP, LINE);
+      paint(el('circle', { cx: x, cy: y, r: HW_VBR(HOLE.button) }), HOLLOW, SEAM);
+      const cap = paint(el('circle', { cx: x, cy: y, r: HW_VBR(HOLE.button * 0.72) }), HEAD_MID);
       if (!(state.onButton || state.onButtonDown)) return;
       const hit = paint(el('circle', { cx: x, cy: y, r: HW_VBR(HW_HIT) }), 'transparent');
       hit.style.cursor = 'pointer';
-      const down = () => { cap.style.fill = LENS; }, up = () => { cap.style.fill = CAP; };
+      const down = () => { cap.style.fill = HEAD_HI; }, up = () => { cap.style.fill = HEAD_MID; };
       // Press and release go to the date board as they happen, so holding both opens the menu. With only
       // onButton, a click is a press.
       if (state.onButtonDown) {
@@ -662,7 +694,7 @@ export function createClockFaceSVG(container, opts = {}) {
     setColonMode(name) { if (COLON_MODES.includes(name)) { state.colonMode = name; colonTbl = buildColonTables(name); } render(); },
     setBrightness(b) { state.brightness = Math.max(0, Math.min(1, b)); render(); },
     setPrecision(p) { state.precision = Math.max(0, Math.min(3, p | 0)); render(); },
-    setInverted(flag) { state.inverted = !!flag; render(); },
+    setInverted(flag) { state.inverted = !!flag; applyLight(); render(); },
     setUTC(flag) { state.utc = !!flag; render(); },
     setRows(rows) { state.rows = rows; layout = buildLayout(rows); build(); render(); },
     setTokens(t) { tokens = resolveTokens(t); render(); },

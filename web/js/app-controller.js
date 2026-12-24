@@ -18,7 +18,7 @@ import { SettingsEditor, valueText } from './settings-editor.js?v=6';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 import { horizon } from './horizon.js?v=1';
-import { HEAD, PANE, PIVOT, partList } from './clock-parts.js?v=1';
+import { HEAD, PANE, PIVOT, partList } from './clock-parts.js?v=2';
 import * as DL from './datalink/transmission.js?v=1';
 import { decodeWatch } from './datalink/datalink-decode.mjs?v=1';
 
@@ -144,7 +144,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=92'), import('./clockface-svg.js?v=115'), import('./sim.js?v=112'), import('./charts.js?v=117'), import('./realdev.js?v=136'), import('./emu-driver.js?v=56'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=93'), import('./clockface-svg.js?v=116'), import('./sim.js?v=112'), import('./charts.js?v=117'), import('./realdev.js?v=136'), import('./emu-driver.js?v=56'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -337,7 +337,7 @@ class Component extends DcLite {
   faceTokens() {
     const cs = getComputedStyle(document.documentElement);
     const v = (n, fb) => (cs.getPropertyValue(n).trim() || fb);
-    const led = v('--face-led', '#ff3b2e'), inset = v('--inset', '#040506'), dim = v('--face-dim', '#5a1c16');
+    const led = v('--face-led', '#ff3b2e'), inset = v('--inset', '#040506'), dim = v('--face-dim', '#44464c');
     const glow = Math.max(0, Math.min(1, this.props.glowIntensity != null ? this.props.glowIntensity : 0.55));
     const ghost = Math.max(0, Math.min(1, this.props.ghostIntensity != null ? this.props.ghostIntensity : 1));
     return { led, inset, ledDim: this.mix(inset, dim, ghost), ledGlow: this.rgba(led, glow) };

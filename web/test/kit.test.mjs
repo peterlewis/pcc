@@ -76,15 +76,28 @@ test('the edge of a board takes no room from what is drawn in it', () => {
 });
 
 // Six screws hold the hinge. Four are drawn on the boards (clockface-svg.js). The two in the link are its pins.
-test('a pin of the link is drawn as the screws beside it: a black head with a hex socket', () => {
-    const pin = kit.match(/\.pin\s*\{([^}]*)\}/)[1], socket = kit.match(/\.pin::after\s*\{([^}]*)\}/);
-    assert.match(pin, /background:\s*var\(--clock-cap\)/);
-    assert.match(pin, /border:\s*1px solid var\(--clock-bezel\)/);
-    assert.ok(socket, 'the socket');
-    assert.match(socket[1], /background:\s*var\(--inset\)/);
-    assert.equal(socket[1].match(/clip-path:\s*polygon\(([^)]*)\)/)[1].split(',').length, 6);
-    const face = read('js/clockface-svg.js');
-    for (const token of ['--clock-cap', '--clock-bezel', '--inset']) assert.ok(face.includes(`var(${token},`), token);
+test('a pin of the link is drawn as the screws beside it, and the link as the blocks', () => {
+    const rule = (name) => kit.match(new RegExp(`(?:^|\\n)\\.${name}\\s*\\{([^}]*)\\}`))[1], face = read('js/clockface-svg.js');
+    const pin = rule('pin'), socket = rule('pin::after'), lit = pin.match(/radial-gradient\(circle at (\d+)% (\d+)%, var\(--clock-head-hi\), var\(--clock-head\) \d+%, var\(--clock-head-lo\)\)/);
+    assert.ok(lit && +lit[1] < 50 && +lit[2] < 50, 'a domed head, lit from the top left');
+    assert.match(socket, /background:\s*var\(--inset\)/);
+    assert.equal(socket.match(/clip-path:\s*polygon\(([^)]*)\)/)[1].split(',').length, 6);
+    assert.match(kit, /\.hinge\s*\{[^}]*background:\s*var\(--clock-delrin\)/);
+    for (const token of ['--clock-head-hi', '--clock-head', '--clock-head-lo', '--clock-delrin', '--inset']) assert.ok(face.includes(`var(${token},`), token);
+    // Every colour of the clock has one value, in base.css, and the drawing falls back to that value.
+    const own = Object.fromEntries([...base.matchAll(/--(clock-[\w-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]));
+    for (const [, name, fallback] of face.matchAll(/var\(--(clock-[\w-]+), (#[0-9a-f]{6})\)/g)) assert.equal(fallback, own[name], name);
+});
+
+// The digits are red LEDs behind grey diffusers in a black face (mitxela's photographs). A segment that is off
+// shows that grey. It is not a dim red.
+test('a segment that is off is the grey of its diffuser', () => {
+    const dim = base.match(/--face-dim:\s*(#[0-9a-f]{6})/)[1], [r, g, b] = [1, 3, 5].map((i) => parseInt(dim.slice(i, i + 2), 16));
+    assert.ok(Math.max(r, g, b) - Math.min(r, g, b) <= 12, dim + ' has no colour of its own');
+    assert.ok(r >= 48 && r <= 96, dim + ' shows on the black face and stays far under a lit segment');
+    // The code falls back to the same grey on a page without the style sheet.
+    assert.ok(read('js/app-controller.js').includes(`v('--face-dim', '${dim}')`));
+    assert.match(read('js/clockface.js'), new RegExp(`ledDim: '${dim}'`));
 });
 
 test('a link has the colours of the kit, not those of the browser', () => {

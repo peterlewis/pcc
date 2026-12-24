@@ -29,7 +29,11 @@
 }
 /* The clock's own face and board: a real object, dark in both themes. */
 :root {
-  --face-led:#ff3b2e; --face-dim:#5a1c16; --face-glow:rgba(255,59,46,.55); --clock-bezel:#2b2f38; --clock-pin:#3e434d; --clock-cap:#14161a;
+  --face-led:#ff3b2e; --face-dim:#44464c; --face-glow:rgba(255,59,46,.55); --clock-bezel:#2b2f38;
+  /* Its materials: the black face of a digit and the seam beside it, printed covers, the Delrin of the hinge,
+     a black screw head from its lit side to its rim, and the lens of the light sensor. */
+  --clock-face:#0b0c0f; --clock-face-hi:#1a1c22; --clock-seam:#22252c; --clock-print:#0d0e11; --clock-delrin:#121419;
+  --clock-head:#1c1e23; --clock-head-hi:#565b66; --clock-head-lo:#08090b; --clock-lens:#8d8987; --clock-lens-lo:#3f3d3c;
 }
 
 html, body { margin:0; padding:0; background:var(--bg); overflow:hidden; }
