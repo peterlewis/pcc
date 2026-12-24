@@ -12,6 +12,7 @@
 <style>
   .k-bar { height:13px; background:var(--led); }
   .k-chip { height:34px; border:1px solid var(--line2); }
+  .k-swatches { row-gap:21px; }
   .k-box { display:grid; place-items:center; height:89px; background:var(--strip); border:1px solid var(--line2); }
   .k-row { display:grid; grid-template-columns:89px minmax(0,1fr); gap:13px; align-items:center; }
   .k-pop { position:static; }
@@ -72,7 +73,7 @@
 
         <section class="mod" id="colours">
           <div class="mod__head"><h2 class="mod__title">Colours</h2><span class="mod__stat">Contrast on the page, a module, a head and a recess</span></div>
-          <div class="mod__body"><div class="cols" id="colour"></div></div>
+          <div class="mod__body"><div class="cols k-swatches" id="colour"></div></div>
           <div class="mod__foot"><p class="note">The quietest text keeps 4.5 to 1 everywhere. Each tier has 1.618 times the contrast of the one below it.</p></div>
         </section>
 
@@ -262,7 +263,7 @@ for (const n of [1, 2, 3, 4, 5, 6, 7]) document.querySelector('#space').append(m
 function paint() {
   const box = document.querySelector('#colour'); box.replaceChildren();
   for (const name of ['txt-hi', 'txt', 'txt2', 'txt3', 'led', 'lock', 'acq', 'none'])
-    box.append(make(`<div class="stack"><div class="k-chip" style="background:var(--${name})"></div><span class="name">${name}</span><span class="legend">${['bg', 'panel', 'strip', 'well'].map((s) => contrast(css('--' + name), css('--' + s)).toFixed(1)).join('  ')}</span></div>`));
+    box.append(make(`<div class="group"><div class="k-chip" style="background:var(--${name})"></div><span class="name">${name}</span><span class="legend">${['bg', 'panel', 'strip', 'well'].map((s) => contrast(css('--' + name), css('--' + s)).toFixed(1)).join('  ')}</span></div>`));
   for (const canvas of document.querySelectorAll('[data-draw]')) {
     const w = canvas.width = canvas.clientWidth * devicePixelRatio, h = canvas.height = canvas.clientHeight * devicePixelRatio, ctx = canvas.getContext('2d');
     ctx.scale(devicePixelRatio, devicePixelRatio);
