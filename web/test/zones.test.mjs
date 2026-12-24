@@ -15,6 +15,7 @@ test('a file that gets lost on its way is fetched once more', async () => {
         const asked = {}, emu = await nodeEmu('MODE_ISO8601_STD = on', (name) => (asked[name] = (asked[name] || 0) + 1) <= times);
         assert.deepEqual(asked, { 'tzrules.bin': 2, 'stars.bin': 2 });
         assert.equal(emu.zones().length > 300, times === 1);
+        emu.tick(1500);                              // the date row comes with the first second
         assert.match(emu.frame().dateRow, /^\d{4}-\d\d-\d\d/, 'the clock runs in any case');
     }
 });
