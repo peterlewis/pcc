@@ -623,8 +623,10 @@ static struct { int fix, used, type; double hdop, pdop, vdop, lat, lon, alt; dou
 static int    gsa_sum = 0, gsa_open = 0, gsa_used = 0;
 static double gsa_seen = 0;
 static int hs_used(double now){ return gsa_seen>0 && fabs(now-gsa_seen)<=15 ? gsa_used : hs_fix.used; }
+// The UTC day of `t`, as the day files are named. Empty when `t` has no date of that form (the year 10000, say):
+// the clock's own date comes through here too, and what strftime leaves behind when it fails has no end.
 static void hist_day_of(time_t t, char *out, size_t cap){
-  struct tm tm; gmtime_r(&t,&tm); strftime(out,cap,"%Y-%m-%d",&tm);
+  struct tm tm; if (!gmtime_r(&t,&tm) || strftime(out,cap,"%Y-%m-%d",&tm)!=10) out[0]=0;
 }
 // A recorder day file: strictly YYYY-MM-DD.log, or YYYY-MM-DD.log.gz once compressed. 1 = plain, 2 = gz.
 static int hist_dayname(const char *n){
@@ -647,10 +649,11 @@ static void shq(char *out, size_t cap, const char *in);       // defined with th
 // mid-compression still has its plain copy (gzip removes it only after the .gz is complete).
 static FILE *open_maybe_gz(const char *plain, int *piped){
   *piped=0;
-  FILE *fp=fopen(plain,"r"); if (fp) return fp;
+  struct stat st; FILE *fp; int fd=open(plain,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);   // a link here is not a recording: see rec_fd
+  if (fd>=0){ if (fstat(fd,&st)==0 && S_ISREG(st.st_mode) && (fp=fdopen(fd,"r"))) return fp; close(fd); }
   char p[4500]; snprintf(p,sizeof p,"%s.gz",plain);
-  const char *gz=gzip_path(); struct stat st;
-  if (!gz || stat(p,&st)!=0) return NULL;
+  const char *gz=gzip_path();
+  if (!gz || lstat(p,&st)!=0 || !S_ISREG(st.st_mode)) return NULL;
   char q[4600], cmd[4800]; shq(q,sizeof q,p); snprintf(cmd,sizeof cmd,"%s -dc %s 2>/dev/null",gz,q);
   fp=popen(cmd,"r"); if (fp) *piped=1;
   return fp;
@@ -682,17 +685,37 @@ static void rec_flush(FILE *f){
   if (fflush(f)==0 && !ferror(f)) return;
   rec_failed(errno); fputc('\n',f); clearerr(f);
 }
+// One of the recorder's own files, to write: `name` in the recordings folder, or in its folder `sub`. No link is
+// followed, in `sub` or in the name, and only a plain file is opened. As a service pccd is root: a link here would
+// let whoever made it choose the file that is written, and a pipe would hold the loop. CLOEXEC: the file is not
+// passed on to curl, gzip or the program after an update. -1 with errno.
+static int rec_fd(const char *sub, const char *name, int how){
+  char p[4700]; int fd, e; struct stat st;
+  how |= O_WRONLY|O_CREAT|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC;
+  if (sub){
+    snprintf(p,sizeof p,"%s/%s",opt_hist,sub); mkdir(p,0777);
+    int dir=open(p,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC); if (dir<0) return -1;
+    fd=openat(dir,name,how,0666); e=errno; close(dir); errno=e;
+  } else { snprintf(p,sizeof p,"%s/%s",opt_hist,name); fd=open(p,how,0666); }
+  if (fd>=0 && (fstat(fd,&st)!=0 || !S_ISREG(st.st_mode))){ close(fd); fd=-1; errno=EINVAL; }
+  return fd;
+}
+static FILE *rec_append(const char *sub, const char *name){
+  int fd=rec_fd(sub,name,O_APPEND); if (fd<0) return NULL;
+  FILE *f=fdopen(fd,"a"); if (!f){ int e=errno; close(fd); errno=e; }
+  return f;
+}
 // Open (or rotate to) the file for `now`. Returns g_histf or NULL when disabled/unwritable.
 static FILE *hist_file(time_t now){
   if (!opt_hist) return NULL;
-  char day[16]; hist_day_of(now,day,sizeof day);
-  if (g_histf && !strcmp(day,g_hist_day)) return g_histf;
+  char day[16], name[24]; hist_day_of(now,day,sizeof day); if (!day[0]) return NULL;
+  if (g_histf && !strcmp(day,g_hist_day)){
+    struct stat st; if (fstat(fileno(g_histf),&st)==0 && st.st_nlink) return g_histf;   // removed meanwhile: the rows would go nowhere until midnight
+  }
   if (g_histf){ fclose(g_histf); g_histf=NULL; }
-  mkdir(opt_hist,0755);
-  char p[4400]; snprintf(p,sizeof p,"%s/%s.log",opt_hist,day);
-  g_histf = fopen(p,"a");
-  if (!g_histf) rec_failed(errno);
-  else { fcntl(fileno(g_histf),F_SETFD,FD_CLOEXEC); snprintf(g_hist_day,sizeof g_hist_day,"%s",day); g_clean_due=3; }   // CLOEXEC: don't leak the log fd across self-update exec / curl subprocs
+  mkdir(opt_hist,0755); snprintf(name,sizeof name,"%s.log",day);
+  if (!(g_histf=rec_append(NULL,name))) rec_failed(errno);
+  else { snprintf(g_hist_day,sizeof g_hist_day,"%s",day); g_clean_due=3; }
   return g_histf;
 }
 static void hist_T(double wall, double off){
@@ -815,8 +838,8 @@ static FILE *g_rawf = NULL;
 static char g_raw_hour[16] = "";         // "YYYY-MM-DDTHH" the open file belongs to
 static double g_raw_flushed = 0;
 static double wall_ms(void){ struct timeval tv; gettimeofday(&tv,NULL); return (double)tv.tv_sec*1000.0 + (double)tv.tv_usec/1000.0; }
-static void raw_hour_of(time_t t, char *out, size_t cap){
-  struct tm tm; gmtime_r(&t,&tm); strftime(out,cap,"%Y-%m-%dT%H",&tm);
+static void raw_hour_of(time_t t, char *out, size_t cap){                    // empty when `t` has no such date, as hist_day_of
+  struct tm tm; if (!gmtime_r(&t,&tm) || strftime(out,cap,"%Y-%m-%dT%H",&tm)!=13) out[0]=0;
 }
 // YYYY-MM-DDTHH.nmea (1) or YYYY-MM-DDTHH.nmea.gz (2), else 0.
 static int raw_name(const char *n){
@@ -863,7 +886,8 @@ static int clean_dir(const char *dir, int (*kind)(const char *), size_t len, con
   struct dirent *e;
   while ((e=readdir(d))){
     int k=kind(e->d_name); if (!k) continue;
-    char p[4700]; snprintf(p,sizeof p,"%s/%s",dir,e->d_name);
+    char p[4700]; struct stat st; snprintf(p,sizeof p,"%s/%s",dir,e->d_name);
+    if (lstat(p,&st)!=0 || !S_ISREG(st.st_mode)) continue;                 // a link with such a name is not ours: gzip would read what it points to
     if (strncmp(e->d_name,oldest,len)<0) unlink(p);
     else if (k==1 && strncmp(e->d_name,before,len)<0 && strncmp(e->d_name,open,len) && n<CLEAN_MAX && (list[n]=strdup(p))) n++;
   }
@@ -883,7 +907,8 @@ static void clean_run(time_t now, int dated, int wait){
   char *argv[CLEAN_MAX+5]={ (char*)"sh", (char*)"-c", (char*)STORE, (char*)"sh" }, **list=argv+4; int n=0;
   char dir[4400], old[16]="", week[16]; snprintf(dir,sizeof dir,"%s/stream",opt_hist);
   if (dated && opt_raw_days>0) raw_hour_of(now-(time_t)opt_raw_days*86400,old,sizeof old);
-  n=clean_dir(dir,raw_name,13,old,"A",g_raw_hour,list,n);
+  struct stat sd;
+  if (lstat(dir,&sd)==0 && S_ISDIR(sd.st_mode)) n=clean_dir(dir,raw_name,13,old,"A",g_raw_hour,list,n);   // a link in its place: that folder is not ours to clean
   if (dated){
     hist_day_of(now-(time_t)opt_retain*86400,old,sizeof old); hist_day_of(now-(time_t)HIST_GZ_AFTER*86400,week,sizeof week);
     n=clean_dir(opt_hist,hist_dayname,10,old,week,g_hist_day,list,n); }
@@ -897,17 +922,13 @@ static void clean_when_due(void){
 }
 static FILE *raw_file(double ms){
   if (!opt_hist || opt_raw_days<=0) return NULL;
-  char hr[16]; raw_hour_of((time_t)(ms/1000.0),hr,sizeof hr); static char held[1<<16];   // a second of lines, written at once. Without it musl takes 1 KB
+  char hr[16], name[24]; raw_hour_of((time_t)(ms/1000.0),hr,sizeof hr); static char held[1<<16];   // a second of lines, written at once. Without it musl takes 1 KB
+  if (!hr[0]) return NULL;
   if (g_rawf && !strcmp(hr,g_raw_hour)) return g_rawf;
   if (g_rawf){ fclose(g_rawf); g_rawf=NULL; }
-  char dir[4400], p[4500]; snprintf(dir,sizeof dir,"%s/stream",opt_hist); mkdir(dir,0755);
-  snprintf(p,sizeof p,"%s/%s.nmea",dir,hr);
-  g_rawf=fopen(p,"a");
-  if (!g_rawf) rec_failed(errno);
-  else {
-    fcntl(fileno(g_rawf),F_SETFD,FD_CLOEXEC); setvbuf(g_rawf,held,_IOFBF,sizeof held);
-    snprintf(g_raw_hour,sizeof g_raw_hour,"%s",hr); g_clean_due=3;
-  }
+  snprintf(name,sizeof name,"%s.nmea",hr);
+  if (!(g_rawf=rec_append("stream",name))) rec_failed(errno);
+  else { setvbuf(g_rawf,held,_IOFBF,sizeof held); snprintf(g_raw_hour,sizeof g_raw_hour,"%s",hr); g_clean_due=3; }
   return g_rawf;
 }
 static void raw_flush(void){ if (g_rawf) rec_flush(g_rawf); }
@@ -935,7 +956,7 @@ static void raw_export(int fd, double from, double to, int strip){
     int piped; FILE *fp=open_maybe_gz(p,&piped); if (!fp) continue;
     char ln[1024];
     while (fgets(ln,sizeof ln,fp)){
-      double ms=atof(ln); if (ms<from*1000.0 || ms>to*1000.0) continue;
+      double ms=atof(ln); if (!(ms>=from*1000.0 && ms<=to*1000.0)) continue;
       const char *body=strchr(ln,' '); if (!body) continue; body++;
       if (strip && body[0]=='>') continue;                      // commands are not NMEA
       const char *out=strip?body:ln; size_t sl=strcspn(out,"\r\n");
@@ -977,7 +998,7 @@ static char *hist_pass(char typ, int skip, const char *hdr, double from, double 
     char ln[2048];
     while (fgets(ln,sizeof ln,fp)){
       if (ln[0]!=typ || ln[1]!=',') continue;
-      double t=atof(ln+2); if (t<from||t>to) continue;
+      double t=atof(ln+2); if (!(t>=from && t<=to)) continue;   // also a row whose time is no number
       long i=(long)((t-from)*points/(to-from)); if (i<0) i=0; if (i>=points) i=points-1;
       const char *s=ln; for (int k=0;k<skip && s;k++){ s=strchr(s,','); if(s) s++; }
       if (!s || row[i]) continue;
@@ -1024,7 +1045,7 @@ static char *hist_query(const char *qs, size_t *blen){
     while (fgets(ln,sizeof ln,fp)){
       double t; char typ=ln[0];
       if (ln[1]!=',' ) continue;
-      t=atof(ln+2); if (t<from||t>to) continue;
+      t=atof(ln+2); if (!(t>=from && t<=to)) continue;
       long i=(long)((t-from)*points/(to-from)); if(i<0)i=0; if(i>=points)i=points-1;
       if (typ=='T' && !sky){
         double off,jit,ppm,tmp;
@@ -1158,7 +1179,8 @@ static int hist_migrate(const char *from, const char *to){
     if (!hist_dayname(e->d_name)) continue;
     char a[4400], b[4400]; struct stat st;
     snprintf(a,sizeof a,"%s/%s",from,e->d_name); snprintf(b,sizeof b,"%s/%s",to,e->d_name);
-    if (stat(b,&st)==0) continue;
+    if (lstat(a,&st)!=0 || !S_ISREG(st.st_mode)) continue;        // a link with the name of a day file is not one
+    if (lstat(b,&st)==0) continue;
     if (rename(a,b)==0){ moved++; continue; }
     if (errno!=EXDEV) continue;
     FILE *in=fopen(a,"rb"), *out=in?fopen(b,"wb"):NULL; int ok=in&&out;
@@ -1320,22 +1342,24 @@ static void drive_wait(void){
     struct timespec ts={0,20*1000*1000}; nanosleep(&ts,NULL);
   }
 }
-static int drive_put(const char *path, int how, const char *text, size_t n){
-  int fd=open(path,O_WRONLY|O_NOFOLLOW|how,0644); if (fd<0) return errno;
+static int fd_put(int fd, const char *text, size_t n){          // all of it, to the disk, and closed. 0, or errno
   int e = (write_all(fd,text,n)!=0 || fsync(fd)!=0) ? (errno?errno:EIO) : 0;
   if (close(fd)!=0 && !e) e=errno;
   return e;
 }
+static int drive_put(const char *path, int how, const char *text, size_t n){
+  int fd=open(path,O_WRONLY|O_NOFOLLOW|how,0644); return fd<0 ? errno : fd_put(fd,text,n);
+}
 static int cfg_backup(const char *old, size_t n){                // 1 when it is kept
   if (!opt_hist) return 0;
-  char dir[4300], p[4400], when[32]; time_t now=time(NULL); struct tm tmv; localtime_r(&now,&tmv);
+  char name[64], when[32]; time_t now=time(NULL); struct tm tmv; localtime_r(&now,&tmv);
   strftime(when,sizeof when,"%Y%m%d-%H%M%S",&tmv);
-  snprintf(dir,sizeof dir,"%s/config-backups",opt_hist); mkdir(dir,0777);
   int e=EEXIST;
   for (int i=1; i<100 && e==EEXIST; i++){                      // two saves in one second: two backups
     char nr[8]=""; if (i>1) snprintf(nr,sizeof nr,"-%d",i);
-    snprintf(p,sizeof p,"%s/config-%s%s.txt",dir,when,nr);
-    e=drive_put(p,O_CREAT|O_EXCL,old,n);
+    snprintf(name,sizeof name,"config-%s%s.txt",when,nr);
+    int fd=rec_fd("config-backups",name,O_EXCL);
+    e = fd<0 ? errno : fd_put(fd,old,n);
   }
   if (e) fprintf(stderr,"[pccd] config.txt was not backed up: %s\n",strerror(e));
   return !e;
@@ -1994,14 +2018,21 @@ static void http_simple(Client *c, const char *status, const char *type, const c
 // Serve the verified Pages overlay if one is active, else the bundled app. ONE switch, so every asset
 // (index.html + emu/*) always comes from the SAME tree — a request never mixes overlay and bundle.
 static const char *web_serve_root(void){ return g_weblive[0] ? g_weblive : opt_webroot; }
+// 1 when `full` lies in `root` once every link on the way is resolved. The last part of a path is opened without
+// following a link; a folder further up could still be one, and lead out of the app's folder.
+static int within(const char *root, const char *full){
+  char *r=realpath(root,NULL), *f=r?realpath(full,NULL):NULL; int ok=0;
+  if (f){ size_t n=strlen(r); ok = !strncmp(r,f,n) && (f[n]=='/' || (n && r[n-1]=='/')); }
+  free(r); free(f); return ok;
+}
 static void serve_file(Client *c, const char *reqpath){
   const char *rp = reqpath[1]?reqpath:"/index.html";
   char full[5200];
   snprintf(full,sizeof full,"%s%s",web_serve_root(), rp);
-  int fd = open(full,O_RDONLY|O_NOFOLLOW);
+  int fd = within(web_serve_root(),full) ? open(full,O_RDONLY|O_NOFOLLOW) : -1;
   if (fd<0 && g_weblive[0] && opt_webroot){   // overlay file missing (e.g. the brief mid-swap window) → serve the bundle
     snprintf(full,sizeof full,"%s%s",opt_webroot, rp);
-    fd = open(full,O_RDONLY|O_NOFOLLOW);
+    fd = within(opt_webroot,full) ? open(full,O_RDONLY|O_NOFOLLOW) : -1;
   }
   if (fd<0){ http_simple(c,"404 Not Found","text/plain","not found\n"); return; }
   struct stat st;
@@ -2135,7 +2166,7 @@ static int hist_export(Client *c, const char *series, const char *format, double
     char ln[2048];
     while (fgets(ln,sizeof ln,fp)){
       if (ln[0]!=typ || ln[1]!=',') continue;
-      double t=atof(ln+2); if (t<from || t>to) continue;
+      double t=atof(ln+2); if (!(t>=from && t<=to)) continue;
       if (o+512 > cap){ if (write_all(c->fd,buf,o)!=0){ dead=1; break; } o=0; }
       if (fmt==1){
         long ticks; if (sscanf(ln,"C,%*f,%ld,",&ticks)!=1) continue;      // empty DWT field = a gap: no row
@@ -2175,7 +2206,7 @@ static void drive_request(Client *c, const char *method, const char *want, const
   char full[1400], ver[41]; size_t n, hl=0; long cl=0; struct stat st; int save=!strcmp(method,"POST");
   if (save){
     char o[200]; req_header(c->buf,"Origin",o,sizeof o);
-    if (!o[0] || !origin_ok(o)){ fprintf(stderr,"[pccd] rejected drive write from origin %s\n",o[0]?o:"(none)"); http_say(c,"403 Forbidden","cross-origin write rejected\n"); return; }
+    if (!o[0] || !origin_ok(o)){ http_say(c,"403 Forbidden","cross-origin write rejected\n"); return; }   // the loop has turned it away already, and said so
     if (strcasecmp(want,"config.txt")){ http_say(c,"403 Forbidden","only config.txt is writable\n"); return; }
     if ((cl=req_body(c,&hl))<0){ http_say(c,"413 Payload Too Large","config.txt body too large\n"); return; }
     drive_lock();
@@ -2318,6 +2349,12 @@ static void http_or_upgrade(Client *c){
       int len = sp2 ? (int)(sp2-p2) : 0;
       if (len>0 && len<(int)sizeof path){ memcpy(path,p2,(size_t)len); path[len]=0; }
     } }
+  // A save from another site's page stops here, in the loop, which knows what it has said in the last minute.
+  // A child for each request would write a line for each.
+  if (!strcmp(method,"POST") && !strncmp(path,"/drive",6) && (req_header(c->buf,"Origin",org,sizeof org)!=1 || !origin_ok(org))){
+    refused("a write to the clock's drive from origin",org[0]?org:"(none)");
+    http_simple(c,"403 Forbidden","text/plain","cross-origin write rejected\n"); return;
+  }
   if (!strcmp(method,"POST") && body_missing(c)) return;    // the rest of the body is still on its way
   if (!strncmp(path,"/history",8)) raw_flush();             // the child reads what we have written
   if (!respond_detached(c,!strncmp(path,"/drive",6))) return;
@@ -2371,7 +2408,8 @@ static void http_answer(Client *c, const char *method, char *path){
     // liveness, not just presence: is the tty open, when did the last accepted PPS land, what was
     // it, and how many samples have flowed vs been rejected — so the app can tell a streaming clock
     // from one that unplugged (serial_open:false) or went quiet (last_sample_age_s grows unbounded).
-    char json[4096], agebuf[32], offbuf[32], farbuf[32]="null", histbuf[600], drivebuf[2100];
+    char json[4800], agebuf[32], offbuf[32], farbuf[32]="null", histbuf[600], drivebuf[2100], dev[1100];
+    json_esc(dev,sizeof dev,g_devpath);                         // on a Mac the name holds the serial number that the USB device gives
     if (g_far_n>=FAR_MIN && now_mono_ns()-g_far_mono<10e9) snprintf(farbuf,sizeof farbuf,"%.3f",g_far);   // the computer is out by this much: no pulse is used
     if (g_last_sample_mono>0){
       snprintf(agebuf,sizeof agebuf,"%.3f",(now_mono_ns()-g_last_sample_mono)*1e-9);
@@ -2386,7 +2424,7 @@ static void http_answer(Client *c, const char *method, char *path){
       "{\"pccd\":1,\"version\":\"" PCCD_VERSTR "\",\"device\":\"%s\",\"chrony\":%s,"
       "\"serial_open\":%s,\"last_sample_age_s\":%s,\"last_offset_s\":%s,\"far_offset_s\":%s,\"sent\":%ld,\"rejected\":%ld,"
       "\"updatable\":%s,\"platform\":\"%s\",\"webrefresh\":%s,\"history\":%s,\"raw\":%d,\"drive\":%s}",
-      g_devpath, (g_chrony>=0)?"true":"false",
+      dev, (g_chrony>=0)?"true":"false",
       g_serial_open?"true":"false", agebuf, offbuf, farbuf, g_nsent, g_nseen-g_nsent,
       g_updatable?"true":"false", PCCD_PLATFORM,
       (opt_webroot && !opt_webroot_flag)?"true":"false",   // this build understands pccd:web-refresh (gates the app's button)
@@ -2394,7 +2432,7 @@ static void http_answer(Client *c, const char *method, char *path){
     // The app's origins only: open, it would tell any page that pccd runs here, and the drive path
     // (/media/<user>/CLOCK on Linux) names the account.
     char acao[300]; cors_allow(c,acao,sizeof acao);
-    char resp[4800];
+    char resp[5600];
     int n=snprintf(resp,sizeof resp,
       "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n%s"
       "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",acao,strlen(json),json);
@@ -3084,7 +3122,8 @@ int main(int argc, char **argv){
               g_nseen++;
               g_last_ppm = x.calerr*1e6/(32768.0*63.0); g_last_temp = x.temp; g_have_tstats = 1;
               if ((x.flags & 3) == 3) date_note((double)x.epoch);
-              if ((x.flags & 3) == 3) hist_C(x.epoch, x.subms, x.systick, x.load, x.ext, x.dwt_pps);   // the clock's own 1 Hz phase
+              if ((x.flags & 3) == 3 && x.epoch>=946684800UL && x.epoch<4102444800UL)      // 2000..2099: any other is no date of a clock, and gets no day file
+                hist_C(x.epoch, x.subms, x.systick, x.load, x.ext, x.dwt_pps);                 // the clock's own 1 Hz phase
               if (x.ext && havePrev){ int32_t d=(int32_t)(x.dwt_pps-prevDwt);
                 if (d>60000000 && d<100000000){ f_dwt = haveRate ? 0.9*f_dwt+0.1*d : (double)d; haveRate=1; } }
               if (x.ext){ prevDwt=x.dwt_pps; havePrev=1; }

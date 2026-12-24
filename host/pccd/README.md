@@ -390,6 +390,9 @@ Where it lives (unless `-H` says otherwise), following each OS's place for daemo
 A pccd older than 0.9 kept it in `history/` next to the binary; 0.9 moves those files on
 first start. Uninstalling the service leaves the history where it is.
 
+For the service, a folder named with `-H` has to be one that only root can write. pccd follows
+no link in it, but it trusts the folder itself.
+
 The recordings say where the clock is, so other accounts cannot open the files. The service's
 are for root and the folder's group (`admin` on macOS). Run by hand, they are for your
 account alone. Programs on this computer can still ask pccd for the record (`/history`), as

@@ -161,6 +161,19 @@ for what, folder, args in (("the folder", "", ["-F", "0"]), ("the stream's folde
         check("pccd may not write in %s: said as well" % what, h and "denied" in h.lower(), h)
         os.chmod(os.path.join(d.hist, folder), 0o700)
 
+# ---- today's file is removed while pccd runs ----
+while time.time() % 86400 > 86380: time.sleep(1)
+with Pccd() as d:
+    today = os.path.join(d.hist, day(int(time.time())) + ".log")
+    for i in range(3): d.pulse(int(time.time()), seq=i); time.sleep(0.05)
+    had = wait_for(lambda: os.path.exists(today), 2); os.remove(today)
+    for i in range(3, 9): d.pulse(int(time.time()), seq=i); time.sleep(0.05)
+    def rows():
+        try:
+            with open(today) as f: return f.read().count("C,")
+        except OSError: return 0
+    check("today's file was removed: the next row begins it again", had and wait_for(rows, 2), (had, rows()))
+
 # ---- a closed hour is written again while it is compressed: the date came back just then ----
 def grows(hist):
     global writer, wrote, stop
