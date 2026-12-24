@@ -8,7 +8,7 @@
 // No page and no socket in here: realdev.js feeds it every line and every command.
 
 const LISTEN_MS = 1500;        // the clock sends each kind once a second
-const QUIET_MS = 5000;         // a kind that came and stopped: the clock restarted with its own settings
+const QUIET_MS = 5000;         // a kind that stopped while others come was switched off; a clock that never speaks, too
 const AGAIN_MS = 15000;        // an unanswered request is repeated after this, then after twice as long...
 const LONGEST_MS = 300000;     // ...up to this
 
@@ -16,8 +16,10 @@ const isOn = (v) => /^(on|enabled|1)$/i.test(v || '');     // the firmware's tru
 const STREAMS = ['nmea', 'pps', 'brightness_report'];
 
 export class ClockSession {
-    constructor(now = Date.now()) {
-        this._start = now;
+    constructor() {
+        this._open = null;             // the first call of needs(): the port is open
+        this._heard = -Infinity;       // the last line of a stream
+        this._since = null;            // the first one, or the first one after a silence
         this._seen = { all: -Infinity, rmc: -Infinity, pps: -Infinity, brit: -Infinity };
         this._fix = false;             // the receiver reports a fix, so there are pulses to report
         this._asked = {};              // stream -> { n, due }
@@ -35,6 +37,10 @@ export class ClockSession {
     /// Every line from the clock.
     line(text, now = Date.now()) {
         const t = String(text);
+        if (/^\$(G[A-Z]|PMTXTS,|PMBRIT,)/.test(t)) {
+            if (now - this._heard > LISTEN_MS) this._since = now;
+            this._heard = now;
+        }
         if (t.startsWith('$PMTXTS,')) this._came('pps', 'pps', now);
         else if (t.startsWith('$PMBRIT,')) this._came('brit', 'brightness_report', now);
         else if (/^\$G[A-Z](GSV|GGA|GSA),/.test(t)) this._came('all', 'nmea', now);
@@ -46,13 +52,17 @@ export class ClockSession {
     _came(kind, stream, now) { this._seen[kind] = now; delete this._asked[stream]; }
 
     /// The commands to send now for messages that the app needs and that do not come. Call it about twice
-    /// a second.
+    /// a second, from when the port is open.
     needs(now = Date.now()) {
         const out = [];
+        this._open ??= now;
+        // Nothing comes at all: the clock restarts, or USB waits. That says nothing about its settings.
+        if (this._since !== null && now - this._heard > LISTEN_MS) return out;
+        const first = this._since === null ? this._open + QUIET_MS : this._since + LISTEN_MS;
         const fresh = (kind) => now - this._seen[kind] < QUIET_MS;
         const ask = (stream, command, before) => {
             if (this._byHand.has(stream)) return;
-            const a = this._asked[stream] || { n: 0, due: this._start + LISTEN_MS };
+            const a = this._asked[stream] || { n: 0, due: first };
             if (now < a.due) return;
             this._asked[stream] = { n: a.n + 1, due: now + Math.min(AGAIN_MS * 2 ** a.n, LONGEST_MS) };
             if (!(stream in this._before)) this._before[stream] = before;

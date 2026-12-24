@@ -21,22 +21,49 @@ function play(s, lines, from, to) {
 }
 
 test('a clock that already sends everything is asked for nothing', () => {
-    const s = new ClockSession(0);
+    const s = new ClockSession();
     assert.deepEqual(play(s, [...ALL, PPS, BRIT], 0, 60000), []);
     assert.deepEqual(s.undo(), []);
 });
 
+test('the clock has its time to speak before it is asked, whenever its first line comes', () => {
+    for (const first of [200, 900, 3000, 4500]) {
+        const s = new ClockSession(), asked = [];
+        for (let t = 0; t <= 60000; t += 100) {
+            if (t >= first && (t - first) % 1000 === 0) for (const l of [ALL[1], ALL[0], BRIT]) s.line(l, t);
+            if (t >= first && (t - first) % 1000 === 900) s.line(PPS, t);
+            if (t % 500 === 0) for (const c of s.needs(t)) { asked.push(c); s.sent(c); }
+        }
+        assert.deepEqual([asked, s.undo()], [[], []], `the first line after ${first} ms`);
+    }
+});
+
+test('when nothing comes at all for some seconds, that says nothing about the settings', () => {
+    for (const gap of [2000, 5000, 6000, 7900]) {
+        const s = new ClockSession();
+        const asked = [...play(s, [...ALL, PPS, BRIT], 0, 10000), ...play(s, [], 10500, 10000 + gap), ...play(s, [...ALL, PPS, BRIT], Math.ceil((10000 + gap) / 1000) * 1000, 60000)];
+        assert.deepEqual([asked, s.undo()], [[], []], gap + ' ms');
+    }
+});
+
+test('a message that stops alone was switched off, and is off again in the end', () => {
+    const s = new ClockSession();
+    play(s, [...ALL, PPS, BRIT], 0, 10000);
+    assert.deepEqual(play(s, [ALL[1], PPS, BRIT], 11000, 17000), ['nmea = all'], 'the menu of the clock says RMC now');
+    assert.deepEqual(s.undo(), ['nmea = rmc']);
+});
+
 test('the message level goes back to what it was', () => {
-    let s = new ClockSession(0);
+    let s = new ClockSession();
     assert.ok(play(s, [ALL[1], PPS, BRIT], 0, 3000).includes('nmea = all'), 'RMC alone is not enough');
     assert.deepEqual(s.undo(), ['nmea = rmc']);
-    s = new ClockSession(0);
-    assert.deepEqual(play(s, [], 0, 3000).sort(), ['brightness_report = on', 'nmea = all', 'pps = on']);
+    s = new ClockSession();
+    assert.deepEqual(play(s, [], 0, 6000).sort(), ['brightness_report = on', 'nmea = all', 'pps = on']);
     assert.deepEqual(s.undo(), ['nmea = off', 'brightness_report = off'], 'pps stays: chrony may live on it');
 });
 
 test('a request is repeated less and less often, and again after a restart', () => {
-    const s = new ClockSession(0);
+    const s = new ClockSession();
     const n = play(s, [], 0, 120000).filter((c) => c === 'nmea = all').length;
     assert.ok(n >= 3 && n <= 5, 'asked ' + n + ' times in two minutes');
     assert.deepEqual(play(s, [...ALL, PPS, BRIT], 121000, 140000), []);
@@ -45,21 +72,21 @@ test('a request is repeated less and less often, and again after a restart', () 
 });
 
 test('a receiver without a fix has no pulses, and is asked for them once', () => {
-    const s = new ClockSession(0);
+    const s = new ClockSession();
     const noFix = [frame('GPGSV,1,1,00'), frame('GNRMC,120000.00,V,,,,,,,231226,,,N')];
     assert.equal(play(s, [...noFix, BRIT], 0, 300000).filter((c) => c === 'pps = on').length, 1);
     assert.equal(play(s, [...ALL, BRIT], 301000, 304000).filter((c) => c === 'pps = on').length, 1, 'a fix, and no pulse');
 });
 
 test('a level set by hand is left alone', () => {
-    const s = new ClockSession(0);
+    const s = new ClockSession();
     s.sent('nmea = off');
     assert.ok(!play(s, [PPS, BRIT], 0, 60000).includes('nmea = all'));
     assert.deepEqual(s.undo(), []);
 });
 
 test('TEXT and COUNTDOWN go off only when this visit switched them on', () => {
-    const s = new ClockSession(0);
+    const s = new ClockSession();
     s.sent('text = BACK AT 5'); s.sent('MODE_TEXT = enabled'); s.sent('mode_countdown = 1');
     assert.deepEqual(s.undo(), ['mode_text = disabled', 'mode_countdown = disabled']);
     s.sent('mode_countdown = 0');
@@ -67,7 +94,7 @@ test('TEXT and COUNTDOWN go off only when this visit switched them on', () => {
 });
 
 test('a text that the clock shows by itself comes back', () => {
-    const s = new ClockSession(0);
+    const s = new ClockSession();
     s.startsWith(own({ mode_text: 'enabled', text: 'WORKSHOP', countdown_to: '2027-01-01T00:00:00Z' }));
     assert.deepEqual(s.undo(), []);
     s.sent('text = BACK AT 5'); s.sent('mode_text = enabled');
@@ -102,6 +129,19 @@ test('a lost connection sends nothing', async () => {
     await tick(20);
     assert.deepEqual(b.sent, []);
     assert.equal(S.real, false);
+});
+
+test('over Web Serial: the time in the list of ports does not count', async () => {
+    fakeBridge({ running: false });
+    const p = fakePort(), S = (await newSession()).S, rd = createRealDevice({ S }), pick = navigator.serial.requestPort;
+    navigator.serial.requestPort = async () => { await tick(2000); return pick(); };       // the person reads the list
+    await rd.connect();
+    await tick(700);
+    const lines = setInterval(() => { for (const l of [...ALL, PPS, BRIT]) p.line(l); }, 100);
+    await tick(1500);
+    p.sent.length = 0;
+    await rd.disconnect(); clearInterval(lines);
+    assert.deepEqual(p.sent, []);
 });
 
 test('over Web Serial: the clock gets its own level back', async () => {
