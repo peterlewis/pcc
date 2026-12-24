@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PCC kit</title>
+<!-- The reference page of PCC's kit: its measures, its colours, and every part in every state. It is for work on the
+     app and is not deployed. Open it with any web server on this folder, or from the disk. -->
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/pcc-tokens.css">
+<link rel="stylesheet" href="css/pcc-components.css">
+<style>
+  .k-bar { height:13px; background:var(--led); }
+  .k-chip { height:34px; border:1px solid var(--line2); }
+  .k-box { display:grid; place-items:center; height:89px; background:var(--strip); border:1px solid var(--line2); }
+  .k-row { display:grid; grid-template-columns:89px minmax(0,1fr); gap:13px; align-items:center; }
+  .k-pop { position:static; }
+  .page > * { scroll-margin-top:55px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="head">
+    <div class="brand">
+      <span class="brand__1">PRECISION CLOCK</span>
+      <span class="brand__2"><span class="legend">KIT</span><span class="badge">BETA</span></span>
+    </div>
+    <button class="head__part push" aria-expanded="false"><span class="lamp" data-state="live"></span><span class="head__two"><b>LOCKED</b>3D fix</span></button>
+    <button class="head__part"><span class="lamp lamp--round" data-state="rec"></span>REC</button>
+    <div class="head__part">
+      <div class="seg" role="group" aria-label="Theme">
+        <button class="seg__btn" data-set="dark" aria-pressed="true">Dark</button>
+        <button class="seg__btn" data-set="light" aria-pressed="false">Light</button>
+      </div>
+    </div>
+  </header>
+  <div class="band" data-state="warn"><span class="lamp" data-state="warn"></span><span class="band__title">config.txt not read</span><span class="note">Connect the clock's drive to this computer.</span><span class="band__acts"><button class="btn btn--go">Read</button><button class="btn">Not now</button></span></div>
+  <div class="app__body">
+    <nav class="rail" aria-label="Parts of the kit">
+      <button class="nav" data-go="measures" aria-current="page"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1" y="3" width="10" height="6"></rect></svg>Measures<span class="lamp lamp--small" data-state="live"></span></button>
+      <button class="nav" data-go="colours"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="6" cy="6" r="4.5"></circle></svg>Colours<span class="lamp lamp--small"></span></button>
+      <button class="nav" data-go="readouts"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 8.5h2V3.5h3v5h2v-3h3"></path></svg>Readouts<span class="lamp lamp--small"></span></button>
+      <button class="nav" data-go="controls"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 6h10M4 3v6"></path></svg>Controls<span class="lamp lamp--small"></span></button>
+      <div class="rail__foot"><span class="legend">Golden ratio</span><span class="legend">1.618</span></div>
+    </nav>
+    <main class="main">
+      <div class="tabs" role="group" aria-label="Tabs"><button class="tab" aria-current="page">Tab, open</button><button class="tab">Tab</button><button class="tab">Another tab</button></div>
+      <div class="page">
+        <h1 class="only-heard">The kit of Precision Clock Companion</h1>
+
+        <section class="room" id="measures">
+          <div class="split">
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Type</h2><span class="mod__stat">Each size is 1.272 times the one before it</span></div>
+              <div class="mod__body" id="type"></div>
+            </section>
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Space</h2><span class="mod__stat">1.618</span></div>
+              <div class="mod__body" id="space"></div>
+            </section>
+          </div>
+          <div class="split"><div class="k-box"><span class="name">split, 62 %</span></div><div class="k-box"><span class="name">38 %</span></div></div>
+          <div class="half"><div class="k-box"><span class="name">half</span></div><div class="stack"><div class="k-box"><span class="name">half, in a stack</span></div></div><div class="k-box wide"><span class="name">wide</span></div></div>
+        </section>
+
+        <section class="mod" id="colours">
+          <div class="mod__head"><h2 class="mod__title">Colours</h2><span class="mod__stat">Contrast on the page, a module, a head and a recess</span></div>
+          <div class="mod__body"><div class="cols" id="colour"></div></div>
+          <div class="mod__foot"><p class="note">The quietest text keeps 4.5 to 1 everywhere. Each tier has 1.618 times the contrast of the one below it.</p></div>
+        </section>
+
+        <section class="stack" id="readouts">
+          <dl class="rack">
+            <div class="rack__cell" data-state="live"><dt class="rack__k">Measured</dt><dd class="rack__v">18.4<span class="unit">ppm</span></dd><dd class="rack__s">data-state live</dd></div>
+            <div class="rack__cell" data-state="live"><dt class="rack__k">A word</dt><dd class="rack__v rack__v--word">GPS LOCK</dd><dd class="rack__s">rack__v--word</dd></div>
+            <div class="rack__cell" data-state="sim"><dt class="rack__k">Simulated</dt><dd class="rack__v">12</dd><dd class="rack__s">data-state sim</dd></div>
+            <div class="rack__cell" data-state="stale"><dt class="rack__k">Old</dt><dd class="rack__v">0.92</dd><dd class="rack__s">data-state stale</dd></div>
+            <div class="rack__cell" data-state="absent"><dt class="rack__k">No value</dt><dd class="rack__v">—</dd><dd class="rack__s">data-state absent</dd></div>
+            <div class="rack__cell" data-state="alert"><dt class="rack__k">Wrong</dt><dd class="rack__v">0</dd><dd class="rack__s">data-state alert</dd></div>
+          </dl>
+          <div class="split">
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Chart</h2><span class="mod__stat" data-state="live">Live</span></div>
+              <div class="mod__body">
+                <figure class="plot" data-theme="dark"><canvas data-draw role="img" aria-label="A sample chart"></canvas>
+                <figcaption class="keys"><span class="key" data-key="gps">GPS 9</span><span class="key" data-key="glo">GLO 7</span><span class="key" data-key="gal">GAL 7</span><span class="key" data-key="bds">BDS 6</span><span class="key" data-key="led">Mean</span><span class="key" data-key="acq">Fit</span></figcaption></figure>
+              </div>
+              <div class="mod__foot"><p class="legend">Time stamp of the firmware, 12.5 ns</p></div>
+            </section>
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Rows</h2><span class="mod__stat" data-state="warn">Needs you</span></div>
+              <dl class="rows">
+                <div class="row"><dt class="row__k">Port</dt><dd class="row__v">/dev/cu.usbmodem1101</dd></div>
+                <div class="row"><dt class="row__k">Browser</dt><dd class="row__v" data-state="live">AVAILABLE</dd></div>
+                <div class="row"><dt class="row__k">Satellites</dt><dd class="row__v" data-state="sim">12 / 17</dd></div>
+                <div class="row"><dt class="row__k">Last fix</dt><dd class="row__v" data-state="stale">14 s</dd></div>
+                <div class="row"><dt class="row__k">Height</dt><dd class="row__v" data-state="absent">—</dd></div>
+                <div class="row"><dt class="row__k">Drive</dt><dd class="row__v" data-state="alert">NOT MOUNTED</dd></div>
+              </dl>
+              <div class="mod__body">
+                <div class="line"><span class="big">2.39<span class="unit">m</span></span><span class="huge">03:28</span></div>
+                <div class="line"><span class="val" data-state="live">live</span><span class="val" data-state="sim">sim</span><span class="val" data-state="stale">stale</span><span class="val" data-state="absent">absent</span><span class="val" data-state="alert">alert</span></div>
+              </div>
+            </section>
+          </div>
+          <div class="half">
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Words</h2></div>
+              <div class="mod__body">
+                <span class="name">Name of a group</span>
+                <p class="note">A note is one short sentence, written as a sentence.</p>
+                <p class="legend">A legend says where a value comes from.</p>
+                <pre class="code">refclock SOCK /var/run/chrony.pcc.sock refid PCC
+corrtimeratio 10</pre>
+                <div class="line"><span class="lamp"></span><span class="lamp" data-state="live"></span><span class="lamp" data-state="sim"></span><span class="lamp" data-state="alert"></span><span class="lamp lamp--round" data-state="rec"></span><span class="lamp lamp--small" data-state="live"></span><span class="badge">COMING SOON</span></div>
+              </div>
+            </section>
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">List</h2><div class="mod__tools"><div class="seg" role="group" aria-label="Range"><button class="seg__btn" aria-pressed="true">24 h</button><button class="seg__btn" aria-pressed="false">7 d</button></div><button class="btn">Copy</button></div></div>
+              <div class="rows">
+                <div class="item"><div><div class="item__k">POSITION CSV</div><div class="item__s">Place, height, DOP and fix type</div></div><span class="item__n">223 rows, 22 KB</span><button class="btn">Download</button></div>
+                <div class="item"><div><div class="item__k">TRACK GPX</div><div class="item__s">One point every 5 s</div></div><span class="item__n">45 points</span><button class="btn" disabled>Download</button></div>
+              </div>
+              <div class="mod__body">
+                <div class="well chg">
+                  <div class="chg__row"><span class="legend">colon_mode</span><span class="val"><span class="chg__was">solid →</span> heartbeat</span><span class="legend" data-state="live">sent</span></div>
+                  <div class="chg__row"><span class="legend">page_ms</span><span class="val"><span class="chg__was">5500 →</span> 7000</span><span class="legend">not sent</span></div>
+                </div>
+              </div>
+            </section>
+          </div>
+          <div class="half">
+            <figure class="plot plot--1" data-theme="dark"><canvas data-draw role="img" aria-label="A low chart"></canvas></figure>
+            <figure class="plot plot--square" data-theme="dark"><canvas data-draw role="img" aria-label="A square chart"></canvas></figure>
+          </div>
+          <figure class="plot plot--3" data-theme="dark"><canvas data-draw role="img" aria-label="A high chart"></canvas></figure>
+        </section>
+
+        <section class="stack" id="controls">
+          <div class="half">
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Buttons</h2></div>
+              <div class="mod__body">
+                <div class="line"><button class="btn">Read drive</button><button class="btn btn--primary">Connect</button><button class="btn btn--go">Update</button><button class="btn btn--warn">Reboot</button><button class="btn btn--danger">Clear log</button></div>
+                <div class="line"><button class="btn" aria-pressed="true">Pressed</button><button class="btn" disabled>Disabled</button><button class="btn btn--mini">Mini</button><button class="btn btn--mini" disabled>Mini</button></div>
+                <div class="line"><div class="seg" role="group" aria-label="Pose"><button class="seg__btn" aria-pressed="true">Flat</button><button class="seg__btn" aria-pressed="false">Stacked</button><button class="seg__btn" aria-pressed="false" disabled>Disabled</button></div></div>
+                <div class="line"><button class="mbtn">1</button><button class="mbtn">2</button><button class="mbtn" aria-pressed="true">1 + 2</button></div>
+              </div>
+            </section>
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">On, off, one of a list</h2></div>
+              <div class="mod__body">
+                <div class="cols" role="group" aria-label="Layers"><button class="switch" role="switch" aria-checked="true">Trails</button><button class="switch" role="switch" aria-checked="false">Horizon</button><button class="switch" role="switch" aria-checked="true" disabled>Disabled</button><button class="switch" role="switch" aria-checked="false" disabled>Disabled</button></div>
+                <div class="cols" role="group" aria-label="Colon"><button class="pick" aria-pressed="true">Heartbeat</button><button class="pick" aria-pressed="false">Solid</button><button class="pick" aria-pressed="false" disabled>Disabled</button></div>
+              </div>
+            </section>
+          </div>
+          <div class="half">
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Fields</h2></div>
+              <div class="mod__body">
+                <div class="line"><label class="fld">Page<input class="inp inp--1" value="7000"><span class="fld__u">ms</span></label><label class="fld">Lat<input class="inp" value="51.4779"></label></div>
+                <div class="line"><label class="fld">Zone<select class="inp inp--3"><option>Europe/London</option><option>UTC</option></select></label><label class="fld">Bad<input class="inp inp--1" value="12x" aria-invalid="true"></label></div>
+                <div class="line"><label class="fld fld--fill">Text<input class="inp inp--fill" placeholder="For the date row"></label><label class="fld">Off<input class="inp inp--1" value="1000" disabled></label></div>
+                <textarea class="inp inp--fill" rows="3" aria-label="config.txt"># Precision Clock Mk IV: config.txt
+MODE_ISO8601_STD = enabled</textarea>
+              </div>
+            </section>
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Sliders</h2></div>
+              <div class="mod__body">
+                <div class="slide"><span class="name">Brightness</span><span class="slide__v">49 %</span><input class="range" type="range" value="49" aria-label="Brightness"><span class="legend slide__n">Automatic</span></div>
+                <div class="slide"><span class="name">Gate</span><span class="slide__v" data-state="warn">4.5</span><input class="range" type="range" value="80" aria-label="Gate"></div>
+                <div class="slide"><span class="name">Disabled</span><span class="slide__v">371</span><input class="range" type="range" value="20" aria-label="Disabled" disabled></div>
+              </div>
+            </section>
+          </div>
+          <section class="mod">
+            <div class="mod__head"><h2 class="mod__title"><button class="fold" aria-expanded="true">A module that closes</button></h2><span class="mod__stat">Not set</span></div>
+            <div class="mod__body"><div class="line line--ends"><span class="note">Its head stays.</span><button class="btn">Set</button></div></div>
+          </section>
+          <section class="mod">
+            <div class="mod__head"><h2 class="mod__title"><button class="fold" aria-expanded="false">Closed</button></h2></div>
+          </section>
+          <div class="split">
+            <div class="drawer">
+              <div class="mod__head"><h2 class="mod__title">Monitor</h2><span class="mod__stat">13 lines each second</span></div>
+              <div class="log" tabindex="0"><div class="log__row"><span class="log__t">03:22:08.75</span><span class="log__d">RX</span><span class="log__s">$GPTXT,01,01,02,ANTENNA OK*35</span></div><div class="log__row"><span class="log__t">03:22:08.83</span><span class="log__d" data-state="tx">TX</span><span class="log__s">tc_dump = on</span></div></div>
+            </div>
+            <div class="pop k-pop">
+              <dl class="rows"><div class="row"><dt class="row__k">Port</dt><dd class="row__v">BRIDGE</dd></div><div class="row"><dt class="row__k">Fix age</dt><dd class="row__v">0.2 s</dd></div></dl>
+              <div class="mod__body"><button class="btn btn--primary">Disconnect</button></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+<script>
+const css = (name, el = document.documentElement) => getComputedStyle(el).getPropertyValue(name).trim();
+const make = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content.firstChild; };
+const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const light = (h) => [1, 3, 5].map((i) => lin(parseInt(h.slice(i, i + 2), 16) / 255)).reduce((q, c, i) => q + c * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+
+for (const n of [6, 5, 4, 3, 2, 1]) document.querySelector('#type').append(make(`<div class="k-row"><span class="legend">${css('--fs-' + n)}</span><span style="font:${n > 2 ? 700 : 400} var(--fs-${n})/1.272 var(--mono);color:var(--txt-hi);white-space:nowrap;overflow:hidden">03:28:15.107</span></div>`));
+for (const n of [1, 2, 3, 4, 5, 6, 7]) document.querySelector('#space').append(make(`<div class="k-row"><span class="legend">${css('--sp-' + n)}</span><span class="k-bar" style="width:var(--sp-${n})"></span></div>`));
+
+function paint() {
+  const box = document.querySelector('#colour'); box.replaceChildren();
+  for (const name of ['txt-hi', 'txt', 'txt2', 'txt3', 'led', 'lock', 'acq', 'none'])
+    box.append(make(`<div class="stack"><div class="k-chip" style="background:var(--${name})"></div><span class="name">${name}</span><span class="legend">${['bg', 'panel', 'strip', 'well'].map((s) => contrast(css('--' + name), css('--' + s)).toFixed(1)).join('  ')}</span></div>`));
+  for (const canvas of document.querySelectorAll('[data-draw]')) {
+    const w = canvas.width = canvas.clientWidth * devicePixelRatio, h = canvas.height = canvas.clientHeight * devicePixelRatio, ctx = canvas.getContext('2d');
+    ctx.scale(devicePixelRatio, devicePixelRatio);
+    const W = w / devicePixelRatio, H = h / devicePixelRatio, l = 55, b = 21;
+    ctx.strokeStyle = css('--line', canvas); ctx.fillStyle = css('--txt3', canvas); ctx.font = `${css('--fs-1')} ${css('--mono')}`; ctx.textBaseline = 'middle';
+    for (let i = 0; i < 4; i++) { const y = 13 + i * (H - b - 26) / 3; ctx.beginPath(); ctx.moveTo(l, y + 0.5); ctx.lineTo(W - 13, y + 0.5); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(String(100 - i * 50), l - 8, y); }
+    ctx.strokeStyle = css('--led', canvas); ctx.beginPath();
+    for (let x = l; x < W - 13; x += 2) ctx.lineTo(x, H / 2 - 8 + Math.sin(x / 21) * H / 8 + Math.sin(x / 3) * H / 21); ctx.stroke();
+  }
+}
+for (const b of document.querySelectorAll('[data-set]')) b.addEventListener('click', () => {
+  document.documentElement.dataset.theme = b.dataset.set;
+  for (const other of document.querySelectorAll('[data-set]')) other.setAttribute('aria-pressed', String(other === b));
+  paint();
+});
+for (const b of document.querySelectorAll('[data-go]')) b.addEventListener('click', () => {
+  for (const other of document.querySelectorAll('[data-go]')) other.removeAttribute('aria-current');
+  b.setAttribute('aria-current', 'page'); document.getElementById(b.dataset.go).scrollIntoView();
+});
+addEventListener('resize', paint);
+document.fonts.ready.then(paint);
+</script>
+</body>
+</html>

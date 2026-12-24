@@ -1,0 +1,53 @@
+// The kit's own rules, checked in its files: golden measures, colours that can be read, and one reference page.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+const bare = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+const base = bare(read('css/base.css')), tokens = bare(read('css/pcc-tokens.css')), kit = bare(read('css/pcc-components.css')), page = read('kit.html');
+
+// Each step is the one before it times the golden ratio, in whole pixels. Type takes half steps (its square root),
+// and so do the longer measures: a whole step is too coarse there.
+const PHI = (1 + Math.sqrt(5)) / 2, HALF = Math.sqrt(PHI);
+const steps = (from, by, n) => { const row = [from]; while (row.length < n) row.push(Math.round(row.at(-1) * by)); return row; };
+const space = steps(3, PHI, 7), long = steps(55, PHI, 8).slice(1), type = steps(11, HALF, 6), lines = steps(18, HALF, 5);
+const golden = new Set([...space, ...long, ...long.map((px) => Math.round(px * HALF)), ...type, ...lines]);
+const row = (name) => [...tokens.matchAll(new RegExp(`--${name}-(\\d):\\s*(\\d+)px`, 'g'))].map((m) => +m[2]);
+
+test('the measures step by the golden ratio', () => {
+    assert.deepEqual([space, type], [[3, 5, 8, 13, 21, 34, 55], [11, 14, 18, 23, 29, 37]]);
+    assert.deepEqual([row('sp'), row('fs'), row('lh')], [space, type, lines]);
+    assert.deepEqual([...tokens.matchAll(/([\d.]+)px/g)].map((m) => +m[1]).filter((px) => !golden.has(px)), []);
+});
+
+test('the parts take every measure and every colour from the tokens', () => {
+    const at = /@(?:media|container)[^{]*/g, rules = kit.replace(at, '');
+    assert.deepEqual([...rules.matchAll(/[^;{}]*?([\d.]+)px/g)].filter((m) => m[1] !== '1' && m[1] !== '2').map((m) => m[0].trim()), [], 'only a hairline (1px) and the focus ring (2px)');
+    assert.deepEqual((kit.match(at) || []).flatMap((q) => [...q.matchAll(/([\d.]+)px/g)].map((m) => +m[1])).filter((px) => !golden.has(px)), []);
+    assert.deepEqual(rules.match(/#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/gi) || [], []);
+    assert.deepEqual([...rules.matchAll(/(?:font-size|letter-spacing|line-height|gap|padding|margin)[\w-]*:\s*([^;}]+)/g)].map((m) => m[1]).filter((v) => /\d(?:em|rem|%)|\b[2-9]\d*(?![\w)])/.test(v)), []);
+});
+
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+const light = (h) => { const [r, g, b] = hex(h); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a, b) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+const theme = (name) => Object.fromEntries([...base.match(new RegExp(`\\[data-theme="${name}"\\] \\{([^}]*)\\}`))[1].matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]));
+
+for (const name of ['dark', 'light']) test(`${name}: every text can be read on every surface`, () => {
+    const c = theme(name), surfaces = ['bg', 'panel', 'strip', 'well'], worst = (text) => Math.min(...surfaces.map((s) => contrast(c[text], c[s])));
+    const poor = ['txt-hi', 'txt', 'txt2', 'txt3', 'led', 'lock', 'acq', 'none', 'beta'].filter((text) => !(worst(text) >= 4.5));
+    assert.deepEqual(poor.map((text) => `${text} ${worst(text).toFixed(1)}`), []);
+    // The three tiers of text are a golden step apart, so each one is told from the next.
+    for (const [a, b] of [['txt2', 'txt3'], ['txt', 'txt2']]) assert.ok(Math.abs(worst(a) / worst(b) - PHI) < 0.03, `${a} : ${b} = ${(worst(a) / worst(b)).toFixed(2)}`);
+});
+
+const classes = (css) => new Set([...css.replace(/\{[^{}]*\}/g, ' ').matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
+const used = (html) => new Set([...html.matchAll(/\bclass="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/)).filter(Boolean));
+
+test('the reference page shows every part, and nothing that the kit does not have', () => {
+    const have = classes(kit), shown = used(page), own = classes(bare((page.match(/<style>([\s\S]*?)<\/style>/) || [])[1] || ''));
+    assert.ok(have.size > 40, have.size + ' classes');
+    assert.deepEqual([...have].filter((c) => !shown.has(c)), []);
+    assert.deepEqual([...shown].filter((c) => !have.has(c) && !own.has(c)), []);
+});

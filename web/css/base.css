@@ -1,99 +1,48 @@
-/* base.css — reset, tokens, controls; fonts served LOCALLY (no CDN). From the prototype helmet. */
+/* base.css: the fonts (served from here, no CDN), the colours of the two themes, and the page itself. */
 @font-face{font-family:"B612";src:url("../fonts/B612-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
 @font-face{font-family:"B612";src:url("../fonts/B612-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
 @font-face{font-family:"B612 Mono";src:url("../fonts/B612Mono-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
 @font-face{font-family:"B612 Mono";src:url("../fonts/B612Mono-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
-:root, :root[data-theme="dark"] {
+
+/* A theme can stand on any element. The charts are dark in both themes: their frame carries data-theme="dark".
+   Depth has one meaning. What the clock says is recessed (--inset for its face, --well for readouts and fields),
+   what you operate is raised (--panel, and --strip for a head).
+   The text tiers --txt3, --txt2 and --txt step by 1.618 in contrast: 4.6, 7.4 and 12 to 1 on the surface where they
+   are hardest to read. test/kit.test.mjs holds them to that. */
+:root, [data-theme="dark"] {
+  color-scheme:dark;
   --inset:#040506; --bg:#08090b; --panel:#0e0f13; --strip:#121419; --well:#07080a;
-  --line:#1c1f26; --line2:#2b2f38;
-  --clock-bezel:#2b2f38; /* LED-panel edge — dark in BOTH themes (physical object), never the light --line2 */
-  --txt:#c9cdd5; --txt2:#7f8590; --txt3:#767c86;
+  --line:#1c1f26; --line2:#2b2f38; --line-soft:rgba(43,47,56,.55); --shade:rgba(0,0,0,.55);
+  --txt-hi:#eef1f6; --txt:#cdd1da; --txt2:#9fa5b1; --txt3:#79808a;
   --led:#ff3b2e; --led-dim:#5a1c16; --led-glow:rgba(255,59,46,.55); --led-fill:rgba(255,59,46,.09);
-  --lock:#36c98b; --acq:#f5b53d; --none:#ff6a3d;
-  --beta:#f5b53d; --beta-fill:rgba(245,181,61,.12); /* pre-release marker — the amber, kept distinct from GNSS --acq */
+  --lock:#36c98b; --acq:#f5b53d; --none:#ff6a3d; --beta:#f5b53d; --beta-fill:rgba(245,181,61,.12);
   --gps:#3b9bff; --glo:#ff5247; --gal:#ffa726; --bds:#5fd0ff;
-  --face-led:#ff3b2e; --face-dim:#5a1c16; --face-glow:rgba(255,59,46,.55);
-  --sans:"B612", system-ui, sans-serif;
-  --mono:"B612 Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
-:root[data-theme="light"] {
-  --bg:#e0dfdb; --panel:#f2f1ed; --strip:#e7e5e0; --inset:#0b0c0e; --well:#fbfaf7;
-  --line:#d1cfc8; --line2:#b2b0a8; --clock-bezel:#23262d;
-  --txt:#16181d; --txt2:#575b63; --txt3:#8b8e94;
+[data-theme="light"] {
+  color-scheme:light;
+  --inset:#0b0c0e; --bg:#e0dfdb; --panel:#f2f1ed; --strip:#e7e5e0; --well:#dcdad2;
+  --line:#d1cfc8; --line2:#b2b0a8; --line-soft:rgba(178,176,168,.5); --shade:rgba(22,24,29,.3);
+  --txt-hi:#08090b; --txt:#1b1d22; --txt2:#3c3f47; --txt3:#5c5e64;
   --led:#a81a10; --led-dim:#d8b9b5; --led-glow:rgba(168,26,16,.3); --led-fill:rgba(168,26,16,.07);
-  --lock:#0f8f5c; --acq:#a86f10; --none:#c23a2b;
-  --beta:#a86f10; --beta-fill:rgba(168,111,16,.1);
-  --gps:#0a63c2; --glo:#c22a1f; --gal:#a86400; --bds:#0f7ea8;
+  --lock:#036c44; --acq:#835403; --none:#9f3c04; --beta:#835403; --beta-fill:rgba(131,84,3,.1);
+  --gps:#015cb9; --glo:#b91e15; --gal:#895105; --bds:#006589;
 }
+/* The clock's own face and board: a real object, dark in both themes. */
+:root {
+  --face-led:#ff3b2e; --face-dim:#5a1c16; --face-glow:rgba(255,59,46,.55); --clock-bezel:#2b2f38; --clock-pin:#3e434d; --clock-cap:#14161a;
+}
+
 html, body { margin:0; padding:0; background:var(--bg); overflow:hidden; }
-.nojs { margin:34px; font:14px/1.618 var(--sans); color:var(--txt); }
-* { box-sizing:border-box; }
+*, ::before, ::after { box-sizing:border-box; }
 body { font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased; }
-::selection { background:rgba(255,59,46,.28); }
-:focus-visible { outline:1px solid var(--led); outline-offset:1px; }
-::-webkit-scrollbar { width:10px; height:10px; }
+.nojs { margin:34px; font:14px/1.618 var(--sans); color:var(--txt); }
+::selection { background:var(--led-glow); }
+:focus-visible { outline:2px solid var(--txt-hi); outline-offset:2px; }
+
+::-webkit-scrollbar { width:13px; height:13px; }
 ::-webkit-scrollbar-thumb { background:var(--line2); border:3px solid transparent; background-clip:padding-box; }
-::-webkit-scrollbar-track { background:transparent; }
-::-webkit-scrollbar-corner { background:transparent; }
-input[type="range"] { -webkit-appearance:none; appearance:none; background:transparent; cursor:pointer; height:16px; padding:0; }
-input[type="range"]::-webkit-slider-runnable-track { height:14px; background:
-  linear-gradient(var(--line2),var(--line2)) center / 100% 2px no-repeat,
-  repeating-linear-gradient(90deg, var(--line2) 0 1px, transparent 1px 10px) center / 100% 7px no-repeat; }
-input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:9px; height:14px; margin-top:0; border-radius:0;
-  background:linear-gradient(90deg, var(--led) 0 3px, rgba(0,0,0,.45) 3px 6px, var(--led) 6px 9px); box-shadow:0 0 5px var(--led-glow); }
-input[type="range"]:disabled::-webkit-slider-thumb { background:var(--txt3); box-shadow:none; }
-input[type="datetime-local"]::-webkit-calendar-picker-indicator { filter:invert(.6); }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; }
+
 @keyframes pcc-caret { 0%,100% { opacity:1; } 50% { opacity:0; } }
 @keyframes pcc-in { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
-@keyframes pcc-disclose { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
-/* Accessory tier (Move 5): folded panels hide their body; open bodies fade + 4px rise. */
-.pcc-acc-body[data-open="false"] { display:none !important; }
-.pcc-acc-body[data-open="true"] { animation: pcc-disclose var(--t-disclose) var(--ease-ui) both; }
-.pcc-acc-sum:hover .pcc-acc-title { color:var(--txt); }
-.pcc-acc-sum:hover .pcc-acc-chev { color:var(--txt2); }
-
-/* ---- responsive safety net ---------------------------------------------------------------
-   Rooms declare a min-width for their instrument layouts; below it that forced width caused
-   horizontal overflow. Relax it so content shrinks to fit, and collapse the fixed 2-column
-   card grids (class pcc-cards) to a single column so panes stack instead of cramming. */
-@media (max-width: 1040px) {
-  [data-screen-label] { min-width: 0 !important; }
-  .pcc-cards { grid-template-columns: 1fr !important; grid-auto-rows: auto !important; }
-}
-@media (max-width: 720px) {
-  [data-screen-label] { padding: 10px !important; }
-}
-
-/* ---- phone layout -------------------------------------------------------------------------
-   The 186px side nav eats half a phone. Turn it into a fixed bottom tab bar (icons stacked over
-   short labels), give the content the full width, let the dense header wrap, and pad the bottom
-   so the bar never covers content. */
-@media (max-width: 640px) {
-  nav[data-screen-label="Nav rail"] {
-    position: fixed !important; left: 0; right: 0; bottom: 0; top: auto;
-    width: auto !important; height: 56px; flex-direction: row !important;
-    border-right: 0 !important; border-top: 1px solid var(--line);
-    background: var(--panel); z-index: 150; overflow: visible;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
-  nav[data-screen-label="Nav rail"] > div { display: none !important; } /* ROOMS label · spacer · footer */
-  nav[data-screen-label="Nav rail"] > button {
-    flex: 1 1 0 !important; flex-direction: column !important; gap: 4px !important;
-    justify-content: center !important; align-items: center !important;
-    padding: 7px 2px !important; font-size: 8.5px !important; letter-spacing: .1em !important;
-  }
-  nav[data-screen-label="Nav rail"] > button > span { display: none !important; }   /* left edge bar + right dot */
-  nav[data-screen-label="Nav rail"] > button > svg { width: 17px; height: 17px; }
-
-  main { padding-bottom: 64px !important; }
-
-  /* header: wrap instead of clipping. The dense readout columns are gone (H2 folded them into
-     the status popover), so the status pill + its popover stay reachable on a phone; only drop
-     the theme switch (least-used on mobile) to save a row. */
-  header { height: auto !important; min-height: 52px; flex-wrap: wrap !important; }
-  header > div[style*="border-left"]:last-of-type { display: none !important; }
-
-  /* stack every inline 2-column grid the room layouts build with flex/grid */
-  .pcc-cards { grid-template-columns: 1fr !important; }
-  [data-screen-label] { min-width: 0 !important; }
-}
+@keyframes pcc-disclose { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:none; } }

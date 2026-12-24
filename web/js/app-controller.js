@@ -2,7 +2,7 @@
 // Claude-Design prototype (PCC Web.dc.html), reparented onto the vanilla DcLite
 // runtime. All state, the fold sequence, the 14 renderVals builders, and the 1 Hz
 // tick are unchanged; only 'extends DCLogic' -> 'extends DcLite' and the boot differ.
-import { DcLite } from './dc-lite.js?v=93';
+import { DcLite } from './dc-lite.js?v=94';
 import * as ASTRO from './astro-fw.js?v=90';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=8';

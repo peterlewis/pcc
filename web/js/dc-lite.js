@@ -253,8 +253,8 @@ export function applyAttr(el, attr, v) {
     return;
   }
   if (attr === 'value' && ('value' in el)) { if (el.value !== v) el.value = v == null ? '' : v; return; }
-  if (v == null || v === false) el.removeAttribute(attr);
-  else el.setAttribute(attr, v === true ? '' : String(v));
+  if (v == null || (v === false && !attr.startsWith('aria-'))) el.removeAttribute(attr);      // aria-checked="false" says something
+  else el.setAttribute(attr, v === true && !attr.startsWith('aria-') ? '' : String(v));
 }
 
 function fmt(v) { return v == null || v === false ? '' : String(v); }

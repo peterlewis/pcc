@@ -113,3 +113,9 @@ test('a log that gets one line puts one row in the page', async () => {
     assert.equal(p.els().length, 240);
     assert.equal(p.text().at(-1), 'L240=0 dB');
 });
+
+test('a screen reader hears "off": aria attributes keep the word false', () => {
+    const el = { set: {}, setAttribute(k, v) { this.set[k] = v; }, removeAttribute(k) { delete this.set[k]; } };
+    for (const [value, said] of [[true, 'true'], [false, 'false'], ['mixed', 'mixed'], [null, undefined], [undefined, undefined]]) { applyAttr(el, 'aria-checked', value); assert.equal(el.set['aria-checked'], said); }
+    applyAttr(el, 'title', false); assert.equal(el.set.title, undefined);
+});

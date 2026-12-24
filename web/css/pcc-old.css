@@ -1,0 +1,465 @@
+/* pcc-old.css: the styles of the rooms that have not moved to the kit yet. The old names carry the kit's measures.
+   This file goes when the last room has moved. */
+:root {
+  --fs-display:29px; --fs-heading:29px; --fs-title:23px; --fs-data-lg:23px; --fs-lead:18px; --fs-body:14px; --fs-data:14px;
+  --fs-data-sm:14px; --fs-label:11px; --fs-nano:11px; --fs-micro:11px; --fs-meta:11px; --fs-pico:11px;
+  --ls-label:.09em; --ls-micro:.056em; --lh-body:1.618;
+  --pad-panel-x:13px; --pad-panel-y:13px; --gap-grid:13px;
+  --line-well:var(--line); --r-0:0px; --r-1:3px; --r-2:5px;
+}
+/* Accessory tier (Move 5): folded panels hide their body; open bodies fade + 4px rise. */
+.pcc-acc-body[data-open="false"] { display:none !important; }
+.pcc-acc-body[data-open="true"] { animation: pcc-disclose var(--t-disclose) var(--ease-ui) both; }
+.pcc-acc-sum:hover .pcc-acc-title { color:var(--txt); }
+.pcc-acc-sum:hover .pcc-acc-chev { color:var(--txt2); }
+
+/* ============================================================================
+   THE RACK — Law 1
+   ========================================================================== */
+.rack {
+  display: grid;
+  /* minmax(0,1fr) not 1fr: a bare 1fr track has an AUTO minimum, so a long value (a port path,
+     an IANA zone) widens its own cell and the six stop being equal. The rack's whole promise is
+     that cell 4 is always in the same place. */
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  position: relative;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-0);
+}
+.rack__cell {
+  padding: 8px 12px 9px;
+  border-right: 1px solid var(--line-soft);
+  min-width: 0;                       /* let long values ellipsis instead of blowing the grid */
+}
+.rack__cell:last-child { border-right: 0; }
+
+.rack__k {                             /* what this cell is accountable for */
+  font-family: var(--mono); font-size: var(--fs-nano);
+  letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--txt3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rack__v {                             /* the number. The ONLY place mono 700 at this size appears */
+  font-family: var(--mono); font-size: var(--fs-data-lg); font-weight: 700;
+  color: var(--txt-hi); line-height: 1.15; margin-top: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: color var(--t-tick);
+}
+.rack__v--word { font-size: var(--fs-data); }   /* a word, not a numeral (MODES, IO91wm) */
+.rack__u {                             /* unit rides the value, never its own cell */
+  font-size: var(--fs-nano); font-weight: 400; color: var(--txt3); margin-left: 3px;
+}
+.rack__s {                             /* provenance / qualifier — the sub-line */
+  font-family: var(--mono); font-size: var(--fs-nano); color: var(--txt3);
+  margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Cell state is COLOUR ONLY — never movement, never a second border (hairline economy).
+   absent is the honest one: an em-dash and the reason, never a fabricated zero.
+*/
+.rack__cell[data-state="live"]   .rack__v { color: var(--txt-hi); }
+.rack__cell[data-state="sim"]    .rack__v { color: var(--acq); }
+.rack__cell[data-state="stale"]  .rack__v { color: var(--txt2); }
+.rack__cell[data-state="absent"] .rack__v { color: var(--txt3); }
+.rack__cell[data-state="alert"]  .rack__v { color: var(--none); }
+/* ---- FRESHNESS (direction D's graft) --------------------------------------
+   A rack answers "what is true right now?". That claim expires. When a connected
+   clock stops sending, every value stays on screen looking exactly as confident
+   as it did a second ago — which is the one thing an instrument must not do.
+   So the rack carries its own age, and the whole rack reports it at once: these
+   values come from one stream, so one statement is the honest unit, not six.
+       live  — a line arrived within the last few seconds
+       stale — nothing for a while; values are last-known, not current
+       dead  — the link is gone; what you are reading is history
+   Colour only, per the motion budget: nothing moves, nothing flashes.
+   ORDER MATTERS: these selectors carry the SAME specificity as the per-cell
+   data-state rules above, so they must come AFTER them to win. A stale rack
+   dims even the cells that individually still believe they are live. */
+.rack__age {
+  font-family: var(--mono); font-size: var(--fs-nano); letter-spacing: var(--ls-micro);
+  text-transform: uppercase; color: var(--txt3);
+  transition: color var(--t-tick);
+}
+.rack[data-fresh="stale"] .rack__v { color: var(--txt2); }
+.rack[data-fresh="stale"] .rack__age { color: var(--acq); }
+.rack[data-fresh="dead"]  .rack__v { color: var(--txt3); }
+.rack[data-fresh="dead"]  .rack__age { color: var(--none); }
+
+
+
+/* The colon divider between cells 3 and 4 was removed 2026-07-22 at the user's call —
+   it read as an ornament on the bar rather than as structure. The rack's promise is the
+   six fixed positions, and that stands without it. */
+
+/* ============================================================================
+   THE MODULE — Law 2. Chassis of fixed anatomy: engraved strip, working field,
+   silkscreen legend. Replaces ~60 hand-typed <section style="background:...">.
+   ========================================================================== */
+.mod {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-0);
+}
+.mod__strip {                          /* depth 3 — engraved header */
+  display: flex; align-items: center; gap: 12px;
+  background: var(--strip); border-bottom: 1px solid var(--line);
+  padding: 7px var(--pad-panel-x);
+  font-family: var(--mono); font-size: var(--fs-label);
+  letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--txt2);
+}
+.mod__stat { margin-left: auto; font-size: var(--fs-nano); color: var(--txt3); }
+.mod__stat[data-state="live"]  { color: var(--lock); }
+.mod__stat[data-state="sim"]   { color: var(--acq); }
+.mod__stat[data-state="alert"] { color: var(--none); }
+.mod__stat--case { text-transform: none; }   /* a stat that names something in its own case (pccd) */
+.mod__field { padding: var(--pad-panel-y) var(--pad-panel-x); }
+/* The working field's usual shape: groups stacked down the panel with room between them.
+   Retyped 11x as `display:flex;flex-direction:column;gap:14px` — same decision, given a name. */
+.mod__field--col { display: flex; flex-direction: column; gap: 16px; }
+.mod__legend {                         /* silkscreen. Two lines MAX — enforced in build */
+  border-top: 1px solid var(--line-soft);
+  padding: 8px var(--pad-panel-x);
+  font-family: var(--mono); font-size: var(--fs-meta);
+  letter-spacing: var(--ls-micro); text-transform: uppercase;
+  color: var(--txt3); line-height: 1.5;
+}
+
+/* ---- the well: depth 0. Device-produced, not editable. --------------------- */
+.well {
+  background: var(--well);
+  border: 1px solid var(--line-well);
+  border-radius: var(--r-0);
+  padding: 9px 12px;
+}
+.kv { display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+  padding: 4px 0; font-family: var(--mono); font-size: var(--fs-data-sm); }
+.kv + .kv { border-top: 1px solid var(--line-soft); }
+.kv__k { color: var(--txt3); letter-spacing: var(--ls-micro); text-transform: uppercase;
+  font-size: var(--fs-nano); }
+.kv__v { color: var(--txt-hi); white-space: nowrap; }
+.kv__v[data-state="absent"] { color: var(--txt3); }
+.kv__v[data-state="ready"]  { color: var(--lock); }    /* this transport can be used right now */
+.kv__v[data-state="warn"]   { color: var(--acq); }     /* usable, but something must change first */
+.kv__v[data-state="live"]   { color: var(--led); }     /* this transport is the one currently carrying the clock */
+
+/* ---- the control face: depth 2. You operate these. ------------------------- */
+.ctl { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ctl + .ctl { margin-top: 12px; }
+.ctl__k { font-family: var(--mono); font-size: var(--fs-nano); letter-spacing: var(--ls-label);
+  text-transform: uppercase; color: var(--txt3); margin-right: 2px; }
+
+/* Segmented control. aria-pressed carries the state, so the controller stops
+   computing style strings (ssPoseFlat, ssThemeDark, subStyle_*) and pushing them
+   into markup — less JS, and it announces correctly to a screen reader. */
+.seg { display: flex; border: 1px solid var(--line); border-radius: var(--r-0); }
+.seg__btn {
+  font-family: var(--mono); font-size: var(--fs-nano); letter-spacing: .1em;
+  text-transform: uppercase; color: var(--txt3);
+  background: transparent; border: 0; padding: 5px 11px; cursor: pointer;
+  transition: color var(--t-ui), background var(--t-ui);
+}
+.seg__btn + .seg__btn { border-left: 1px solid var(--line); }
+.seg__btn:hover { color: var(--txt2); }
+.seg__btn[aria-pressed="true"] { color: var(--led); background: var(--led-fill); }
+.seg__btn:focus-visible { outline: 1px solid var(--led); outline-offset: -1px; }
+
+.btn {
+  font-family: var(--mono); font-size: var(--fs-nano); letter-spacing: .12em;
+  text-transform: uppercase; color: var(--txt2);
+  background: transparent; border: 1px solid var(--line2); border-radius: var(--r-1);
+  padding: 6px 11px; cursor: pointer;
+  transition: color var(--t-ui), border-color var(--t-ui);
+}
+.btn:hover { color: var(--txt); border-color: var(--txt3); }
+.btn:focus-visible { outline: 1px solid var(--led); outline-offset: 1px; }
+.btn--primary { color: var(--led); border-color: var(--led); }
+.btn--primary:hover { color: var(--led); border-color: var(--led); background: var(--led-fill); }
+.btn[disabled] { color: var(--txt3); border-color: var(--line); cursor: not-allowed; }
+/* A standalone toggle — a .btn that latches. .seg__btn covers the grouped case, but a lone
+   on/off control had no component and was being hand-built out of inline borders. */
+.btn[aria-pressed="true"] { color: var(--led); border-color: var(--led); background: var(--led-fill); }
+
+/* The digit ladder was removed with the PRECISION module 2026-07-22 — it had no other
+   mount point, and an unused component is the same rot as an unused inline style. The
+   idea (discrete lit/dark cells per sub-second place, not a continuous ramp) is recorded
+   here in case the sim-demo controls are ever rehomed. */
+
+/* ---- figure caption: how an instrument explains itself. --------------------
+   A caption states provenance, not instruction. It is the ONLY sanctioned place
+   for an explanation that sits next to data, and it replaces the floating
+   right-hand tutorial column that made FACE read as documentation. */
+.cap {
+  font-family: var(--mono); font-size: var(--fs-micro);
+  letter-spacing: var(--ls-micro); text-transform: uppercase;
+  color: var(--txt3); line-height: 1.55; margin-top: 9px;
+}
+
+/* ---- the one prose class. Sans is legal HERE and nowhere else. ------------- */
+.lead {
+  font-family: var(--sans); font-size: var(--fs-body); line-height: var(--lh-body);
+  color: var(--txt2); max-width: 68ch;
+}
+
+/* ---- the structural primitives --------------------------------------------
+   The layout shapes the app had already retyped: .row 37x, .panelhead 34x,
+   .cbtn 34x + 13x, .spacer 17x, .row--lg 15x. Same rule as the type primitives —
+   these are not new decisions, they are existing ones given a name so the next
+   feature inherits them instead of guessing. (.mod and .seg already existed and
+   absorb 36x and 13x more.) */
+.row {
+  display: flex; justify-content: space-between; gap: 16px;
+  padding: 5px 12px; border-bottom: 1px solid var(--line);
+}
+.row--lg { padding: 6px 12px; }
+.panelhead {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: var(--pad-panel-y) var(--pad-panel-x) 0;
+}
+/* A tick-box control: the checkbox span carries the state, the label is the hit area. */
+.cbtn {
+  display: flex; align-items: center; gap: 8px;
+  background: transparent; border: 0; padding: 2px 0; cursor: pointer;
+  font-family: var(--sans); font-size: var(--fs-data-sm); color: var(--txt);
+}
+.cbtn--tight { gap: 7px; padding: 0; }
+.cbtn[disabled] { opacity: .4; cursor: not-allowed; }
+.spacer { flex: 1; }
+
+/* ---- the type primitives --------------------------------------------------
+   Not new design — these are the four strings the app already retyped hundreds of
+   times, given names. Counted before extraction: .lbl 79x, .sub 72x, .val 50x,
+   .lbl--nano 29x. A label is what a thing is; a value is what it reads; a sub is
+   the quiet half of a pair. Everything else stays inline, deliberately. */
+.lbl {
+  font-family: var(--mono); font-size: var(--fs-label);
+  letter-spacing: var(--ls-label); color: var(--txt2);
+}
+.lbl--nano {
+  font-size: var(--fs-nano); letter-spacing: .1em; color: var(--txt3);
+}
+.lbl--micro {
+  font-size: var(--fs-micro); letter-spacing: var(--ls-micro); color: var(--txt3);
+}
+.val {
+  font-family: var(--mono); font-size: var(--fs-data-sm); color: var(--txt);
+}
+.val--r { text-align: right; }
+.sub { font-size: var(--fs-data-sm); color: var(--txt2); }
+
+/* ---- second-pass primitives -----------------------------------------------
+   The remaining repeats worth a name (9x down to 5x). Deliberately stopping here:
+   431 of the surviving inline styles occur exactly ONCE, which is what inline is
+   for. A component layer earns its keep by absorbing repetition, not by existing —
+   naming a one-off is just moving it somewhere harder to read. */
+.meta { font-family: var(--mono); font-size: var(--fs-nano); color: var(--txt3); }
+.meta--wide { font-size: var(--fs-meta); letter-spacing: .06em; }
+.between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.col { display: flex; flex-direction: column; gap: 7px; }
+.mod--col { display: flex; flex-direction: column; }
+.row--plain { border-bottom: 0; }        /* a .row that is the last of its group */
+.lbl--stack { margin-bottom: 4px; }      /* label sitting above its value, not beside it */
+.badge {                                  /* BETA / COMING SOON — a status marker, not a control.
+                                             fs-meta, not fs-pico: a badge is a word to be read;
+                                             pico is for unit ticks that annotate, not inform */
+  font-family: var(--mono); font-size: var(--fs-meta); font-weight: 700; letter-spacing: .16em;
+  color: var(--beta); background: var(--beta-fill); border: 1px solid var(--beta);
+  border-radius: var(--r-1); padding: 3px 5px; line-height: 1;
+}
+
+/* ---- the field ------------------------------------------------------------
+   A control at depth 2 whose SURFACE is a well: you type into a recess. Counted
+   before extraction: the same seven declarations retyped 34x in index.html,
+   varying only by width — so width stays inline and the rest becomes this. */
+.inp {
+  font-family: var(--mono); font-size: var(--fs-data-sm);
+  background: var(--well); border: 1px solid var(--line-well); border-radius: var(--r-1);
+  color: var(--txt); padding: 5px 8px; min-width: 0;
+}
+.inp:focus-visible { outline: 1px solid var(--led); outline-offset: -1px; }
+.inp[disabled] { color: var(--txt3); cursor: not-allowed; }
+
+/* ---- a chart is a readout --------------------------------------------------
+   Law 2 puts every plot at depth 0, so the well IS the chart's bezel and its
+   padding drops to the hairline. Used by the DAC-curve editor and the gamma
+   sparkline beside its slider; the canvas carries its own size. */
+.well--chart { padding: 4px; }
+.well--chart > canvas { display: block; }
+
+/* ---- BRIGHTNESS · the ADC->DAC curve editor --------------------------------
+   One module at two depths, which is Law 2's enforcing rule made literal: the
+   plot is the device's law (a well), the points rail beside it is control (the
+   panel face). Dragging edits the points ON the readout — the same hybrid the
+   macOS pane has, and the only place a well accepts a gesture. */
+.dacwrap { display: flex; gap: 16px; flex-wrap: wrap; }
+.dacwrap__plot { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 8px; }
+.dacwrap__rail { width: 236px; display: flex; flex-direction: column; gap: 16px; }
+.dacpts__row {
+  display: grid; grid-template-columns: 24px 1fr 1fr 52px; gap: 8px; align-items: center;
+  padding: 2px 0; font-family: var(--mono); font-size: var(--fs-data-sm); color: var(--txt);
+}
+.dacpts__row--head {
+  font-size: var(--fs-meta); letter-spacing: .1em; color: var(--txt3);
+  padding-bottom: 3px; border-bottom: 1px solid var(--line-soft);
+}
+.dacpts__n { color: var(--txt3); }
+.btn--mini { padding: 3px 5px; letter-spacing: .06em; }   /* a row action, sized to its row */
+
+/* A slider and the readout it feeds, side by side. */
+.slidrow { display: flex; align-items: center; gap: 12px; }
+.slidrow > input[type="range"] { flex: 1; min-width: 0; }
+
+/* ---- the shared work surface ---------------------------------------------- */
+.grid12 { display: grid; grid-template-columns: repeat(12, 1fr); gap: var(--gap-grid); }
+.span-4  { grid-column: span 4; }
+.span-6  { grid-column: span 6; }
+.span-8  { grid-column: span 8; }
+.span-12 { grid-column: span 12; }
+
+/* SKY's plot | rail split is declared minmax(430px,1.5fr) minmax(300px,1fr) with a 14px gap —
+   744px of TRACK MINIMA before the room's own padding. Below roughly 960px of viewport the grid
+   cannot honour them and the rail overhangs the room, scrolling the work surface sideways.
+   base.css's [data-screen-label]{min-width:0} net does not help: the overflow comes from the
+   track minima, not from a min-width on the container. Collapse to one column — the plot takes
+   the width and the rail stacks beneath it. */
+@media (max-width: 1000px) {
+  [data-screen-label="Satellites"] { grid-template-columns: minmax(0, 1fr) !important; }
+}
+
+@media (max-width: 1180px) {
+  .rack { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rack__cell:nth-child(3) { border-right: 0; }
+  .rack__cell:nth-child(-n+3) { border-bottom: 1px solid var(--line-soft); }
+  .span-4, .span-6, .span-8 { grid-column: span 12; }
+}
+@media (max-width: 620px) {
+  .rack { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rack__cell:nth-child(2n) { border-right: 0; }
+  .rack__cell:nth-child(-n+4) { border-bottom: 1px solid var(--line-soft); }
+}
+
+/* The one place the hosted app must hand the user a different address: a non-Chromium browser on
+   https cannot reach the loopback bridge at all (no localhost carve-out), so the app points at the
+   copy pccd serves itself. Two rules, not four inline styles — the gate's whole point. */
+/* ---- band: a full-width notice under the header (the review banner's shape, as a component) -------
+   .band--local is the hosted page's hand-off to the local app served by pccd: the one notice whose job
+   is to send you somewhere else, so it is green (ready), not amber (warning). */
+.band { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 7px 16px;
+  background: var(--strip); border-bottom: 1px solid var(--line2); }
+.band--local { border-color: var(--lock); }
+.band--warn { border-color: var(--acq); }   /* something the clock needs from you: amber */
+.band--warn .band__dot { background: var(--acq); box-shadow: 0 0 8px var(--acq); }
+.band__dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--lock); box-shadow: 0 0 8px var(--lock); }
+.band__title { font-family: var(--mono); font-size: var(--fs-label); font-weight: 700; letter-spacing: .1em; color: var(--txt); white-space: nowrap; }
+.band__msg { font-family: var(--mono); font-size: var(--fs-meta); letter-spacing: .06em; color: var(--txt2); line-height: 1.5; max-width: 760px; }
+.band__acts { display: flex; flex: none; gap: 8px; margin-left: auto; }   /* the answers stay on one line */
+.band .btn { text-decoration: none; }
+.btn--go { color: var(--lock); border-color: var(--lock); }
+.btn--go:hover { color: var(--lock); border-color: var(--lock); background: var(--led-fill); }
+
+.brg-blocked { margin: 2px 12px 8px; }
+.brg-blocked__a { display: inline-block; margin-top: 8px; font-family: var(--mono); font-size: var(--fs-data-sm); color: var(--led); }
+
+/* ---- REC lamp: who keeps the clock's record right now (the header). Opens the RECORDER panel. --------
+   Red and lit while a recorder writes (pccd's or this browser's); a dark dot when nothing records. */
+.reclamp { display: flex; align-items: center; gap: 8px; padding: 0 14px; background: transparent;
+  border: 0; border-left: 1px solid var(--line-soft); cursor: pointer; white-space: nowrap;
+  font-family: var(--mono); font-size: var(--fs-nano); letter-spacing: .14em; color: var(--txt3);
+  transition: color var(--t-ui), background var(--t-ui); }
+.reclamp:hover { color: var(--txt); background: var(--strip); }
+.reclamp:focus-visible { outline: 1px solid var(--led); outline-offset: -1px; }
+.reclamp__dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--line2); }
+.reclamp[data-state="live"] { color: var(--txt2); }
+.reclamp[data-state="live"] .reclamp__dot { background: var(--led); box-shadow: 0 0 7px var(--led); }
+/* A button that erases: the none (orange) accent, as the old CLEAR LOG wore it inline. */
+.btn--danger { color: var(--none); border-color: var(--none); }
+.btn--danger:hover { color: var(--none); border-color: var(--none); background: var(--led-fill); }
+
+/* ---- the change list -------------------------------------------------------
+   What a button is about to change, before it does: the key, its value now, the
+   new one, and a note. DEVICE > CONFIG uses it for SEND and SAVE, and for the
+   choices made on the clock's own menu. */
+.chg { max-height: 236px; overflow: auto; margin-top: 4px; }
+.chg__row { display: grid; grid-template-columns: minmax(130px, 190px) 1fr auto; gap: 12px; align-items: baseline;
+  padding: 3px 0; font-family: var(--mono); font-size: var(--fs-data-sm); }
+.chg__row + .chg__row { border-top: 1px solid var(--line-soft); }
+.chg__k { color: var(--txt2); overflow-wrap: anywhere; }
+.chg__v { color: var(--txt-hi); overflow-wrap: anywhere; }
+.chg__was { color: var(--txt3); }
+.chg__n { font-size: var(--fs-nano); letter-spacing: var(--ls-micro); color: var(--txt3); }
+.chg__n[data-state="live"] { color: var(--lock); }
+.chg__acts { margin-top: 8px; }
+.cfgtext { width: 100%; height: 320px; resize: vertical; padding: 10px; line-height: 1.55; white-space: pre; overflow: auto; }
+
+/* ---- On-device MENU button strip (FACE room) ------------------------------------------------
+   Stand-ins for the two physical Mk IV switches now that the board furniture is hidden. Tactile
+   dark caps with a firm, LED-tinted press; each drives the real firmware menu via the chord
+   protocol (tap = step, hold single = repeat, hold 1+2 = open/select). Big numeral, small label. */
+.pcc-mbtn {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: var(--fs-data); font-weight: 600; line-height: 1.05;
+  color: var(--txt); background: #14161a; border: 1px solid var(--line2); border-radius: var(--r-1);
+  min-width: 80px; padding: 5px 10px 6px; cursor: pointer;
+  user-select: none; -webkit-user-select: none; touch-action: none;   /* pointer events own the gesture */
+  box-shadow: 0 1px 0 rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.03);
+  transition: background var(--t-ui), border-color var(--t-ui), transform 60ms, box-shadow 60ms;
+}
+.pcc-mbtn:hover { border-color: #3a3f4a; background: #171a1f; }
+.pcc-mbtn:active {
+  background: #1f0d0a; border-color: var(--none); color: #ffd9cc; transform: translateY(1px);
+  box-shadow: inset 0 2px 5px rgba(0,0,0,.6), 0 0 12px -4px var(--none);
+}
+.pcc-mbtn:focus-visible { outline: 2px solid var(--none); outline-offset: 2px; }
+.pcc-mbtn--chord { border-color: #39323f; background: #16151b; }   /* same width as the others (base min-width) */
+.pcc-mbtn--chord:hover { border-color: #4a4052; background: #191820; }
+@media (prefers-reduced-motion: reduce) { .pcc-mbtn { transition: none; } .pcc-mbtn:active { transform: none; } }
+
+/* ---- responsive safety net ---------------------------------------------------------------
+   Rooms declare a min-width for their instrument layouts; below it that forced width caused
+   horizontal overflow. Relax it so content shrinks to fit, and collapse the fixed 2-column
+   card grids (class pcc-cards) to a single column so panes stack instead of cramming. */
+@media (max-width: 1040px) {
+  [data-screen-label] { min-width: 0 !important; }
+  .pcc-cards { grid-template-columns: 1fr !important; grid-auto-rows: auto !important; }
+}
+@media (max-width: 720px) {
+  [data-screen-label] { padding: 10px !important; }
+}
+
+/* ---- phone layout -------------------------------------------------------------------------
+   The 186px side nav eats half a phone. Turn it into a fixed bottom tab bar (icons stacked over
+   short labels), give the content the full width, let the dense header wrap, and pad the bottom
+   so the bar never covers content. */
+@media (max-width: 640px) {
+  nav[data-screen-label="Nav rail"] {
+    position: fixed !important; left: 0; right: 0; bottom: 0; top: auto;
+    width: auto !important; height: 56px; flex-direction: row !important;
+    border-right: 0 !important; border-top: 1px solid var(--line);
+    background: var(--panel); z-index: 150; overflow: visible;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  nav[data-screen-label="Nav rail"] > div { display: none !important; } /* ROOMS label · spacer · footer */
+  nav[data-screen-label="Nav rail"] > button {
+    flex: 1 1 0 !important; flex-direction: column !important; gap: 4px !important;
+    justify-content: center !important; align-items: center !important;
+    padding: 7px 2px !important; font-size: 8.5px !important; letter-spacing: .1em !important;
+  }
+  nav[data-screen-label="Nav rail"] > button > span { display: none !important; }   /* left edge bar + right dot */
+  nav[data-screen-label="Nav rail"] > button > svg { width: 17px; height: 17px; }
+
+  main { padding-bottom: 64px !important; }
+
+  /* header: wrap instead of clipping. The dense readout columns are gone (H2 folded them into
+     the status popover), so the status pill + its popover stay reachable on a phone; only drop
+     the theme switch (least-used on mobile) to save a row. */
+  header { height: auto !important; min-height: 52px; flex-wrap: wrap !important; }
+  header > div[style*="border-left"]:last-of-type { display: none !important; }
+
+  /* stack every inline 2-column grid the room layouts build with flex/grid */
+  .pcc-cards { grid-template-columns: 1fr !important; }
+  [data-screen-label] { min-width: 0 !important; }
+}
+
+input[type="range"]:not(.range) { -webkit-appearance:none; appearance:none; background:transparent; cursor:pointer; height:16px; padding:0; }
+input[type="range"]:not(.range)::-webkit-slider-runnable-track { height:14px; background:linear-gradient(var(--line2),var(--line2)) center / 100% 2px no-repeat, repeating-linear-gradient(90deg, var(--line2) 0 1px, transparent 1px 10px) center / 100% 7px no-repeat; }
+input[type="range"]:not(.range)::-webkit-slider-thumb { -webkit-appearance:none; width:9px; height:14px; border-radius:0; background:linear-gradient(90deg, var(--led) 0 3px, rgba(0,0,0,.45) 3px 6px, var(--led) 6px 9px); }
+input[type="range"]:not(.range):disabled::-webkit-slider-thumb { background:var(--txt3); }

@@ -79,7 +79,7 @@ const result = await esbuild.build({
 });
 const bundle = result.outputFiles[0].text;
 
-// 2. Assemble index.html: inline base.css (fix ../fonts -> fonts) + inline the bundle.
+// 2. Assemble index.html: inline the style sheets and the bundle.
 //    IMPORTANT: pass a REPLACEMENT FUNCTION (not a string) to every .replace() that injects
 //    inlined content. A string replacement interprets `$&`, `$$`, `` $` ``, `$'`, `$n` — and the
 //    minified bundle DOES contain sequences like `$&&` (a var named `$` next to `&&`), so a string
@@ -159,17 +159,9 @@ let html = readFileSync(resolve(web, 'index.html'), 'utf8');
   }
   console.log('[gate] drift gate OK' + (slack.length ? ' — ratchets can tighten:\n' + slack.join('\n') : ''));
 }
-const css = readFileSync(resolve(web, 'css/base.css'), 'utf8').replace(/\.\.\/fonts\//g, 'fonts/');
-html = html.replace(/<link rel="stylesheet" href="css\/base\.css(?:\?v=\d+)?">/, () => `<style>\n${css}\n</style>`);
-// pcc-tokens.css (design-return tokens) — inline it too, AFTER base.css so its :root additions win.
-const tokens = readFileSync(resolve(web, 'css/pcc-tokens.css'), 'utf8');
-html = html.replace(/<link rel="stylesheet" href="css\/pcc-tokens\.css(?:\?v=\d+)?">/, () => `<style>\n${tokens}\n</style>`);
-if (/href="css\/pcc-tokens\.css/.test(html)) throw new Error('pcc-tokens.css link not inlined');
-// pcc-components.css (the compositional layer: the rack + the depth law) — LAST, so its
-// component classes can lean on every token above them.
-const comps = readFileSync(resolve(web, 'css/pcc-components.css'), 'utf8');
-html = html.replace(/<link rel="stylesheet" href="css\/pcc-components\.css(?:\?v=\d+)?">/, () => `<style>\n${comps}\n</style>`);
-if (/href="css\/pcc-components\.css/.test(html)) throw new Error('pcc-components.css link not inlined');
+// The style sheets, in the page's order. The fonts are beside index.html in docs/.
+html = html.replace(/<link rel="stylesheet" href="(css\/[\w-]+\.css)(?:\?v=\d+)?">/g, (_, file) => `<style>\n${readFileSync(resolve(web, file), 'utf8').replace(/\.\.\/fonts\//g, 'fonts/')}\n</style>`);
+if (/<link rel="stylesheet"/.test(html)) throw new Error('a style sheet of index.html is not inlined');
 const scriptRe = /<script type="module" src="js\/app-controller\.js(?:\?v=\d+)?"><\/script>/;
 if (!scriptRe.test(html)) throw new Error('module <script> tag not found in index.html');
 // Defence in depth: neutralise any literal `</script` in the bundle BEFORE inlining — inside a JS
