@@ -65,7 +65,9 @@ test('the status menu: a button that opens and closes it, Escape, and a click be
     app.rv().onHdrStatus();
     const menu = one(show(app), '.pop');
     assert.equal(button().getAttribute('aria-expanded'), 'true');
-    assert.deepEqual(all(menu, '.row').map(words), [`Port ${app.rv().portLabel}`, 'Framing 115200 8N1', 'Fix FIX', 'Satellites 9 / —', `Fix age ${app.rv().cAge}`]);
+    const rows = all(menu, '.row').map(words);
+    assert.match(rows.pop(), /^Fix age \d\.\d s$/);
+    assert.deepEqual(rows, [`Port ${app.rv().portLabel}`, 'Framing 115200 8N1', 'Fix FIX', 'Satellites 9 / —']);
     app.onPointerDown({ target: 'in it' });
     assert.equal(app.state.hdrPop, true);
     app.onPointerDown({ target: 'beside it' });

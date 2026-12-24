@@ -6,9 +6,9 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=15';
+import factory from '../emu/clock-fw.mjs?v=16';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
-import { Pulses, cycles } from './crystals.js?v=1';
+import { Pulses, cycles, temperature } from './crystals.js?v=1';
 import { createSatTracker } from './sat-tracker.js?v=5';
 import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=3';
 import { ownZone } from './zones.js?v=1';
@@ -94,6 +94,10 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     digitFade: w('emu_digit_fade','number',['number']),   // holdover-fade per-digit intensity 0..255
     uUsFade: w('emu_holdover_u_us','number',[]),          // live 3σ TIE bound U(τ) in µs (what digits fade by)
     forceHoldover: w('emu_force_holdover','void',['number']),   // pin the holdover age (s) → recompute fade
+    // What a connected clock reports of itself (see tell()).
+    toldState: w('emu_told_state', 'void', ['number']), toldTemp: w('emu_told_temp', 'void', ['number']),
+    toldHse: w('emu_told_hse', 'void', Array(6).fill('number')), toldLse: w('emu_told_lse', 'void', Array(7).fill('number')),
+    toldCrystal: w('emu_told_crystal', 'void', Array(3).fill('number')), toldAdev: w('emu_told_adev', 'void', Array(3).fill('number')),
   };
 
   const state = { lat, lon, signal: true, vbus: true, adc: 2600, geo: 'default',
@@ -260,7 +264,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // A pulse of the receiver, with the firmware's report of it.
   function pulse() {
     const flags = E.flags();
-    E.setDwt(cycles(gps.t)); E.pps(); drain();
+    E.toldTemp(Math.round(temperature(gps.t))); E.setDwt(cycles(gps.t)); E.pps(); drain();
     send(pulses.report(gps.t, flags));
   }
   function send(line) { if (line) sent.push([gps.t, line.trim()]); }
@@ -287,6 +291,26 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     return Promise.resolve(null);
   }
 
+  // What a connected clock has reported of itself: { temp, tc, adev }, as realdev.js reads it from $PMTXTS, tc_dump and
+  // adev_dump. The firmware's own steps go on from its numbers. An Allan value belongs to a pulse: told again with each one.
+  let told = {};
+  function tell() {
+    const { temp, tc, adev } = told, { hse: H, lse: L, die, t0, state: letter, offset, wander } = tc || {};
+    if (temp != null) E.toldTemp(temp);
+    E.toldHse(H && H.valid ? 1 : 0, ...(H ? [H.b, H.c, H.tmin, H.tmax, H.n] : [0, 0, 0, 0, 0]));
+    E.toldLse(L && L.valid ? 1 : 0, ...(L ? [L.a, L.b, L.c] : [0, 0, 0]), ...(die || [-40, 125]), t0 ?? 40);
+    E.toldCrystal(offset ?? NaN, ...(wander ? [wander.level, wander.windows] : [0, 0]));
+    E.toldState((letter || '-').charCodeAt(0));
+    if (adev) adev.sigmas.forEach((s, k) => E.toldAdev(adev.sigmas.length, k, s));
+  }
+  // A row that needs what the clock has not reported gets a dash. The time to the first fix is never reported.
+  function unsaid(row) {
+    const mode = E.mode();
+    if (mode === E.modeId('MODE_TTFF')) return true;
+    if (mode !== E.modeId('MODE_TEMPCOMP')) return false;
+    return /^tC/.test(row) ? told.temp == null || E.sincePps() > 10 : /^n/.test(row) && !(told.tc && told.tc.hse);
+  }
+
   // Decode the firmware's latched segment buffers into a device frame for the faces.
   function frame() {
     const big = [E.bufb(0)>>2, E.bufb(1)>>2, E.bufb(2)>>2, E.bufb(3)>>2, E.bufb(4)>>2, E.bufcLo(0)].map(decode);
@@ -303,6 +327,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // A row ends with a line feed or with a command byte (0x92: show it now). What follows is an older row. The
     // date board has ten digits, and a point takes none.
     for (let i=1, cells=0;i<31;i++){ const c=M.HEAPU8[p+i]; if(c===0x0a||c===0||c>=0x80||(c!==0x2e&&++cells>10)) break; dateRow += (c>=32&&c<127)?String.fromCharCode(c):' '; }
+    if (state.live && unsaid(dateRow)) dateRow = dateRow.match(/^\w+/)[0] + ' ----';
     // The colons run through their table once for each pulse and stop at its end, which is dark in every mode but
     // solid. Before the first pulse they are dark too (-1).
     const colonStep = E.colonStep();
@@ -332,10 +357,10 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
         for (let n = Math.min(Math.floor(due - gps.time), 60e3); n > 0; n--) if (!gps.tick()) { E.tick(); drain(); }
       }
       dtMs = Math.min(dtMs, 250);
-      // The time-lapse of a simulation without GPS. The digits go out at 500, 5000 and 50000 µs, a decade apart, so
-      // the age grows by a decade in 7 s. Without the time-lapse the firmware counts the seconds itself (emu_poll).
+      // The time-lapse of a simulation without GPS. The digits go out at 500, 5000 and 50000 µs, so the age grows by a
+      // decade in 7 s, and faster while nothing is to be seen. In real time the firmware counts the seconds (emu_poll).
       if (state.holdoverFade && state.lapse && !state.signal && !state.live) {
-        state.fadeAge = Math.min(3000, Math.max(state.fadeAge, 1.2) * Math.exp(0.33 * dtMs / 1000));
+        state.fadeAge = Math.min(1e6, Math.max(state.fadeAge, 1.2) * Math.exp((E.uUsFade() < 200 ? 3 : 0.33) * dtMs / 1000));
         E.forceHoldover(Math.round(state.fadeAge));
       } else state.fadeAge = 0;
       E.poll();
@@ -346,9 +371,10 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // --- LIVE (real hardware) — feed the connected Mk IV's own NMEA/PPS into the SAME firmware
     // renderer, so it reconstructs exactly what the physical clock shows, with its REAL fix. This
     // is the elegant half of "one renderer": swap the virtual GPS for the real serial stream. ---
-    setLive(on) { if (state.live === !!on) return; state.live = !!on; applyTz(); },   // the virtual GPS stops; the zone is no longer that of a place set by hand
+    setLive(on) { if (state.live === !!on) return; state.live = !!on; applyTz(); if (on) { told = {}; tell(); } },   // the virtual GPS stops; the zone is no longer that of a place set by hand
     feedLine(nmea) { if (nmea) { E.feedNmea(nmea); drain(); } },   // one raw $Gx sentence from the device
-    pulsePps() { E.pps(); drain(); pulsed = fresh = true; held = 0; },                              // one PPS edge (from $PMTXTS or the RMC second)
+    pulsePps() { E.pps(); drain(); tell(); pulsed = fresh = true; held = 0; },                              // one PPS edge (from $PMTXTS or the RMC second)
+    reported(what) { told = what; },                               // see tell(): from the next pulse on
     frame,
     // Boot reveal 0..1: the display comes up BLANK (all LEDs at the off/ghost floor) for a beat,
     // then fades in quickly — the real board's power-on/reboot feel. Multiplies face brightness.

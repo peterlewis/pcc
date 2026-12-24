@@ -1,24 +1,27 @@
 // The picture of a connected clock: the emulator gets the clock's own lines and pulses, and shows what the clock shows.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { run, second, withClock, withSim } from './app.mjs';
 import { frame, nodeEmu } from './fakes.mjs';
+import { DEFAULT_CONFIG } from '../js/default-config.js';
 
 const T0 = Date.UTC(2026, 11, 24, 12) / 1000, hms = (t) => new Date(t * 1000).toISOString().slice(11, 19).replaceAll(':', '');
 /// `seconds` of a clock whose lines come `late` ms after each pulse, drawn every `step` ms. From `lost` on without pulses.
-/// → one entry for each frame after the first ten seconds: { want, big, ms, level }.
-function watch(emu, step, { seconds = 25, late = 40, lost = Infinity } = {}) {
+/// → one entry for each frame after the first ten seconds: { want, big, ms, level, row }.
+function watch(emu, step, { seconds = 25, late = 40, lost = Infinity, report } = {}) {
     const seen = [];
     emu.setLive(true);
     for (let at = 0; at < seconds * 1000; at += step) {
         for (let s = Math.floor((at - step - late) / 1000) + 1; s * 1000 + late <= at; s++) {
             if (s < 0 || s >= lost) continue;
+            if (report) emu.reported(report);
             emu.pulsePps();
             emu.feedLine(frame(`GNRMC,${hms(T0 + s)}.00,A,5128.67400,N,00000.09000,W,0.0,,241226,,,A,V`));
             emu.feedLine(frame(`GNGGA,${hms(T0 + s)}.00,5128.67400,N,00000.09000,W,1,12,0.72,46.0,M,45.3,M,,`));
         }
         emu.tick(step);
         const f = emu.frame().time;
-        if (at >= 10e3) seen.push({ want: hms(T0 + Math.floor((at - late) / 1000)), big: f.big.join(''), ms: f.smallFade.map((v) => +v.toFixed(2)), level: emu.precision().level });
+        if (at >= 10e3) seen.push({ want: hms(T0 + Math.floor((at - late) / 1000)), big: f.big.join(''), ms: f.smallFade.map((v) => +v.toFixed(2)), level: emu.precision().level, row: emu.frame().dateRow });
     }
     return seen;
 }
@@ -39,4 +42,89 @@ test('significance_fade = on: without pulses the digits go out one after the oth
 for (const step of [16, 130, 333, 500, 1000]) test(`a page that draws every ${step} ms shows each second`, async () => {
     const seen = watch(await nodeEmu('MODE_ISO8601_STD = enabled\n'), step), off = seen.filter((f) => f.big !== f.want);
     assert.ok(off.length <= seen.length * 0.1, `${off.length} of ${seen.length} frames show another second, such as ${JSON.stringify(off[0])}`);
+});
+
+// What a clock says of itself: its temperature with each pulse, the rest when it is asked (tc_dump, adev_dump).
+const REPORT = {
+    temp: 27,
+    tc: {
+        hse: { n: 7421, tmin: 21, tmax: 34, b: 0.0421, c: -0.00125, valid: true }, lse: { n: 512, a: 18.5, b: -0.3, c: -0.02, valid: true },
+        t0: 40, die: [21, 34], state: 'L', offset: -0.25, wander: { level: 156, windows: 300 },
+    },
+    adev: { sigmas: [4.6e-8, 2.3e-8, 1.2e-8] },
+};
+const rows = (seen) => [...new Set(seen.map((f) => f.row))].sort();
+
+test('TEMP COMP shows what the clock reports of itself', async () => {
+    const config = 'MODE_TEMPCOMP = enabled\npage_ms = 1000\nfreq_hold = on\ntc_learn = on\ntc_t0 = 40\ntc_lse_a = 3\ntc_hse_b = 1\ntc_seed_lo = 20\ntc_seed_hi = 30\ntc_seed = on\n';
+    // 13 degrees below 40: 18.5 + 0.3 * 13 - 0.02 * 169 = 19.02 ppm.
+    assert.deepEqual(rows(watch(await nodeEmu(config), 50, { report: REPORT })), ['HSE -0.25', 'n  7421 L', 'rtC  19.02', 'tC  27C']);
+    // It has said nothing yet: dashes, and nothing from the emulator itself.
+    assert.deepEqual(rows(watch(await nodeEmu(config), 50)), ['HSE ----', 'n ----', 'rtC ----', 'tC ----']);
+    // Without pulses it sends no temperature: the last one goes after ten seconds.
+    assert.equal(watch(await nodeEmu(config), 50, { report: REPORT, seconds: 60, lost: 20 }).filter((f, i) => i > 25 * 20).some((f) => f.row === 'tC  27C'), false);
+});
+
+test('ALLAN DEV and FIRST FIX TIME: the values of the clock, or dashes', async () => {
+    const config = 'MODE_ADEV = enabled\npage_ms = 1000\n';
+    assert.deepEqual(rows(watch(await nodeEmu(config), 50, { report: REPORT })), ['1 4.6e-08', '2 2.3e-08', '4 1.2e-08']);
+    assert.deepEqual(rows(watch(await nodeEmu(config), 50)), ['Adev ----']);
+    assert.deepEqual(rows(watch(await nodeEmu(config), 50, { report: REPORT, seconds: 40, lost: 20 }).slice(20 * 20)), ['Adev HOLd']);
+    assert.deepEqual(rows(watch(await nodeEmu('MODE_TTFF = enabled\n'), 50, { report: REPORT })), ['ttff ----']);
+});
+
+test('without GPS the digits stay lit for as long as the clock\'s own numbers say', async () => {
+    const config = 'MODE_ISO8601_STD = enabled\nsignificance_fade = on\nfreq_hold = on\ntc_apply = on\ntc_learn = on\n';
+    const at = async (minutes, report) => watch(await nodeEmu(config), 1000, { report, seconds: 20 + minutes * 60, lost: 20 }).at(-1).ms;
+    assert.deepEqual(await at(60, REPORT), [1, 1, 1], 'an hour: 0.2 ms at most');
+    const later = await at(180, REPORT);
+    assert.ok(later[2] === 0 && later[1] === 1, 'three hours: more than a millisecond: ' + later);
+    assert.deepEqual((await at(3)).slice(1), [1, 0], 'a clock whose crystal nobody knows');
+});
+
+// ---- through the app ----
+/// What a clock answers to "tc_dump = on" (dumps.h), as far as the picture needs it.
+const DUMP = [
+    '# tempcomp: hse n=7421 lse n=512, die 21..34 C, state L', 'tc_t0 = 40', frame('PMTXTC,H,7421,21,34,0.04210,-0.001250,V'), frame('PMTXTC,L,512,18.5000,-0.30000,-0.020000,V'),
+    '# freq_hold: -0.2500 ppm over 80 s of lock', '# fade: wander 156 e-12/rt-s (learned, 300 windows), +-232 us at 1 h plus any offset left in',
+];
+const file = (more) => ({ files: { 'config.txt': DEFAULT_CONFIG.replace('freq_hold = off', 'freq_hold = on').replace('significance_fade = off', 'significance_fade = on') + more } });
+
+test('the app hands the clock\'s report to the picture, now and in REVIEW', async () => {
+    const app = await withClock(file('\nMODE_TEMPCOMP = on\npage_ms = 1000\n')), S = app.session.S;
+    for (const l of DUMP) app.bridge.line(l);
+    assert.deepEqual([S.tc.offset, S.tc.wander], [-0.25, { level: 156, windows: 300 }]);
+    app.showMode('tempcomp');
+    const seen = new Set();
+    let at = Math.floor(Date.now() / 1000);
+    for (let i = 0; i < 12; i++) { at = run(app, 1, { from: at, temp: 27 }); seen.add(app._frame.dateRow); }
+    assert.deepEqual([...seen].sort(), ['HSE -0.25', 'n  7421 L', 'rtC  19.02', 'tC  27C']);
+    assert.equal(app.emu.precision().level, 'P3');
+    // REVIEW has an emulator of its own. It gets the report from the recording's session.
+    const emu = await nodeEmu(''), end = 1.8e12, rows = new Set();
+    for (let i = 0; i < 8; i++) {
+        const now = end + i * 1000, lines = [4, 3, 2, 1].flatMap((ago) => second(now / 1000 - ago, { temp: 24 }).map((text) => ({ t: now - ago * 1000 + 60, dir: 'rx', text })));
+        assert.ok(app.seedReviewEmu(emu, { nmeaLog: lines, pps: { temp: 24, lastEdge: now / 1000 - 1 }, tc: S.tc }, now));
+        rows.add(emu.frame().dateRow.replace(/\d+/g, '#'));
+    }
+    assert.ok([...rows].every((r) => /^(tC  #C|HSE -#\.#|rtC  #\.#|n  # L)$/.test(r)), [...rows].join(' | '));
+    // A clock that does not say how far its crystal is off.
+    app.bridge.line('# freq_hold: ---- (needs 48 s of GPS lock)');
+    assert.equal(S.tc.offset, null);
+});
+
+test('a simulated clock measures its own crystal, so its digits stay lit without GPS as on a real one', async (t) => {
+    const app = await withSim(t);
+    app.command('significance_fade = on'); app.showMode('tempcomp', { modesEnabled: { ...app.state.modesEnabled, tempcomp: true } });
+    const seen = new Set();
+    for (let i = 0; i < 90; i++) { app.frame(1000); seen.add(app._frame.dateRow); }
+    assert.ok(seen.has(`tC  ${app.session.S.pps.temp}C`), 'the temperature that TIMING shows: ' + [...seen].join(' | '));
+    app.emu.setSignal(false);
+    for (let i = 0; i < 600; i++) app.frame(1000);
+    assert.deepEqual(app.emu.frame().time.smallFade, [1, 1, 1], 'ten minutes');
+    // The time-lapse shows how the digits go out one after the other, in half a minute.
+    app.emu.setTimelapse(true);
+    const lit = () => app.emu.frame().time.smallFade.map((v) => +(v > 0.5)).join(''), steps = [];
+    for (let i = 0; i < 400; i++) { app.frame(100); if (steps.at(-1) !== lit()) steps.push(lit()); }
+    assert.deepEqual(steps, ['111', '110', '100', '000']);
 });

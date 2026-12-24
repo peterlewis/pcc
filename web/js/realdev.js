@@ -420,6 +420,10 @@ export function createRealDevice(session, opts = {}) {
         }
         // The next line of it: the temperature about which both models are given.
         if (S.tc && /^tc_t0 = -?\d+$/.test(text)) { S.tc.t0 = +text.slice(8); return; }
+        // And its last two: how far the processor's crystal is off, as measured against GPS, and how much it wanders. The
+        // digits that stay lit without GPS rest on both.
+        if (S.tc && text.startsWith('# freq_hold: ')) { const m = text.match(/: ([+-]\d+\.\d+) ppm/); S.tc.offset = m ? +m[1] : null; return; }
+        if (S.tc && text.startsWith('# fade: ')) { const m = text.match(/wander (\d+) e-12\/rt-s \(\w+, (\d+) windows\)/); S.tc.wander = m ? { level: +m[1], windows: +m[2] } : null; return; }
 
         // Everything else ($PMTX ACKs, boot banners, plain text): logged only.
     }

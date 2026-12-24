@@ -7,7 +7,7 @@ import * as ASTRO from './astro-fw.js?v=91';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=9';
 import { prepReview, drawReview, tAtX } from './review.js?v=4';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=11';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=12';
 import { groundPoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=12';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes } from './clock-settings.js?v=3';
@@ -133,7 +133,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=107'), import('./charts.js?v=116'), import('./realdev.js?v=131'), import('./emu-driver.js?v=50'), import('./ppsts.js?v=18'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=108'), import('./charts.js?v=116'), import('./realdev.js?v=132'), import('./emu-driver.js?v=51'), import('./ppsts.js?v=18'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -542,6 +542,8 @@ class Component extends DcLite {
       then(() => { if (this.here.src === 'default') this.setPlace(this.here.lat, this.here.lon, 'denied'); }),
       { timeout: 8000, maximumAge: auto ? 600000 : 60000 });
   }
+  /// What the clock of session `S` has reported of itself by `now` (ms), for the emulator that draws its picture.
+  selfReport(S, now) { return { temp: S.pps.lastEdge && now / 1000 - S.pps.lastEdge < 10 ? S.pps.temp : null, tc: S.tc, adev: S.stab && S.stab.adev }; }
   driveEmu() {
     if (this._reviewing) {   // REVIEW: the face shows the firmware at the playhead, else its wall-clock time
       // The live emulator keeps time behind REVIEW (no lines reach it: realdev holds them), so exit finds
@@ -597,7 +599,7 @@ class Component extends DcLite {
         let ppsSec = null, m = it.text.match(/RMC,\d{4}(\d{2})/);
         if (m) ppsSec = m[1];
         else if (/PMTXTS/.test(it.text)) { m = it.text.match(/PMTXTS,\d+,(\d+)/); if (m) ppsSec = String(+m[1] % 60).padStart(2, '0'); }
-        if (ppsSec !== null && ppsSec !== this._lastPpsSec) { this._lastPpsSec = ppsSec; this.emu.pulsePps(); }
+        if (ppsSec !== null && ppsSec !== this._lastPpsSec) { this._lastPpsSec = ppsSec; this.emu.reported(this.selfReport(this.session.S, Date.now())); this.emu.pulsePps(); }
       }
       // The observer is where the clock's own fix is. Only a real move counts (0.0001 degree, about 10 m).
       const F = this.session.S.fix, at = this.here;
@@ -4429,7 +4431,7 @@ class Component extends DcLite {
     if (typeof emu === 'string') return false;   // booting, or failed
     const K = this._rvEmuKey;
     if (P.frame && P.t === R.playT && !(K && K.frame === P.frame && K.t === P.t)) {
-      this._rvEmuKey = { frame: P.frame, t: P.t, ok: this.seedReviewEmu(emu, P.frame.nmeaLog, Math.round(P.t * 1000)) };
+      this._rvEmuKey = { frame: P.frame, t: P.t, ok: this.seedReviewEmu(emu, P.frame, Math.round(P.t * 1000)) };
       this.setState({});   // the rack's SIGNIFICANT TO follows the seeded firmware
     }
     if (!this._rvEmuKey || !this._rvEmuKey.ok) return false;
@@ -4445,11 +4447,11 @@ class Component extends DcLite {
   // The seed then starts a few seconds before the last valid RMC ahead of that no-fix span, at most
   // HOLD_MS back (the replay's hour cache), so the firmware counts the same holdover age. That is up
   // to 17 min of 1 ms ticks, about 16 ms.
-  seedReviewEmu(emu, log, endMs) {
+  seedReviewEmu(emu, S, endMs) {
     const SEED_MS = 5000, HOLD_MS = 1020e3, FIX = /^\$G.RMC,[^,]*,A,/;
     const rx = (it) => it && it.dir === 'rx' && !it.err && typeof it.text === 'string' && it.text[0] === '$';
     const rmc = (it) => rx(it) && /^\$G.RMC,/.test(it.text);
-    let lines = (log || []).filter((it) => rx(it) && it.t > endMs - SEED_MS && it.t <= endMs);
+    let lines = (S.nmeaLog || []).filter((it) => rx(it) && it.t > endMs - SEED_MS && it.t <= endMs);
     if (!lines.some(rmc)) return false;
     if (lines.some((it) => rmc(it) && !FIX.test(it.text))) {
       const run = this._replay && this._replay.runBefore(endMs, HOLD_MS);
@@ -4463,6 +4465,7 @@ class Component extends DcLite {
     emu.applyConfig(this.cfgEd.runningText, Math.floor(cur / 1000));   // the settings and the mode of the live face
     const mode = this.emu.state().mode;
     for (let g = 0; emu.state().mode !== mode && g < 40; g++) emu.button1();
+    emu.reported(this.selfReport(S, endMs));
     const run = (to) => { while (cur < to) { const d = Math.min(250, to - cur); emu.tick(d); cur += d; } };
     for (const it of lines) {
       let m = it.text.match(/RMC,\d{4}(\d{2})/), s = null, edge = null;

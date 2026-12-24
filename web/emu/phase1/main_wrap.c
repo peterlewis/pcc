@@ -124,6 +124,46 @@ double emu_holdover_u_us(void){ return (double)holdover_u_us; }
 #else
 double emu_holdover_u_us(void){ return 0; }
 #endif
+/* The picture of a connected clock. What that clock measures in itself the emulator cannot know, so the app hands on what
+ * the clock reports ($PMTXTS, tc_dump, adev_dump), and the firmware's own steps go on from there: the rows of TEMP COMP and
+ * ALLAN DEV, and how long the digits stay lit without GPS. What it has not reported counts as not measured. */
+static char told_state = 0;        /* the letter of its TEMP COMP row; 0: no clock is connected */
+#if EMU_HAS_TEMPCOMP
+void emu_told_state(int c){ told_state = (char)c; }
+void emu_told_temp(int t){ die_temp_c = (int16_t)t; }
+/* Its two models, in ppm about t0. It does not report how far its processor's model is off: that counts as nothing here. */
+void emu_told_hse(int valid, double b, double c, int lo, int hi, double n){
+  float tpp = (float)tc_tpp();
+  tc_hse_m[0] = 0; tc_hse_m[1] = (float)b * tpp; tc_hse_m[2] = (float)c * tpp;
+  tc_hse_tmin = (int16_t)lo; tc_hse_tmax = (int16_t)hi; tc_n_hse = (uint32_t)n; tc_hse_resid = 0; tc_hse_valid = valid != 0;
+}
+void emu_told_lse(int valid, double a, double b, double c, int lo, int hi, int t0){
+  tc_lse_m[0] = (float)a; tc_lse_m[1] = (float)b; tc_lse_m[2] = (float)c;
+  tc_lse_tmin = (int16_t)lo; tc_lse_tmax = (int16_t)hi; tc_t0 = (int16_t)t0; tc_lse_valid = valid != 0;
+}
+#else
+void emu_told_state(int c){ told_state = (char)c; }
+void emu_told_temp(int t){ (void)t; }
+void emu_told_hse(int valid, double b, double c, int lo, int hi, double n){ (void)valid; (void)b; (void)c; (void)lo; (void)hi; (void)n; }
+void emu_told_lse(int valid, double a, double b, double c, int lo, int hi, int t0){ (void)valid; (void)a; (void)b; (void)c; (void)lo; (void)hi; (void)t0; }
+#endif
+/* The processor crystal's offset in ppm (NAN: not measured), and how much it wanders, in 1e-12 per root-second. */
+void emu_told_crystal(double ppm, double wander, int windows){
+#if EMU_HAS_FREQ_HOLD
+  fh_count = isnan(ppm) ? 0 : FH_BLOCKS;
+  for (unsigned i = 0; i < FH_BLOCKS; i++) fh_ring[i] = isnan(ppm) ? 0 : (int32_t)lround(ppm * tc_tpp() * FH_FP);
+#endif
+#if EMU_HAS_FADE_WANDER
+  float a = (float)(wander * 1e-6 * tc_tpp());      /* ticks per second, per root-second */
+  fw_var = a * a * FW_WINDOW_S; fw_count = (uint16_t)(windows > 0xFFFF ? 0xFFFF : windows);
+#endif
+}
+void emu_told_adev(int octaves, int k, double sigma){
+#if EMU_HAS_ADEV
+  if (k >= 0 && k < ADEV_OCT) adev_sigma_cache[k] = (float)sigma;
+  adev_noct = (uint8_t)octaves; adev_last_ms = uwTick;
+#endif
+}
 /* Live Allan-deviation engine (MODE_ADEV) — inject a phase series directly and read back the
  * overlapping ADEV, so a JS golden test can feed white/random-walk FM noise and assert the slopes
  * (tau^-1/2, tau^+1/2) AND cross-check every tau against a double-precision reference. */
@@ -252,10 +292,15 @@ void emu_poll(void){
   if (displayMode == MODE_STAR) star_update();   /* refresh the transit list, like astro_update */
 #endif
 #if EMU_HAS_TEMPCOMP
-  if (significance_fade) {   /* the last step of tc_housekeeping: once a second, which digits can be trusted */
-    static uint32_t last_fade = 0;
-    uint32_t now = (uint32_t)currentTime;
-    if (now != last_fade) { last_fade = now; computeHoldoverFade(); }
+  /* What tc_housekeeping does for the display, once a second: the numbers of TEMP COMP, the steering without GPS, and
+   * which digits can be trusted. */
+  static uint32_t last_second = 0;
+  if (!tc_nom_load) tc_nom_load = SysTick->LOAD;
+  if ((uint32_t)currentTime != last_second) {
+    last_second = (uint32_t)currentTime;
+    tc_governor();
+    if (told_state && !tc_steer_on) tc_disp_state = told_state;
+    if (significance_fade) computeHoldoverFade();
   }
 #endif
   monitor_vbus();          /* process any VBUS (fold/power) connect/disconnect this pass */
@@ -622,6 +667,16 @@ void emu_boot_cold(unsigned int t){
   tc_hse_resid=tc_lse_resid=0; tc_n_hse=tc_n_lse=0;
   tc_seed=0; tc_seed_pending=0; tc_seed_lo=tc_seed_hi=0; tc_disp_state='-';
   for (int i=0;i<40;i++){ tc_bins[i].hse_sum=tc_bins[i].lse_sum=0; tc_bins[i].hse_n=tc_bins[i].lse_n=0; }
+  die_temp_c = 0; told_state = 0;
+#endif
+#if EMU_HAS_FREQ_HOLD
+  fh_count = fh_head = fh_n = 0; fh_sum = 0; fh_have_prev = 0; fh_warm = 0;
+#endif
+#if EMU_HAS_FADE_WANDER
+  fw_break(); fw_var = 0; fw_count = 0;
+#endif
+#if EMU_HAS_ADEV
+  adev_reset();
 #endif
 #if EMU_HAS_BRIT
   brightness_report = 0; brit_win = 0;   /* power-on: the $PMBRIT switch is off, as .data restores it */
@@ -1337,6 +1392,9 @@ void emu_pps(void){
 #else
   void (*h)(void) = (void(*)(void)) __VECTORS_RAM[ 16 + EXTI9_5_IRQn ];
   if (h) h();
+#endif
+#if EMU_HAS_FREQ_HOLD
+  if (freq_hold || significance_fade) fh_learn();   /* the main loop comes by many times before the next pulse */
 #endif
 }
 
