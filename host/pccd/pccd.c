@@ -3134,7 +3134,7 @@ int main(int argc, char **argv){
   static const char USAGE[] =
     "usage: pccd [-d dev] [-p port] [-s chrony.sock] [-w webroot] [-o trim_s] [-n] [-v] [-r] [-t] [-T] [-h]\n"
     "  -d dev    serial device (default: the clock's own port, found by its USB IDs)\n"
-    "  -p port   HTTP/WebSocket port on 127.0.0.1, 1..65535 (default 4192)\n"
+    "  -p port   HTTP/WebSocket port on 127.0.0.1 and [::1], 1..65535 (default 4192)\n"
     "  -s path   chrony SOCK path (default /var/run/chrony.pcc.sock)\n"
     "  -w dir    serve the PCC web app from this dir (same-origin bridge)\n"
     "  -H dir    folder for the recordings (default: this system's place for them, see README; 'off' disables)\n"

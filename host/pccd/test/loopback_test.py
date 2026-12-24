@@ -1,8 +1,8 @@
 # loopback_test.py: this computer has two addresses for itself, 127.0.0.1 and [::1], and "localhost" is both.
 # A browser may ask at [::1] first. pccd listens at both, with the same rules, so no other program can answer there.
 # Run: python3 test/loopback_test.py ./pccd
-import errno, socket
-from rig import Pccd, check, finish, sentence, wait_for
+import errno, socket, subprocess
+from rig import PCCD, Pccd, check, finish, sentence, wait_for
 
 APP, OTHER = "https://pcc.ptrl.ws", "https://other.example"
 
@@ -17,6 +17,9 @@ def six(port=0, listen=False):
     except OSError as e:
         s.close(); return e.errno
 
+
+said = subprocess.run([PCCD, "-h"], capture_output=True, text=True)
+check("the help says that the port is at both addresses", "port on 127.0.0.1 and [::1]" in said.stdout + said.stderr, (said.stdout + said.stderr)[:300])
 
 probe = six()
 if isinstance(probe, int):
