@@ -250,6 +250,13 @@ export function createRealDevice(session, opts = {}) {
     function ingestLine(line) {
         const text = String(line).trim();
         if (!text) return;
+        // pccd's word on a command of this tab. It is no line of the clock, so the watchdog below does not count it.
+        const said = /^pccd:command (not-sent|sent-again) (.+)$/.exec(text);
+        if (said) {
+            if (said[1] === 'not-sent') log(`${said[2]} not sent. pccd cannot write to the clock.`, true, 'tx');
+            else log(`pccd writes to the clock again. Commands not sent: ${said[2]}.`, false, 'tx');
+            return;
+        }
         const fromGnss = text[0] === '$' && text[1] === 'G', damaged = fromGnss && !sentenceOK(text);
         log(text, damaged);   // the monitor always shows raw traffic — that part is honest either way
         // Telemetry only flows while we are actually CONSUMING a real device. The bridge WebSocket can

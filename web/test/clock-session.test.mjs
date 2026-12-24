@@ -169,6 +169,20 @@ test('a lost connection sends nothing', async () => {
     assert.equal(S.real, false);
 });
 
+test('pccd says when it could not write a command to the clock: the log shows it, and it is no line of the clock', async () => {
+    const b = fakeBridge(), S = (await newSession()).S, rd = createRealDevice({ S });
+    await rd.connect();
+    b.line(ALL[1]);
+    const at = Date.now();
+    await tick(60);
+    b.line('pccd:command not-sent mode = 3');
+    const row = S.nmeaLog.at(-1);
+    assert.deepEqual([row.dir, row.err, row.text], ['tx', true, 'mode = 3 not sent. pccd cannot write to the clock.']);
+    b.line('pccd:command sent-again 4');
+    assert.equal(S.nmeaLog.at(-1).text, 'pccd writes to the clock again. Commands not sent: 4.');
+    assert.equal(rd.checkRxStale(at + 8010), true, 'the clock said nothing for 8 s: what pccd says does not count');
+});
+
 test('over Web Serial: the time in the list of ports does not count', async () => {
     fakeBridge({ running: false });
     const p = fakePort(), S = (await newSession()).S, rd = createRealDevice({ S }), pick = navigator.serial.requestPort;
