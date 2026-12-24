@@ -89,6 +89,38 @@ test('both buttons held open the clock\'s menu, with the keys too, and the butto
     assert.deepEqual([app._chord.active, app._chord.timer, has(both(), 'data-held')], [false, null, false]);
 });
 
+// The clock's menu takes the date row only. The time row goes on, as on the clock itself.
+const openMenu = (app) => { const both = control(app, 'display', 'Buttons 1 and 2'); key(both, 'keydown', 'Enter'); key(both, 'keyup', 'Enter'); };
+const menuShows = (app) => [app.emu.menuState().layer, app.emu.frame().dateRow];
+
+test('a simulated clock keeps its time while its menu is open', async (t) => {
+    const app = await withSim(t);
+    openMenu(app);
+    const at = app.emu.state().now;
+    app.frame(3000);
+    assert.deepEqual(menuShows(app), [1, 'CAL'], 'the menu keeps the date row');
+    assert.equal(app.emu.state().now - at, 3);
+});
+
+test('the picture of a clock on the wire follows it while the menu is open', async () => {
+    const app = await withClock(), from = Math.floor(Date.now() / 1000);
+    run(app, 3, { from });
+    openMenu(app);
+    const at = app.emu.state().now;
+    run(app, 4, { from: from + 3 });
+    assert.deepEqual(menuShows(app), [1, 'CAL']);
+    assert.equal(app.emu.state().now - at, 4, 'the lines of the clock reach its picture');
+});
+
+test('without a clock the menu takes the date row, and the time of this computer stays on the time row', async () => {
+    const app = await standby(), d = new Date(), two = (n) => [Math.floor(n / 10), n % 10];
+    openMenu(app);
+    app.frame(100);
+    assert.equal(app._frame.dateRow, 'CAL');
+    assert.deepEqual(app._frame.time.big.slice(0, 4), [...two(d.getHours()), ...two(d.getMinutes())]);
+    assert.equal(app.appMode(), 'standby', 'and nothing is simulated for it');
+});
+
 test('in REVIEW the buttons and the date row are off, and nothing goes to the clock', async () => {
     const app = await withClock();
     app.setState({ dataSources: [{ id: 'a', name: 'Temp', endpoint: 'https://feed.test/t', displayFormat: '{v}', pollSec: 3600, enabled: false }] });

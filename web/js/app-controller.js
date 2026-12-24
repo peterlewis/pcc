@@ -147,7 +147,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=94'), import('./clockface-svg.js?v=118'), import('./sim.js?v=112'), import('./charts.js?v=117'), import('./realdev.js?v=136'), import('./emu-driver.js?v=56'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=94'), import('./clockface-svg.js?v=118'), import('./sim.js?v=112'), import('./charts.js?v=117'), import('./realdev.js?v=136'), import('./emu-driver.js?v=57'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -495,7 +495,9 @@ class Component extends DcLite {
   // sub-second digits DASHED (honest "no fix" — exactly what a real Mk IV shows before it locks),
   // decimal point off, colon steady (no PPS heartbeat to sync to). Same firmware-shaped frame the
   // emulator emits, so it flows through applyDeviceFrame unchanged — no fabricated precision.
-  paintStandby() { this.paintFaceAt(Date.now()); }
+  // The clock's menu works without GPS, so Standby has it too: the firmware's text on the date row, over the time of
+  // this computer. (In a simulation and with a clock the firmware draws both rows, and keeps its time under the menu.)
+  paintStandby() { this.paintFaceAt(Date.now(), this.emu && this.emu.menuState && this.emu.menuState().layer !== 0 ? this.emu.frame().dateRow : null); }
   // Start / stop SIMULATION: the emulator becomes a simulated clock, and the session reads what it sends (sim.js). A clock and a simulation never run together: the clock wins.
   setSim(on) {
     on = !!on;
@@ -569,8 +571,8 @@ class Component extends DcLite {
   driveEmu() {
     if (this._reviewing) {   // REVIEW: the face shows the firmware at the playhead, else its wall-clock time
       // The live emulator keeps time behind REVIEW (no lines reach it: realdev holds them), so exit finds
-      // it on the current second, not the one REVIEW began on. Standby and an open menu do not tick it.
-      if (this.emu && this.appMode() !== 'standby' && !(this.emu.menuState && this.emu.menuState().layer !== 0)) {
+      // it on the current second, not the one REVIEW began on. Standby does not tick it.
+      if (this.emu && this.appMode() !== 'standby') {
         const t = performance.now();
         this.emu.tick(t - (this._emuLast || t));
         this._emuLast = t;
@@ -580,9 +582,6 @@ class Component extends DcLite {
       if (!shown) this.paintFaceAt(((this._review && this._review.playT) || 0) * 1000);
       return;
     }
-    // MENU OPEN → the firmware's menu display owns the face in every state (the physical menu works
-    // with or without GPS). paintEmuFrame reads the firmware's live buffers, which menu_poll updated.
-    if (this.emu && this.emu.menuState && this.emu.menuState().layer !== 0) { this.paintEmuFrame(); return; }
     const mode = this.appMode();
     if (mode === 'standby' || !this.emu) {   // STANDBY: honest host time, no GPS, no virtual anything
       // Self-healing, not edge-triggered: assert live=false EVERY frame we're not CONNECTED. A
@@ -4457,9 +4456,9 @@ class Component extends DcLite {
     this.setState({});
   }
   // Paint the six emulator faces to a wall-clock time (STANDBY = now; REVIEW = the playhead).
-  paintFaceAt(ms) {
+  paintFaceAt(ms, row) {
     const two = (n) => [Math.floor(n / 10), n % 10], d = new Date(ms + this.zoneNow(ms).offset * 1000);
-    const big = [...two(d.getUTCHours()), ...two(d.getUTCMinutes()), ...two(d.getUTCSeconds())], dateRow = d.toISOString().slice(0, 10);
+    const big = [...two(d.getUTCHours()), ...two(d.getUTCMinutes()), ...two(d.getUTCSeconds())], dateRow = row ?? d.toISOString().slice(0, 10);
     const frame = this._frame = { dateRow, time: { mode: 'cells', big, small: ['DASH', 'DASH', 'DASH'], dp: false, colonsOn: true, colonStep: 0 } };
     const bright = Math.pow(this.state.brightness, this.state.gamma);
     for (const k of this.EMU_FACES) {

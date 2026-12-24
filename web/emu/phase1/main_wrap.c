@@ -311,11 +311,22 @@ void emu_button1(void){ button1pressed(); }   /* nextMode forward */
 void emu_button2(void){ button2pressed(); }   /* nextMode back */
 
 /* On-device menu test harness: inject a date-board button byte (0x91..0x96) exactly as the USART2
- * ISR would, then run the main-loop FSM. decisec is forced out of the SysTick sendDate window so the
- * render is deterministic. emu_menu_tick advances uwTick to exercise the 15 s idle auto-exit. */
+ * ISR would, then run the main-loop FSM. The clock leaves the menu alone from .900 to the pulse: the
+ * SysTick has the date row then, and waits for its latch. Here the menu is polled at any moment, so
+ * for that call the window is lifted (decisec and the wait for the latch), and the render is
+ * deterministic. Both are put back after it: the clock counts its second on under the menu. (A count
+ * left at 0 never crosses .900, and the time row repeats one second. A wait left on holds the menu's
+ * text back to the next .900, and for good in a clock that is not ticked.)
+ * emu_menu_tick advances uwTick to exercise the 15 s idle auto-exit. */
 extern volatile uint32_t uwTick;
-void emu_menu_event(uint8_t e){ menu_isr_event(e); decisec = 0; menu_poll(); }
-void emu_menu_tick(uint32_t ms){ uwTick += ms; decisec = 0; menu_poll(); }
+static void emu_menu_poll(void){
+  uint8_t was = decisec; _Bool latch = waitingForLatch;
+  decisec = 0; waitingForLatch = 0;
+  menu_poll();
+  decisec = was; waitingForLatch = latch;
+}
+void emu_menu_event(uint8_t e){ menu_isr_event(e); emu_menu_poll(); }
+void emu_menu_tick(uint32_t ms){ uwTick += ms; emu_menu_poll(); }
 int  emu_menu_layer(void){ return (int)menu_layer; }
 char* emu_menu_text(void){ return menu_text; }                // what the menu puts on the date row, from its next paint on
 int  emu_menu_idx(void){ return (int)menu_idx; }
