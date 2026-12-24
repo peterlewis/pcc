@@ -21,6 +21,10 @@ The faults that the review before v0.12.0 left for later.
   took in part is completed before the next command. Before, the clock read the part and the next
   command as one line. A command that the port refuses is not sent later; the log says when that
   starts, and how many it was.
+- **The app is told when a command did not reach the clock.** pccd tells the tab that sent it: the
+  first command by name, and how many it was when its commands are written again. The app shows
+  both in the log on DEVICE. Before, only pccd's own log had it. This holds too when pccd has no
+  clock.
 - **Config sync keeps your notes.** When pccd writes a menu choice into `config.txt`, a note after
   the old value (`page_ms = 2000   # how long a page shows`) is kept. It goes to a line of its own
   above the setting, because the clock reads all that follows the `=` as the value. A comment of

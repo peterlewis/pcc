@@ -506,6 +506,10 @@ name is refused.
 - daemon → client: `#PCCD v1 device=<path>` once, then every serial line verbatim.
 - client → daemon: one command per frame, e.g. `nmea = all`; the daemon appends
   CRLF and writes it to the port. Non-printable characters are dropped.
+- daemon → client, when a command of that client was not written to the clock (no clock, or its
+  port takes no more): `pccd:command not-sent <command>` for the first one, and
+  `pccd:command sent-again <n>` when a command of that client is written again, with how many
+  were not. One frame for a run of them.
 
 ## Releasing (maintainer note)
 

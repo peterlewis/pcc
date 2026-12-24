@@ -1,6 +1,6 @@
 # command_test.py: a command for the clock, and what the stream record says of it.
 # Run: python3 test/command_test.py ./pccd
-import time
+import os, time
 from rig import Pccd, check, finish, wait_for
 
 
@@ -11,9 +11,11 @@ def recorded(d, t0):
 
 
 def processed(tab, name):
-    """pccd answers a control line that it does not know. The answer says that it has read every line before it."""
+    """pccd answers a control line that it does not know. The answer says that it has read every line before it.
+    What the tab got up to there, or [] when no answer came."""
     tab.send("pccd:" + name)
-    return any(name in l or "unknown-control" in l for l in tab.lines(20, until=lambda o: any("unknown-control" in l for l in o)))
+    got = tab.lines(20, until=lambda o: any("unknown-control" in l for l in o))
+    return got if any("unknown-control" in l for l in got) else []
 
 
 with Pccd() as d:
@@ -25,7 +27,8 @@ with Pccd() as d:
     before = len(d.commands())
     sent = ["note = %04d %s" % (i, "x" * 80) for i in range(3000)]
     for c in sent: tab.send(c)
-    check("pccd read them all", processed(tab, "mark"))
+    heard = processed(tab, "mark")
+    check("pccd read them all", heard)
     quiet = d.health()                                                       # and it still answers
     # The clock reads again.
     first = d.commands()[before:]
@@ -40,4 +43,16 @@ with Pccd() as d:
           "%d in the record, %d at the clock" % (len(rec), len(got) - 1))
     check("the log says that commands were not sent", "not sent" in d.log(), d.log()[-300:])
     check("pccd answered while the port was full", quiet[0] and quiet[1] < 1.0, quiet)
+    # The tab is told: the first command that was not written by name, and how many it was when one goes out again.
+    lost = [c for c in sent if c not in got]
+    told = [l for l in heard if l.startswith("pccd:command")]
+    check("the tab is told of the first command that was not sent, once", told == ["pccd:command not-sent " + lost[0]], (told[:3], lost[:1]))
+    after = [l for l in tab.lines(3, until=lambda o: any("sent-again" in l for l in o)) if l.startswith("pccd:command")]
+    check("...and how many it was, when its commands reach the clock again", after == ["pccd:command sent-again %d" % len(lost)], (after[:3], len(lost)))
+
+# ---- no clock at all ----
+with Pccd(port_dev=False) as d:
+    tab = d.ws(); tab.send("mode = 3"); tab.send("mode = 4")
+    told = [l for l in processed(tab, "mark") if l.startswith("pccd:command")]
+    check("without a clock the tab is told too", told == ["pccd:command not-sent mode = 3"], told)
 finish()

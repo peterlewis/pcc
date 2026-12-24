@@ -1741,7 +1741,7 @@ static void cfg_ask(int sfd){
 }
 
 // buf holds one HTTP request INCLUDING a POST /drive body (config.txt is a few KB; 64 KB is the cap).
-typedef struct { int fd; int ws; char buf[65536]; int len; double t0; } Client;
+typedef struct { int fd; int ws; char buf[65536]; int len; double t0; long unsent; } Client;   // unsent: commands of this tab that were not written to the clock, in a row
 static Client g_cli[MAXCLI];
 static int g_kids = 0;                                           // child processes writing answers now
 static pid_t g_drv[MAXDRV];                                      // those of them at the clock's drive
@@ -2210,7 +2210,7 @@ static void accept_clients(int lfd){
     if (fd<0) return;
     int one=1; setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&one,sizeof one);   // a line reaches the tab when it is sent
     fcntl(fd,F_SETFD,FD_CLOEXEC); fcntl(fd,F_SETFL,O_NONBLOCK);
-    c->fd=fd; c->ws=0; c->len=0; c->t0=now;
+    c->fd=fd; c->ws=0; c->len=0; c->t0=now; c->unsent=0;
   }
 }
 // ---- optional static file server (-w) -------------------------------------------------------------
@@ -2675,6 +2675,15 @@ static void http_answer(Client *c, const char *method, char *path){
     "pccd: Precision Clock bridge. WebSocket here; GET /health for status.\n");
 }
 static void upd_start(int dry, Client *c);                // both with the updates, below; a "pccd:" control frame calls them
+// A tab is told when its command was not written to the clock (no clock, or its port takes no more): the first
+// one by name, and how many it was when a command of that tab is written again. One frame for a run, and no
+// more: the app takes every frame as a sign that the clock is there, and leaves a clock that says nothing for 8 s.
+static void cmd_told(Client *c, const char *cmd, int written){
+  char f[360]; int n=0;
+  if (!written){ if (!c->unsent++) n=snprintf(f,sizeof f,"pccd:command not-sent %s",cmd); }
+  else if (c->unsent){ n=snprintf(f,sizeof f,"pccd:command sent-again %ld",c->unsent); c->unsent=0; }
+  if (n>0) ws_send_text(c,f,n);
+}
 static void upd_tell(Client *c, const char *msg);
 static void web_progress(Client *cli, const char *msg);
 static int  web_refresh(int dry, Client *cli);
@@ -2711,7 +2720,7 @@ static void ws_read(Client *c, int serial_fd){
             else { g_web_manual=1; web_progress(c,"started"); }
           }
           else upd_tell(c,"error unknown-control");
-        } else if (serial_fd>=0) clock_send(serial_fd,cmd);     // a lost port is seen where it is read
+        } else cmd_told(c,cmd, serial_fd>=0 && clock_send(serial_fd,cmd)>=0);   // a lost port is seen where it is read
       }
     }
     memmove(c->buf, c->buf+off+plen, c->len-(off+plen));
