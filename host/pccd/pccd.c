@@ -80,6 +80,7 @@
 #include <math.h>
 #include <time.h>
 #include <ctype.h>
+#include <limits.h>
 #include <stdarg.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>                   /* _NSGetExecutablePath — locate a co-located bundled app */
@@ -948,6 +949,53 @@ static int clean_dir(const char *dir, int (*kind)(const char *), size_t len, con
   }
   closedir(d); return n;
 }
+// ---- how much the recordings may take --------------------------------------------------------------
+// The days have their number (-r) and a size that does not change much. Two folders had neither:
+//   stream           one file an hour, 9 MB a day as a rule, 56 MB before gzip. A clock that sends more, or -F with
+//                    many days, had no end. It may take STREAM_DAY_MB for each day that it keeps: 1.9 GB for 30.
+//   config-backups   a copy at every change of config.txt, and none was ever removed. The newest BACKUPS_KEEP
+//                    stay, in BACKUPS_MB at most.
+// What is over goes, the oldest name first, in the clean-up's child. The age of a file is its name here, so this
+// keeps to the rule of the clean-up: on a date that the clock contradicts, nothing is removed at all.
+#define STREAM_DAY_MB 64
+#define BACKUPS_KEEP  200
+#define BACKUPS_MB    8
+// A name that cfg_backup() gives: config-YYYYmmdd-HHMMSS.txt, or with -2 .. -99 for more in one second. Another
+// file in that folder is the owner's, and is not counted and not removed.
+static int cfg_backup_own(const char *n){
+  static const char shape[]="config-dddddddd-dddddd"; size_t l=strlen(n), m=sizeof shape-1;
+  if (l<m+4) return 0;
+  for (size_t i=0;i<m;i++) if (shape[i]=='d' ? !isdigit((unsigned char)n[i]) : n[i]!=shape[i]) return 0;
+  const char *t=n+m;
+  if (*t=='-'){ t++; if (!isdigit((unsigned char)*t)) return 0; t++; if (isdigit((unsigned char)*t)) t++; }
+  return !strcmp(t,".txt");
+}
+typedef struct { char name[32]; long long size; } CleanFile;
+static int clean_by_name(const void *a, const void *b){ return strcmp(((const CleanFile*)a)->name,((const CleanFile*)b)->name); }
+// The files of one `kind` in a folder may take `room` bytes and be `keep` in number. The oldest names go until
+// both hold. The file that is open (the first `olen` characters of its name) stays. Returns how many went.
+static int clean_bound(const char *dir, int (*kind)(const char *), const char *open, size_t olen, long long room, long keep){
+  DIR *d=opendir(dir); if (!d) return 0;
+  CleanFile *f=NULL; size_t n=0, cap=0; long long total=0; struct dirent *e; int gone=0, whole=1;
+  while (whole && (e=readdir(d))){
+    if (!kind(e->d_name) || strlen(e->d_name)>=sizeof f->name) continue;
+    char p[4700]; struct stat st; snprintf(p,sizeof p,"%s/%s",dir,e->d_name);
+    if (lstat(p,&st)!=0 || !S_ISREG(st.st_mode)) continue;                 // a link with such a name is not ours
+    if (n==cap){ size_t c=cap?cap*2:256; CleanFile *g=realloc(f,c*sizeof *f); if (!g){ whole=0; break; } f=g; cap=c; }
+    snprintf(f[n].name,sizeof f[n].name,"%s",e->d_name); f[n].size=(long long)st.st_size; total+=f[n].size; n++;
+  }
+  closedir(d);
+  if (whole && n){                                                         // with a part of the list, the oldest is not known
+    qsort(f,n,sizeof *f,clean_by_name);
+    long left=(long)n;
+    for (size_t i=0; i<n && (total>room || left>keep); i++){
+      if (open && olen && !strncmp(f[i].name,open,olen)) continue;
+      char p[4700]; snprintf(p,sizeof p,"%s/%s",dir,f[i].name);
+      if (unlink(p)==0){ total-=f[i].size; left--; gone++; }
+    }
+  }
+  free(f); return gone;
+}
 static void child_init(int keep);        // below, with the clock's drive
 // now: the date, and `dated` whether it is confirmed. wait: for the self-test.
 static void clean_run(time_t now, int dated, int wait){
@@ -962,8 +1010,16 @@ static void clean_run(time_t now, int dated, int wait){
   char *argv[CLEAN_MAX+5]={ (char*)"sh", (char*)"-c", (char*)STORE, (char*)"sh" }, **list=argv+4; int n=0;
   char dir[4400], old[16]="", week[16]; snprintf(dir,sizeof dir,"%s/stream",opt_hist);
   if (dated && opt_raw_days>0) raw_hour_of(now-(time_t)opt_raw_days*86400,old,sizeof old);
-  struct stat sd;
-  if (lstat(dir,&sd)==0 && S_ISDIR(sd.st_mode)) n=clean_dir(dir,raw_name,13,old,"A",g_raw_hour,list,n);   // a link in its place: that folder is not ours to clean
+  struct stat sd; int went;
+  if (lstat(dir,&sd)==0 && S_ISDIR(sd.st_mode)){                           // a link in its place: that folder is not ours to clean
+    if (opt_raw_days>0 && (went=clean_bound(dir,raw_name,g_raw_hour,13,(long long)opt_raw_days*STREAM_DAY_MB<<20,LONG_MAX)))
+      fprintf(stderr,"[pccd] the stream record was over its size (%d MB for %d day%s): the oldest %d hour%s went\n",
+              opt_raw_days*STREAM_DAY_MB,opt_raw_days,opt_raw_days==1?"":"s",went,went==1?"":"s");
+    n=clean_dir(dir,raw_name,13,old,"A",g_raw_hour,list,n);
+  }
+  snprintf(dir,sizeof dir,"%s/config-backups",opt_hist);
+  if (lstat(dir,&sd)==0 && S_ISDIR(sd.st_mode) && (went=clean_bound(dir,cfg_backup_own,NULL,0,(long long)BACKUPS_MB<<20,BACKUPS_KEEP)))
+    fprintf(stderr,"[pccd] config-backups keeps the newest %d copies of config.txt: the oldest %d went\n",BACKUPS_KEEP,went);
   if (dated){
     hist_day_of(now-(time_t)opt_retain*86400,old,sizeof old); hist_day_of(now-(time_t)HIST_GZ_AFTER*86400,week,sizeof week);
     n=clean_dir(opt_hist,hist_dayname,10,old,week,g_hist_day,list,n); }
@@ -1869,6 +1925,24 @@ static int self_test(void){
         if (d){ while ((e=readdir(d))) if (raw_name(e->d_name)){ char p[4700]; snprintf(p,sizeof p,"%s/%s",rd,e->d_name); unlink(p); } closedir(d); }
         rmdir(rd);
         opt_raw_days=keepF; }
+      // The size of a folder: what is over goes, the oldest name first, and never the file that is open.
+      { char bd[4400], p[4700]; snprintf(bd,sizeof bd,"%s/bound",hdir); mkdir(bd,0700);
+        #define PUT6 for (int i=0;i<6;i++){ snprintf(p,sizeof p,"%s/2026-01-01T%02d.nmea%s",bd,i,i&1?".gz":""); FILE *f=fopen(p,"w"); if (f){ fprintf(f,"%0999d\n",i); fclose(f); } }
+        #define LEFT(mask,what) { int m=0; struct stat z; for (int i=0;i<6;i++){ snprintf(p,sizeof p,"%s/2026-01-01T%02d.nmea%s",bd,i,i&1?".gz":""); if (stat(p,&z)==0) m|=1<<i; } \
+          if (m!=(mask)){ fprintf(stderr,"bound FAIL (%s): left 0x%x, want 0x%x\n",what,m,mask); fail=1; } }
+        snprintf(p,sizeof p,"%s/notes.txt",bd); { FILE *f=fopen(p,"w"); if (f){ fprintf(f,"%09999d\n",1); fclose(f); } }   // not the recorder's: neither counted nor removed
+        PUT6; if (clean_bound(bd,raw_name,"2026-01-01T05",13,6000,99)!=0) { fprintf(stderr,"bound FAIL: removed within the size\n"); fail=1; } LEFT(0x3f,"within the size");
+        PUT6; clean_bound(bd,raw_name,"2026-01-01T05",13,3500,99); LEFT(0x38,"over the size");
+        PUT6; clean_bound(bd,raw_name,"2026-01-01T05",13,1LL<<40,2); LEFT(0x30,"over the number");
+        PUT6; clean_bound(bd,raw_name,"2026-01-01T00",13,1500,99); LEFT(0x01,"the open file is the oldest");
+        PUT6; clean_bound(bd,raw_name,NULL,0,0,99); LEFT(0x00,"no room at all");
+        struct stat z; snprintf(p,sizeof p,"%s/notes.txt",bd); if (stat(p,&z)!=0){ fprintf(stderr,"bound FAIL: a file of another kind went\n"); fail=1; }
+        unlink(p); rmdir(bd);
+        #undef PUT6
+        #undef LEFT
+        static const struct { const char *n; int own; } B[] = { {"config-20261224-101500.txt",1}, {"config-20261224-101500-2.txt",1}, {"config-20261224-101500-99.txt",1},
+          {"config-20261224-1015.txt",0}, {"config-as-it-came.txt",0}, {"config-20261224-101500-.txt",0}, {"config-20261224-101500-2.txt.gz",0}, {"config-2026122x-101500.txt",0} };
+        for (unsigned i=0;i<sizeof B/sizeof *B;i++) if (cfg_backup_own(B[i].n)!=B[i].own){ fprintf(stderr,"bound FAIL: %s\n",B[i].n); fail=1; } }
       // gzip: an old day compresses, reads back the same through `gzip -dc`, and counts once.
       if (gzip_path()){
         size_t n0=0; char *b0=hist_query("series=pos&from=90000&to=90600&points=600",&n0);

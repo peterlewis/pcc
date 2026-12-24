@@ -24,3 +24,8 @@
   above the setting, because the clock reads all that follows the `=` as the value. A comment of
   yours that begins `# synced` is kept too: only the sync lines that pccd and the clock write are
   replaced. Before, both were removed.
+- **The recordings have a size.** The stream record may take 64 MB for each day that it keeps
+  (`-F`, so 1.9 GB for 30 days; 0.3 GB is usual). `config-backups` keeps the newest 200 copies of
+  `config.txt`. What is over goes, the oldest first, and the log says so. Before, a clock that sent
+  far more lines than usual could fill the disk, and no copy of `config.txt` was ever removed. A
+  file of your own in `config-backups` is left alone.

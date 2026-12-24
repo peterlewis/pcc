@@ -356,9 +356,12 @@ drive appears. `pccd` then gives each key that value in `config.txt` on the driv
 
 - a line for the key is rewritten where it stands; a key with no line gets one at the end;
 - comments, blank lines and every other key are left exactly as they were;
+- a note after the old value (`page_ms = 2000   # how long`) goes to a line of its own above the
+  setting: the clock reads all that follows the `=` as the value;
 - a set the file already satisfies writes nothing;
-- the file as it was is kept in `<history>/config-backups/`;
-- a comment records it: `# synced 2026-11-12 08:45: 2 settings from the clock's menu (pccd)`.
+- the file as it was is kept in `<history>/config-backups/` (the newest 200 copies stay);
+- a comment records it: `# synced 2026-11-12 08:45: 2 settings from the clock's menu (pccd)`. It
+  replaces the sync line of before. Another comment that begins `# synced` is left alone.
 
 The clock reads the new file, finds those lines new or changed, and drops its stored choices, so the
 file is the one record again. Nothing is written for a set that arrives damaged or out of order.
@@ -427,7 +430,9 @@ The stamp is the host's receive time in ms; `>` marks a command. The app's REVIE
 this through the same parser as a live connection, so every room shows a past moment as
 it showed it live. Closed hours are gzipped; hours older than `-F` days (default 30) are
 pruned. `-F 0` records no stream and leaves the hours that are there. About 12 lines a second: 56 MB a day plain, 9 MB compressed, so 30 days is roughly
-280 MB. `/health` reports it as `history.stream` (`from`, `hours`, `bytes`, `retain`).
+280 MB. The folder may take 64 MB for each day that it keeps (1.9 GB for 30 days): when a clock
+sends far more than that, the oldest hours go first. `/health` reports it as `history.stream`
+(`from`, `hours`, `bytes`, `retain`).
 
 ### Exports
 
