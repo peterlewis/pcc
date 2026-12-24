@@ -167,7 +167,7 @@ export class TelemetryLog extends EventTarget {
     // Keep the constellation identity (key/constId/…) so a later REVIEW can colour the sky the
     // same way live does — az/el/cn0 alone can't tell GPS from Galileo.
     const sats = Array.isArray(S.sats) ? S.sats.map((s) => ({
-      prn: s.prn, cn0: s.cn0 ?? 0, el: s.el ?? null, az: s.az ?? null, used: !!s.used,
+      prn: s.prn, cn0: s.cn0 ?? null, el: s.el ?? null, az: s.az ?? null, used: s.used ?? null,
       key: s.key, constId: s.constId, tok: s.tok, talker: s.talker, sysId: s.sysId,
     })) : [];
     // Only record timing once a real $PMTXTS has actually arrived — realdev initialises the pps

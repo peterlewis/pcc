@@ -10,6 +10,32 @@ export function frame(body) {
     return `$${body}*${c.toString(16).toUpperCase().padStart(2, '0')}`;
 }
 
+/// The satellites of one system on one signal, as GSV lists them: four in a sentence. A satellite is
+/// [number, elevation, azimuth, C/N0]; null leaves the field empty, as the receiver does.
+export function gsv(talker, sats, signal = 1) {
+    const f = (v, w = 2) => (v == null ? '' : String(v).padStart(w, '0')), n = Math.max(1, Math.ceil(sats.length / 4));
+    return Array.from({ length: n }, (_, m) => frame([talker + 'GSV', n, m + 1, f(sats.length),
+        ...sats.slice(m * 4, m * 4 + 4).flatMap(([prn, el, az, snr]) => [f(prn), f(el), f(az, 3), f(snr)]), ...(signal == null ? [] : [signal])].join(',')));
+}
+/// The satellites of one system in the position (GSA). `system`: 1 GPS, 2 GLONASS, 3 Galileo, 4 BeiDou, 5 QZSS; null leaves the field away.
+export function gsa(system, prns, { mode = 3, talker = 'GN', pdop = 1.5, hdop = 0.9, vdop = 1.2 } = {}) {
+    const slots = Array.from({ length: 12 }, (_, i) => (prns[i] == null ? '' : String(prns[i]).padStart(2, '0')));
+    return frame([talker + 'GSA', 'A', mode, ...slots, pdop, hdop, vdop, ...(system == null ? [] : [system])].join(','));
+}
+
+/// A canvas that keeps what was drawn on it: `calls` holds [name, ...arguments] of each drawing call.
+export function fakeCanvas(w = 400, h = 400) {
+    const calls = [], state = {};
+    const ctx = new Proxy(state, {
+        set: (t, k, v) => { t[k] = v; return true; },
+        get: (t, k) => (k in t ? t[k] : (...a) => {
+            calls.push([k, ...a]);
+            return /Gradient$/.test(k) ? { addColorStop() {} } : k === 'measureText' ? { width: 6 * String(a[0]).length } : undefined;
+        }),
+    });
+    return { clientWidth: w, clientHeight: h, width: 0, height: 0, getContext: () => ctx, calls };
+}
+
 export const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
 /// Install `navigator.serial` with one port. `picks` counts how often the browser's port picker opened.

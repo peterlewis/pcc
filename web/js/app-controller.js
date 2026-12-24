@@ -2,18 +2,19 @@
 // Claude-Design prototype (PCC Web.dc.html), reparented onto the vanilla DcLite
 // runtime. All state, the fold sequence, the 14 renderVals builders, and the 1 Hz
 // tick are unchanged; only 'extends DCLogic' -> 'extends DcLite' and the boot differ.
-import { DcLite } from './dc-lite.js?v=92';
+import { DcLite } from './dc-lite.js?v=93';
 import * as ASTRO from './astro-fw.js?v=90';
 import * as DS from './datasources.js?v=90';
-import { TelemetryLog } from './telemetrylog.js?v=6';
+import { TelemetryLog } from './telemetrylog.js?v=7';
 import { prepReview, drawReview, tAtX } from './review.js?v=3';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=6';
-import { subSatellitePoint } from './satpass.js?v=2';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=7';
+import { subSatellitePoint } from './satpass.js?v=3';
 import { parsePMSTAR, parsePMADEV } from './pmext.mjs?v=2';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=11';
 import { plainText, readSettings, running, setLines } from './clock-settings.js?v=2';
 import { SPECIAL, commandsForPatch, nextScroll, textLine, tolerances } from './clock-commands.js?v=2';
 import { ownZone, zoneAt } from './zones.js?v=1';
+import { fixKind, fixName, num } from './readings.js?v=1';
 import { SettingsEditor, valueText } from './settings-editor.js?v=3';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
@@ -26,8 +27,11 @@ const CONFIG_DEFAULTS = configToState(DEFAULT_CONFIG);
 // A recorded or logged satellite is only an observer-relative az/el plus its constellation, so a ground
 // point comes from subSatellitePoint and the constellation's nominal orbit altitude (km), the one field
 // it reads. pccd's history names each satellite by its GSV talker (GP7, GB13), mapped to the sim's constId.
-const ORBIT_KM = { G: 20200, R: 19100, E: 23222, C: 21528 };
-const TALKER_CONST = { GP: 'G', GL: 'R', GA: 'E', GB: 'C', BD: 'C' };
+const ORBIT_KM = { G: 20200, R: 19100, E: 23222, C: 21528, J: 35786 };
+const TALKER_CONST = { GP: 'G', GL: 'R', GA: 'E', GB: 'C', BD: 'C', GQ: 'J' };
+// How many satellites of each system are in view: 'G8 R5 E6 C4'. QZSS (J) only where there is one.
+const inViewBySystem = (sats, gap) => ['G', 'R', 'E', 'C', 'J'].map((id) => [id, sats.filter((x) => x.visible && x.constId === id).length])
+  .filter(([id, n]) => n || id !== 'J').map(([id, n]) => id + n).join(gap);
 // Where pccd serves this same app on a machine that runs it (BridgeClock.PORT in serial.js, not imported here).
 const LOCAL_APP_URL = 'http://localhost:4192/';
 
@@ -130,7 +134,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=102'), import('./charts.js?v=111'), import('./realdev.js?v=126'), import('./emu-driver.js?v=48'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=103'), import('./charts.js?v=112'), import('./realdev.js?v=127'), import('./emu-driver.js?v=48'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession({ preroll: 1560 });
@@ -959,7 +963,7 @@ class Component extends DcLite {
       cfgStatSt: ed.edited && ed.from !== 'unread' ? 'sim' : ed.from === 'clock' ? 'live' : '',
       onCfgInput: () => { ed.edit(this.els.cfgEditor.value); this.setState({ cfgSaid: '' }); },
       cfgListOn: list.length > 0, cfgListTitle: 'WILL CHANGE' + (!clock ? '' : !n ? ' IN config.txt' : n === list.length ? ' ON THE CLOCK' : ''),
-      cfgList: list.map((c) => ({ k: JSON.stringify(c), key: c.key, from: valueText(c.key, c.from), to: valueText(c.key, c.to), note: clock ? NOTE[c.on] : '' })),
+      cfgList: list.map((c) => ({ key: c.key, from: valueText(c.key, c.from), to: valueText(c.key, c.to), note: clock ? NOTE[c.on] : '' })),
       cfgSendLabel: clock ? (n ? `SEND ${n} CHANGE${n === 1 ? '' : 'S'}` : 'SEND') : 'APPLY',
       cfgSendOff: clock ? !(n && live) : !ed.edited, onCfgSend: () => this.sendSettings(),
       cfgSaveDisabled: !(this.cfgCanSave() && st.cfgWrite && ed.edited), onCfgSave: () => this.saveSettings(),
@@ -1900,7 +1904,7 @@ class Component extends DcLite {
     if (name === 'cn0elev') return CH.drawCn0Elev(el, T, S.sats, st.sigMedian);
     if (name === 'cn0time') {
       const fil = st.sigFilter;
-      const top = S.sats.filter((x) => x.el > 0 && (fil === 'all' || x.constId === fil)).sort((a, b) => b.cn0 - a.cn0).slice(0, 8);
+      const top = S.sats.filter((x) => x.visible && (fil === 'all' || x.constId === fil)).sort((a, b) => b.cn0 - a.cn0).slice(0, 8);
       // One live WINDOW across the strip charts (SIGNAL + POSITION) — a dropout here lines up
       // with the DOP spike and position jump at the same instant on the POSITION tab.
       const H = this._hist || this.histSeries();
@@ -2462,7 +2466,7 @@ class Component extends DcLite {
     if (S.rebooting) return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', state: 'REBOOT', sub: 'RE-ENUMERATING USB' };
     if (S.real) {
       // Real device: status comes from the actual NMEA, never the sim scenario.
-      if (S.fix.valid) return { led: 'var(--lock)', glow: 'rgba(54,201,139,.55)', state: 'LOCKED', sub: '3D FIX · STREAM OK' };
+      if (S.fix.valid) return { led: 'var(--lock)', glow: 'rgba(54,201,139,.55)', state: 'LOCKED', sub: fixName(S.fix) + ' · STREAM OK' };
       if (S.sats && S.sats.length) return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', state: 'ACQUIRING', sub: 'SEARCHING SKY' };
       if (S.deviceTimeMs) return { led: 'var(--none)', glow: 'rgba(255,106,61,.55)', state: 'NO FIX', sub: 'GNSS TIME — NO FIX' };
       const waiting = S.realConnectedAt && Date.now() - S.realConnectedAt < 6000;
@@ -2885,7 +2889,7 @@ class Component extends DcLite {
       onHdrConnect: () => { this.setState({ hdrPop: false }); if (S && S.real) this.goRoom('device'); else this.connectRealDevice(); },
       hdrConnectLabel: (S && S.real) ? 'DEVICE ROOM →' : 'CONNECT MK IV',
       portLabel: this.portName(S),
-      fixTypeLabel: S ? (S.fix.type === 3 ? '3D' : S.fix.type >= 1 ? '2D' : 'NONE') : '—',
+      fixTypeLabel: S ? (S.fix.valid ? fixKind(S.fix) : 'NONE') : '—',
       satsLabel: S ? (S.fix.sats + '/' + S.sats.filter((x) => x.visible).length) : '—',
       ageLabel: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
       ssThemeDark: this.seg(st.theme === 'dark', true), ssThemeLight: this.seg(st.theme === 'light', false),
@@ -3178,7 +3182,7 @@ class Component extends DcLite {
         const v = this.dsValues.get(s.id), auto = this.dsAuto(s), off = _mode === 'standby', yes = (b) => (b ? 'true' : 'false');
         const val = !s.enabled ? 'OFF' : !v ? 'POLLING' : v.value ?? '⚠ ' + (v.error || 'error');
         return {
-          k: JSON.stringify([s.id, val, auto, s.enabled, off]), name: s.name, endpoint: s.endpoint, val, off, autoOn: yes(auto), pollOn: yes(s.enabled),
+          k: s.id, name: s.name, endpoint: s.endpoint, val, off, autoOn: yes(auto), pollOn: yes(s.enabled),
           onPush: () => this.pushDataSource(s),
           onAuto: () => this.toggleDsAuto(s),
           onTog: () => this.mutateDataSource(s.id, (x) => (x.enabled = !x.enabled, x)),
@@ -3326,11 +3330,9 @@ class Component extends DcLite {
       gammaVal: st.gamma, gammaLabel: st.gamma.toFixed(2),
       onGamma: (e) => { const g = +e.target.value; this.setState({ gamma: g }); this.allFaces((f) => f.setBrightness(Math.pow(this.state.brightness, g))); this.drawChart('gammaCurve'); },
       // DAC-curve editor (Brightness tab). Points drag on the canvas; the numeric grid mirrors them
-      // and each row sends its own stop. The key ENCODES the row (dc-lite's forKey short-circuits on
-      // `k`), so a drag or a connect/disconnect actually re-renders the rail — keyed on the index
-      // alone the grid froze at its first paint and the SEND buttons never re-gated.
+      // and each row sends its own stop.
       dacPts: st.dacCurve.map((p, i) => ({
-        k: (i + 1) + ':' + p.adc + ':' + p.dac, n: 'P' + (i + 1), adc: p.adc, dac: p.dac,
+        key: 'P' + (i + 1), n: 'P' + (i + 1), adc: p.adc, dac: p.dac,
         onSend: () => this.sendDacPoint(i),
       })),
       apDacRevC: this.dacPresetName() === 'revc' ? 'true' : 'false',
@@ -3484,7 +3486,7 @@ class Component extends DcLite {
       cPort: this.portName(S),
       cDevice: conn ? (S.real ? 'Precision Clock Mk IV · STM32 CDC' : 'Emulated Mk IV · no hardware') : '—',
       cSession: S ? this.fmtDur(this.viewNowMs() / 1000 - S.t0) : '—',
-      cFix: S && S.fix.valid ? '3D · HDOP ' + S.fix.hdop.toFixed(2) : (conn ? (S.scenario === 'nofix' ? 'NO FIX' : 'ACQUIRING') : '—'),
+      cFix: S && S.fix.valid ? fixKind(S.fix) + (S.fix.hdop == null ? '' : ' · HDOP ' + S.fix.hdop.toFixed(2)) : (conn ? (S.scenario === 'nofix' ? 'NO FIX' : 'ACQUIRING') : '—'),
       cSats: S && conn ? S.fix.sats + ' / ' + S.sats.filter((x) => x.visible).length : '—',
       cAge: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
       // ---- THE RACK (Law 1) for DEVICE. What am I connected to, and is it healthy — stated before
@@ -3656,9 +3658,9 @@ class Component extends DcLite {
     Object.assign(out, {
       fLat: S.fix.valid ? this.ll(S.fix.lat, true) : '—',
       fLon: S.fix.valid ? this.ll(S.fix.lon, false) : '—',
-      fAlt: S.fix.valid ? S.fix.alt.toFixed(1) + ' m' : '—',
-      fHdop: S.fix.valid ? S.fix.hdop.toFixed(2) : '—',
-      fFix: S.fix.valid ? '3D FIX' : (S.connected ? (S.scenario === 'acquiring' ? 'ACQUIRING' : 'NO FIX') : 'NO DEVICE'),
+      fAlt: S.fix.valid ? num(S.fix.alt, 1, ' m') : '—',
+      fHdop: S.fix.valid ? num(S.fix.hdop, 2) : '—',
+      fFix: S.fix.valid ? fixName(S.fix) : (S.connected ? (S.scenario === 'acquiring' ? 'ACQUIRING' : 'NO FIX') : 'NO DEVICE'),
       fSatsUV: S.fix.sats + ' / ' + vis.length,
       fGrid: this.SIM.maidenhead(S.obs.lat, S.obs.lon).toUpperCase(),
       cSunAlt: sun.el.toFixed(1) + '°', cSunAz: sun.az.toFixed(1) + '°',
@@ -3669,7 +3671,7 @@ class Component extends DcLite {
       sStarted: new Date(S.t0 * 1000).toISOString().slice(11, 19) + ' UTC',
       sPasses: String(S.passes),
       sObs: S.obsCount > 1000 ? (S.obsCount / 1000).toFixed(1) + 'k' : String(S.obsCount),
-      sPeak: S.peakEl.toFixed(1) + '°',
+      sPeak: S.passes ? num(S.peakEl, 0, '°') : '—',
       sCover: Math.round(S.bins.size / (36 * 9) * 100) + '%',
       nGps: String(cnt('G')), nGlo: String(cnt('R')), nGal: String(cnt('E')), nBds: String(cnt('C')),
       // ---- THE RACK (Law 1) for SKY. All six values were already in the right-hand rail; the rack
@@ -3682,12 +3684,12 @@ class Component extends DcLite {
         const hd = valid ? S.fix.hdop : null;
         return {
           kRackSt: valid ? 'live' : 'absent',
-          kConst: valid ? ('G' + cnt('G') + ' R' + cnt('R') + ' E' + cnt('E') + ' C' + cnt('C')) : 'NO FIX',
-          kDopNote: hd == null ? 'NO FIX' : hd < 1 ? 'IDEAL GEOMETRY' : hd < 2 ? 'GOOD GEOMETRY' : hd < 5 ? 'MODERATE' : 'POOR GEOMETRY',
+          kConst: valid ? inViewBySystem(S.sats, ' ') : 'NO FIX',
+          kDopNote: !valid ? 'NO FIX' : hd == null ? 'NOT GIVEN' : hd < 1 ? 'IDEAL GEOMETRY' : hd < 2 ? 'GOOD GEOMETRY' : hd < 5 ? 'MODERATE' : 'POOR GEOMETRY',
           kLatLon: valid ? (S.obs.lat.toFixed(4) + ', ' + S.obs.lon.toFixed(4)) : 'OBSERVER DEFAULT',
           kFixNote: ageS == null ? 'NO FIX' : 'RMC 1 Hz',
           kAgeSt: ageS == null ? 'absent' : ageS < 5 ? 'live' : ageS < 30 ? 'stale' : 'alert',
-          kPeak: 'PEAK EL ' + S.peakEl.toFixed(0) + '°',
+          kPeak: S.passes ? 'PEAK EL ' + num(S.peakEl, 0, '°') : '',
           kRecSt: S.passes > 0 ? 'live' : 'absent',
           kRecSub: S.passes > 0
             ? this.withAge((S.obsCount > 1000 ? (S.obsCount / 1000).toFixed(1) + 'k' : String(S.obsCount)) + ' OBS')
@@ -3735,12 +3737,13 @@ class Component extends DcLite {
       oFilR: () => this.setState({ sigFilter: 'R' }, () => this.drawChart('cn0time')),
       oFilE: () => this.setState({ sigFilter: 'E' }, () => this.drawChart('cn0time')),
       oFilC: () => this.setState({ sigFilter: 'C' }, () => this.drawChart('cn0time')),
-      barRows: !S ? [] : S.sats.filter((x) => x.el > 0).sort((a, b) => b.cn0 - a.cn0).slice(0, 18).map((x) => ({
+      // The strongest first; those without a signal last, with a dash.
+      barRows: !S ? [] : S.sats.filter((x) => x.visible).sort((a, b) => (b.cn0 ?? 0) - (a.cn0 ?? 0)).map((x) => ({
         key: x.key, color: 'var(--' + x.tok + ')',
-        w: Math.min(100, x.cn0 / 55 * 100).toFixed(1) + '%',
-        val: x.cn0.toFixed(1), el: Math.round(x.el) + '°',
-        dim: x.used ? '1' : '0.45',
-        valColor: x.used ? 'var(--txt-hi)' : 'var(--txt)',   // DIM = UNUSED: used values read brightest
+        w: x.cn0 == null ? '0%' : Math.min(100, x.cn0 / 55 * 100).toFixed(1) + '%',
+        val: num(x.cn0), el: num(x.el, 0, '°'),                       // whole dB-Hz and degrees, as the receiver gives them
+        dim: x.used === false ? '0.45' : '1',
+        valColor: x.used === false ? 'var(--txt)' : 'var(--txt-hi)',   // DIM = UNUSED: used values read brightest
       })),
     };
   }
@@ -3859,8 +3862,6 @@ class Component extends DcLite {
   rvGlobe() {
     const st = this.state, S = this.session && this.session.S;
     const sun = S ? this.SIM.sunPos(this.viewNowMs(), S.obs.lat, S.obs.lon) : null;
-    const vis = S ? S.sats.filter((x) => x.visible) : [];
-    const cnt = (id) => vis.filter((x) => x.constId === id).length;
     return {
       cbGTerm: this.cb(st.globeTerm), oGTerm: () => this.setState({ globeTerm: !st.globeTerm }, () => this.drawGround()),
       cbGTrails: this.cb(st.globeTrails), oGTrails: () => this.setState({ globeTrails: !st.globeTrails }, () => this.drawGround()),
@@ -3876,7 +3877,7 @@ class Component extends DcLite {
       cbGClock: this.cb(st.globeClock), oGClock: () => this.setState({ globeClock: !st.globeClock }),
       globeClockOn: st.globeClock,
       gSub: sun ? sun.subLat.toFixed(1) + '° / ' + sun.subLon.toFixed(1) + '°' : '—',
-      gVis: S ? 'G' + cnt('G') + ' · R' + cnt('R') + ' · E' + cnt('E') + ' · C' + cnt('C') : '—',
+      gVis: S ? inViewBySystem(S.sats, ' · ') : '—',
       gClock: new Date(this.viewNowMs()).toISOString().slice(11, 19) + ' UTC',   // the playhead while REVIEWING
       // (used to promise "production uses photographic earth" — a leftover from the macOS-app port
       // plan. This IS production; the cartographic render is the design, so say only what's true.)
@@ -4191,7 +4192,7 @@ class Component extends DcLite {
           if (!constId || !(h > 0) || !Number.isFinite(a)) continue;   // below the horizon, or no position yet (0:0)
           const key = constId + id.slice(2).padStart(2, '0');
           let tr = trails.get(key); if (!tr) { tr = []; trails.set(key, tr); }
-          tr.push({ t: r.t, az: a, el: h, cn0: +cn0 });
+          tr.push({ t: r.t, az: a, el: h, cn0: +cn0 > 0 ? +cn0 : null });
         }
       }
       if ((end != null) !== !!this._reviewing) return;   // REVIEW began or ended while this was in flight
@@ -4983,7 +4984,7 @@ class Component extends DcLite {
     const inView = F.sats.filter((x) => x.visible).length;
     return { ...base, loading: !!P.loading && Math.abs(P.t - R.playT) > 2,
       pos: f.valid ? f.lat.toFixed(5) + ', ' + f.lon.toFixed(5) : 'NO FIX',
-      fix: f.valid ? '3D' + (f.hdop != null ? ' · HDOP ' + f.hdop.toFixed(2) : '') : 'NO FIX',
+      fix: f.valid ? fixKind(f) + (f.hdop != null ? ' · HDOP ' + f.hdop.toFixed(2) : '') : 'NO FIX',
       sats: (f.valid ? f.sats + ' USED · ' : '') + inView + ' IN VIEW',
       temp: last ? p.temp.toFixed(0) + ' °C' : '—',
       skew: last ? last.us.toFixed(2) + ' µs' : '—',

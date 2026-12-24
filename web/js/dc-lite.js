@@ -9,6 +9,8 @@
 //   • style|disabled|value|any-attr="{{name}}"  → set from renderVals each render
 //   • text  …{{name}}…             → substituted each render
 //   • <sc-if value="{{cond}}">…</sc-if>  → subtree shown/hidden by the boolean renderVals value
+//   • <sc-for list="{{items}}" as="r">…{{r.field}}…</sc-for>  → its one element, once for each item. A row belongs
+//     to its item's `k` or `key` (else to its place in the list), stays while the list has it, and gets the new values.
 //
 // Design: scan the DOM ONCE on mount to collect binding points; each render re-runs
 // renderVals() and updates only those points. Handlers are late-bound (read renderVals at
@@ -23,6 +25,7 @@ const EVT = {
   onpointerleave: 'pointerleave', onpointercancel: 'pointercancel',
 };
 const PH = /\{\{\s*([^}]+?)\s*\}\}/g;          // {{ name }}
+const PARTS = /\{\{\s*([^}]+?)\s*\}\}/;       // the same, for split(): text, name, text, name, … text
 const lcFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export class DcLite {
@@ -32,7 +35,7 @@ export class DcLite {
     this.els = {};
     this._binds = [];      // { el, attr, tmpl } or { text, tmpl }  (attr updated each render)
     this._ifs = [];        // { el, name } sc-if conditions
-    this._fors = [];       // { anchor, listName, asVar, tmpl, sig } sc-for repeaters
+    this._fors = [];       // { anchor, listName, asVar, tmpl, rows } sc-for repeaters
     this._pending = false;
     this._cbs = [];
   }
@@ -101,9 +104,7 @@ export class DcLite {
     }
 
     if (tag === 'sc-for') {
-      // <sc-for list="{{items}}" as="r">…{{r.field}}…</sc-for> → repeat the child template
-      // once per list item, binding {{r.*}} against each item. Template children are captured
-      // (not globally scanned) and cloned + per-item-bound at render time.
+      // The template's children are kept apart (not scanned here) and cloned for each row at render time.
       const mL = PH.exec(node.getAttribute('list') || ''); PH.lastIndex = 0;
       const listName = mL ? mL[1].trim() : null;
       const asVar = node.getAttribute('as') || 'item';
@@ -112,7 +113,7 @@ export class DcLite {
       const anchor = document.createElement('div');
       anchor.style.display = 'contents';
       node.replaceWith(anchor);
-      if (listName) this._fors.push({ anchor, listName, asVar, tmpl, sig: null });
+      if (listName) this._fors.push({ anchor, listName, asVar, tmpl, rows: new Map() });
       return;
     }
 
@@ -166,83 +167,74 @@ export class DcLite {
       }
     }
 
-    // sc-for repeaters: when the list signature changes, reconcile by key. A key is stable +
-    // encodes the row's content (forKey), so a matching key means the existing row node can be
-    // reused untouched; only genuinely-new rows are cloned + bound. This keeps a fast-scrolling
-    // 240-line log to ~one clone per frame instead of rebuilding every row every render.
-    for (const f of this._fors) {
-      const arr = Array.isArray(rv[f.listName]) ? rv[f.listName] : [];
-      const keys = new Array(arr.length);
-      for (let i = 0; i < arr.length; i++) keys[i] = forKey(arr[i]);
-      const sig = arr.length + '§' + keys.join('¦');
-      if (sig === f.sig) continue;
-      f.sig = sig;
-      const old = f._byKey || new Map();
-      const next = new Map();
-      const desired = [];
-      for (let i = 0; i < arr.length; i++) {
-        const key = keys[i];
-        let el = old.get(key);
-        if (!el || next.has(key)) {                 // new row (or duplicate key this pass)
-          const clone = f.tmpl.content.cloneNode(true);
-          this._bindForItem(clone, f.asVar, arr[i]);
-          el = clone.firstElementChild;
-          if (!el) continue;
-        }
-        next.set(key, el);
-        desired.push(el);
-      }
-      f.anchor.textContent = '';
-      for (const el of desired) f.anchor.appendChild(el);
-      f._byKey = next;
-    }
+    for (const f of this._fors) this._renderRows(f, Array.isArray(rv[f.listName]) ? rv[f.listName] : []);
   }
 
-  // bind {{asVar.*}} placeholders inside a freshly-cloned sc-for row against one item
-  _bindForItem(frag, asVar, item) {
-    const resolve = (key) => {
-      key = key.trim();
-      if (key === asVar) return item;
-      if (key.startsWith(asVar + '.')) return item ? item[key.slice(asVar.length + 1)] : undefined;
-      return this._rv ? this._rv[key] : undefined;   // fall back to outer scope
-    };
+  // Bring a list's rows up to date. Only what changed is touched: a log of 240 lines that gets one more puts one
+  // row in the page, and a row that stays keeps its element, so a focus in it stays too.
+  _renderRows(f, items) {
+    const had = f.rows, rows = f.rows = new Map();
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      let key = String((item && (item.k ?? item.key)) ?? '#' + i);
+      for (let n = 2, name = key; rows.has(key); n++) key = name + '\0' + n;     // two of one name: the second is a row of its own
+      const row = had.get(key) || this._newRow(f);
+      if (!row) return;
+      row.item = item;
+      for (const b of row.binds) {
+        const v = b.read(item, this._rv);
+        if (v === b.last && !b.user) continue;
+        b.last = v;
+        if (b.text) b.text.nodeValue = v; else applyAttr(b.el, b.attr, v);
+      }
+      rows.set(key, row);
+    }
+    for (const [key, row] of had) if (rows.get(key) !== row) row.el.remove();
+    let at = f.anchor.firstChild;
+    for (const { el } of rows.values()) { if (el === at) at = at.nextSibling; else f.anchor.insertBefore(el, at); }
+  }
+
+  // One row: its element, and where its item's values go in it.
+  _newRow(f) {
+    const first = f.tmpl.content.firstElementChild; if (!first) return null;
+    const row = { el: first.cloneNode(true), item: null, binds: [] };
+    const bind = (b) => row.binds.push({ ...b, last: PH });          // PH: no value yet, not even undefined
     const walk = (node) => {
       if (node.nodeType === 3) {
-        if (node.nodeValue && node.nodeValue.includes('{{')) node.nodeValue = node.nodeValue.replace(PH, (_, k) => fmt(resolve(k)));
+        if (node.nodeValue.includes('{{')) bind({ text: node, read: reader(node.nodeValue, f.asVar, false) });
         return;
       }
       if (node.nodeType !== 1) return;
-      const toRemove = [];
       for (const at of Array.from(node.attributes)) {
-        const an = at.name.toLowerCase(), av = at.value;
-        if (an === 'ref') { toRemove.push(at.name); }
-        else if (EVT[an] && av.includes('{{')) {
-          const m = PH.exec(av); PH.lastIndex = 0;
-          const fn = m ? resolve(m[1]) : null;
-          if (typeof fn === 'function') node.addEventListener(EVT[an], fn);
-          toRemove.push(at.name);
-        } else if (an.startsWith('hint-placeholder')) { toRemove.push(at.name); }
-        else if (av.includes('{{')) {
-          const pure = av.trim().match(/^\{\{\s*([^}]+?)\s*\}\}$/);
-          applyAttr(node, at.name, pure ? resolve(pure[1]) : av.replace(PH, (_, k) => fmt(resolve(k))));
-        }
+        const an = at.name.toLowerCase(), av = at.value, bound = av.includes('{{');
+        if (EVT[an] && bound) {
+          const read = reader(av, f.asVar, true);           // the handler of the row's present item, as at the top level
+          node.addEventListener(EVT[an], (e) => { const fn = read(row.item, this._rv); if (typeof fn === 'function') return fn(e); });
+          node.removeAttribute(at.name);
+        } else if (an === 'ref' || an.startsWith('hint-placeholder')) node.removeAttribute(at.name);
+        // What a user can change in the page as well (`user`) is set at each render, not only when its value changes.
+        else if (bound) bind({ el: node, attr: at.name, read: reader(av, f.asVar, true), user: an === 'value' || an === 'checked' || an === 'defaultvalue' });
       }
-      for (const n of toRemove) node.removeAttribute(n);
       for (const c of Array.from(node.childNodes)) walk(c);
     };
-    for (const c of Array.from(frag.childNodes)) walk(c);
+    walk(row.el);
+    return row;
   }
 }
 
-// a cheap per-item signature so a repeater only rebuilds when its data actually changes
-function forKey(it) {
-  if (it == null) return '';
-  if (typeof it !== 'object') return String(it);
-  if (it.k != null) return String(it.k);
-  if (it.key != null) return String(it.key);
-  let s = '';
-  for (const kk in it) { const v = it[kk]; if (typeof v !== 'function') s += kk + '=' + v + ';'; }
-  return s;
+// A template text → a function (item, page values) → its value. {{r.name}} is the item's, any other name the page's.
+// `raw`: a lone {{name}} keeps its type (a handler, true or false); all else is text.
+function reader(tmpl, as, raw) {
+  const parts = tmpl.split(PARTS);
+  const get = parts.map((p, i) => {
+    if (i % 2 === 0) return null;
+    if (p === as) return (item) => item;
+    if (!p.startsWith(as + '.')) return (item, rv) => (rv ? rv[p] : undefined);
+    const name = p.slice(as.length + 1);
+    return (item) => (item == null ? undefined : item[name]);
+  });
+  if (raw && parts.length === 3 && !parts[0].trim() && !parts[2].trim()) return get[1];
+  return (item, rv) => parts.map((p, i) => (i % 2 ? fmt(get[i](item, rv)) : p)).join('');
 }
 
 // set an attribute/property the way the DOM expects (booleans, form values, style)

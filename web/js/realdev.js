@@ -14,25 +14,25 @@
 
 import { Clock, BridgeClock } from './serial.js?v=27';
 import { ClockSession } from './clock-session.js?v=1';
-import { parseGGA, parseRMC, parseGSA, GSVBuffer } from './nmea.js?v=3';
+import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=4';
 import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms } from './ppsts.js?v=15';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
 // subSatellitePoint reconstructs a sat's ground point from observer-relative
 // az/el (all GSV gives us) — the exact inverse of the sim's forward azel(). The
 // import also runs satpass.js's augmentConstellations() IIFE, which sets
 // .altitudeKm on the shared nmea CONSTELLATIONS entries we read below.
-import { subSatellitePoint } from './satpass.js?v=2';
+import { subSatellitePoint } from './satpass.js?v=3';
 
-// nmea.js CONSTELLATIONS keys/prefixes → the sim's per-constellation metadata
-// (constId / tok / talker / sysId). The sim tags every sat with these and the
-// UI colours + filters by them, so a real sat must carry the same tags.
-//   nmea prefix   sim constId / tok / talker / sysId
-const CONST_MAP = {
+// What a satellite of each system carries in S.sats: the rooms colour, count and filter by it. QZSS has no colour of its
+// own: it is over Asia and the Pacific, and a neutral one says enough.
+const TAGS = {
     G: { constId: 'G', tok: 'gps', talker: 'GP', sysId: 1 }, // GPS
     R: { constId: 'R', tok: 'glo', talker: 'GL', sysId: 2 }, // GLONASS
     E: { constId: 'E', tok: 'gal', talker: 'GA', sysId: 3 }, // Galileo
     C: { constId: 'C', tok: 'bds', talker: 'GB', sysId: 4 }, // BeiDou
+    J: { constId: 'J', tok: 'txt2', talker: 'GQ', sysId: 5 }, // QZSS
 };
+const PASS_GAP_MS = 1800e3;    // out of view for this long, and the next time is a new pass
 
 // A tiny IndexedDB cell for the picked CLOCK-drive handle (FileSystemHandle objects survive a reload only
 // in IndexedDB — localStorage can't hold them). One store, one key; resolves null where IndexedDB is absent.
@@ -71,19 +71,12 @@ export function createRealDevice(session, opts = {}) {
     const now = replay ? () => vNow : () => Date.now();
     let onTraffic = null;   // (ms, text, tx): every line in and command out, as it happens (the browser recorder)
 
-    // Persistent GSV reassembler. Its onSatellites fires (debounced ~100ms)
-    // with a merged, deduped snapshot across all constellations/signals seen
-    // so far; we translate that into sim-shaped S.sats items. A replay runs the
-    // same 100 ms debounce on recorded time (gsvDue), not a timer.
-    const gsv = new GSVBuffer({
-        onSatellites: (sats) => mergeSats(sats),
-        debounceMs: replay ? -1 : 100,
-    });
-    let gsvDue = 0;
+    const sky = new Satellites();     // the receiver's list and the ones it uses
+    const inView = new Map();         // satellite → { at, heard }: its way over the sky, for the SESSION panel
+    let ggaUsed = 0;                  // GGA's own number of used satellites (12 at most)
 
     const gtrailLast = new Map(); // sat.key → last wall-clock ms a ground-trail point was appended
     const trailLast = new Map();  // sat.key → last wall-clock ms a polar az/el trail point was appended
-    const risenReal = new Set();  // sat.key currently above the horizon — rise edges count passes
     let ingesting = false;        // are we CONSUMING this transport? (set on connect, cleared on every leave)
     let held = false;             // REVIEW holds S at the playhead: lines still reach the RX watchdog, not S
     let heldLog = [];             // ...and wait here for the monitor, which shows the replay meanwhile
@@ -91,7 +84,6 @@ export function createRealDevice(session, opts = {}) {
     let obsSeeded = false;        // adopt the device's own fix as the observer once per connection
     let obsAtConnect = null;      // pre-connect observer, restored on disconnect
     let lastHistT = 0;            // last whole-second we sampled POSITION/DOP/continuity history
-    let lastCn0T = 0;             // last whole-second we sampled per-sat C/N0 history
     let lastRxT = 0;              // uwTick-equivalent: last time ANY line arrived (RX-staleness watchdog)
     let rxSeq = 0;                // monotonic id per rx line — survives the 420 front-trim (see log())
 
@@ -120,7 +112,7 @@ export function createRealDevice(session, opts = {}) {
     function wipeTelemetry() {
         S.fix.valid = false;
         S.fix.type = 0;
-        S.sats = [];
+        S.sats = []; sky.clear(); inView.clear();
         S.gtrails.clear(); S.trails.clear(); gtrailLast.clear(); trailLast.clear();
         if (S.cn0Hist && S.cn0Hist.clear) S.cn0Hist.clear();
         if (Array.isArray(S.posHist)) S.posHist.length = 0;
@@ -139,113 +131,58 @@ export function createRealDevice(session, opts = {}) {
         S.bright = null; // $PMBRIT auto-dimmer operating point — likewise
         S.fixAgeT = 0;   // freshness stamp is per-session — never bleed a prior fix/sim value
         lastRxT = 0;     // RX-staleness watchdog resets with the session
-        lastHistT = 0; lastCn0T = 0;
+        lastHistT = 0;
         // The departed device's session statistics leave with it (a later sim starts honest).
         S.passes = 0; S.obsCount = 0; S.peakEl = 0;
         if (S.bins && S.bins.clear) S.bins.clear();
-        risenReal.clear();
         // Restore the observer we adopted from the device fix back to whatever it
         // was before connecting, so the sim resumes from the honest default.
         if (obsAtConnect) { S.obs.lat = obsAtConnect.lat; S.obs.lon = obsAtConnect.lon; S.obsUserSet = !!obsAtConnect.userSet; obsAtConnect = null; }
         S.portLabel = '';
     }
 
-    /// Translate a GSVBuffer snapshot (items: {id, prn, constellation,
-    /// elevation, azimuth, snr}) into the EXACT sim S.sats[] item shape and
-    /// replace S.sats. We rebuild the whole array each snapshot because the
-    /// buffer already merges/dedupes across constellations for us.
-    function mergeSats(sats) {
-        if (held) return;   // a GSV debounce that fires after REVIEW took S must not replace the reviewed sats
-        // A GSV debounce timer scheduled just before an unplug/disconnect can fire
-        // after teardown; without this guard it would repopulate S.sats and the
-        // trail/cn0 buffers with vanished-device satellites in STANDBY.
-        if (!replay && (!S.connected || !S.real)) return;
-        const out = [];
-        const nowMs = now();
-        const tSec = Math.floor(nowMs / 1000);
-        const sampleCn0 = tSec !== lastCn0T; // one C/N0-history point per sat per whole second
-        for (const sat of sats) {
-            const c = sat.constellation;               // nmea CONSTELLATIONS entry (has .altitudeKm)
-            if (!c) continue;
-            const meta = CONST_MAP[c.prefix];          // → sim constId/tok/talker
-            if (!meta) continue;
-            const el = Number.isFinite(sat.elevation) ? sat.elevation : -99;
-            const az = Number.isFinite(sat.azimuth) ? sat.azimuth : 0;
-            const cn0 = Number.isFinite(sat.snr) ? sat.snr : 0;
-            const visible = el > 0;
-            const key = `${meta.constId}${String(sat.prn).padStart(2, '0')}`;
-            // GSV gives only observer-relative az/el, never an orbital sub-point.
-            // Reconstruct the ground point (the sim's `geo`) with the exact inverse
-            // of the sim's forward azel(), using the constellation's nominal orbit
-            // altitude and the current observer (S.obs — the same point the globe
-            // draws as OBS, kept honest by the GGA seeding below). Below the horizon
-            // subSatellitePoint returns null → keep NaN so the globe skips it (its
-            // proj() returns vis:false on NaN) rather than plotting a bogus point.
-            const sp = visible
-                ? subSatellitePoint({ azDeg: az, elDeg: el, constellation: c, observerLat: S.obs.lat, observerLon: S.obs.lon })
-                : null;
-            out.push({
-                // identity — key is the sim's "G02"-style label the UI shows
-                key,
-                constId: meta.constId, tok: meta.tok, talker: meta.talker,
-                sysId: meta.sysId, prn: sat.prn,
-                // live geometry (degrees), matching sim satSnapshot output
-                az, el, cn0,
-                // reconstructed sub-satellite point (NaN when below horizon)
+    /// S.sats from the receiver's list. What it left empty is null: a signal, a direction, whether it is used.
+    /// `report`: a new list has come at this moment, so its readings go into the histories too.
+    function showSky(t, report) {
+        S.sats = sky.list(t).map((s) => {
+            // GSV has no sub-point: it is worked out from the direction, the system's usual height and the observer
+            // (S.obs, which GGA keeps right). Without a direction it is NaN, and the globe leaves the satellite out.
+            const sp = s.el > 0 ? subSatellitePoint({ azDeg: s.az, elDeg: s.el, constellation: s.system, observerLat: S.obs.lat, observerLon: S.obs.lon }) : null;
+            const sat = {
+                key: s.key, ...TAGS[s.system.prefix], prn: s.prn, az: s.az, el: s.el, cn0: s.snr, used: s.used,
+                visible: s.el == null ? s.snr != null : s.el > 0,
                 geo: sp ? { lat: sp.lat, lon: sp.lon } : { lat: NaN, lon: NaN },
-                // "used" isn't in GSV; approximate the sim's rule (in view with
-                // usable signal). The authoritative used-count is S.fix.sats.
-                used: visible && cn0 >= 30,
-                visible,
-            });
-            // Synthesise a ground track for the globe's trail layer. mergeSats
-            // rebuilds S.sats on every GSV frame (~1 Hz), so throttle to one point
-            // per sat per 30 s (≈ the sim's 45-tick cadence) and cap at 40 to bound
-            // memory and keep the trail a sane length.
-            if (sp && (nowMs - (gtrailLast.get(key) || 0) >= 30000)) {
-                let gt = S.gtrails.get(key);
-                if (!gt) { gt = []; S.gtrails.set(key, gt); }
-                // t lets the renderers split the polyline at disconnect gaps instead of drawing
-                // a chord from the last pre-disconnect point to wherever the sat is now.
-                gt.push({ lat: sp.lat, lon: sp.lon, t: tSec });
-                if (gt.length > 40) gt.shift();
-                gtrailLast.set(key, nowMs);
-            }
-            // Polar az/el trail — mirrors sim.tick's cadence (1 pt / 30 s / sat, cap 180
-            // ≈ 90 min). Without this, CONNECTED mode never accumulated sky trails at all:
-            // the polar TRAILS layer and the heatmap's history field only worked in sim.
-            if (visible && (nowMs - (trailLast.get(key) || 0) >= 30000)) {
-                let tr = S.trails.get(key);
-                if (!tr) { tr = []; S.trails.set(key, tr); }
-                tr.push({ t: tSec, az, el, cn0 });
-                if (tr.length > 180) tr.shift();
-                trailLast.set(key, nowMs);
-            }
-            // Per-sat C/N0 history for the "C/N0 over time" chart — mirrors
-            // sim.tick's cn0Hist (one point/sec/sat, cap 1800 ≈ 30 min).
-            if (sampleCn0 && visible) {
-                let ch = S.cn0Hist.get(key);
-                if (!ch) { ch = []; S.cn0Hist.set(key, ch); }
-                ch.push({ t: tSec, v: cn0 });
-                if (ch.length > 3600) ch.shift();   // 1 h of 1 Hz — must cover the largest live WINDOW preset
-            }
+            };
+            if (report && s.at === t && sat.visible) remember(sat, t);
+            return sat;
+        });
+    }
+    /// A new reading of a satellite in view goes into the histories: the ground track and the way over the sky one
+    /// point every 30 s, the C/N0 each time, and the SESSION numbers. Those count what was received: a satellite that the
+    /// receiver knows only from the almanac is no observation.
+    function remember(sat, t) {
+        const ts = Math.floor(t / 1000), { key, az, el, cn0 } = sat;
+        const add = (map, point, keep) => { let h = map.get(key); if (!h) map.set(key, h = []); h.push(point); if (h.length > keep) h.shift(); };
+        const due = (last) => { if (t - (last.get(key) || 0) < 30000) return false; last.set(key, t); return true; };
+        if (el > 0) {
+            if (due(gtrailLast)) add(S.gtrails, { lat: sat.geo.lat, lon: sat.geo.lon, t: ts }, 40);
+            if (due(trailLast)) add(S.trails, { t: ts, az, el, cn0 }, 180);       // 90 min
         }
-        // SESSION statistics — the sim.tick recorder, mirrored at the same 1 Hz gate:
-        // a rise edge counts a pass, peak elevation and 10°×10° coverage bins update,
-        // one observation per visible sat per second. Without this the RECORDED PASSES
-        // panel sat at zero on a connected clock while the simulation counted fine.
-        if (sampleCn0) {
-            const vis = out.filter((s) => s.visible);
-            for (const s of vis) {
-                if (!risenReal.has(s.key)) { risenReal.add(s.key); S.passes += 1; }
-                S.peakEl = Math.max(S.peakEl, s.el);
-                S.bins.add(Math.floor(s.az / 10) + ':' + Math.floor(Math.max(0, s.el) / 10));
-            }
-            for (const k of [...risenReal]) if (!vis.find((s) => s.key === k)) risenReal.delete(k);
-            S.obsCount += vis.length;
-        }
-        if (sampleCn0) lastCn0T = tSec;
-        S.sats = out;
+        let pass = inView.get(key);
+        if (!pass || t - pass.at > PASS_GAP_MS) inView.set(key, pass = { heard: false });
+        pass.at = t;
+        if (cn0 == null) return;
+        if (S.cn0Hist.get(key)?.at(-1)?.t !== ts) add(S.cn0Hist, { t: ts, v: cn0 }, 3600);   // an hour or more: the longest live WINDOW
+        S.obsCount += 1;
+        if (!pass.heard) { pass.heard = true; S.passes += 1; }
+        if (el > 0) { S.peakEl = Math.max(S.peakEl, el); S.bins.add(Math.floor(az / 10) + ':' + Math.floor(el / 10)); }
+    }
+    /// 2D or 3D, and how many satellites are used: GSA says it. Without it the kind is not known (null), and the number
+    /// is GGA's. GGA has room for 12, GSA for 12 of each system, so the larger number is the right one.
+    function solution(t) {
+        const u = sky.used(t);
+        S.fix.type = !S.fix.valid ? 0 : u && u.type > 1 ? u.type : null;
+        S.fix.sats = !S.fix.valid ? 0 : Math.max(ggaUsed, u ? u.used.size : 0);
     }
 
     // ---- $PMTXTS PPS-timing → S.pps (the sim's exact shape) ----------------
@@ -315,7 +252,8 @@ export function createRealDevice(session, opts = {}) {
     function ingestLine(line) {
         const text = String(line).trim();
         if (!text) return;
-        log(text, false);   // the monitor always shows raw traffic — that part is honest either way
+        const fromGnss = text[0] === '$' && text[1] === 'G', damaged = fromGnss && !sentenceOK(text);
+        log(text, damaged);   // the monitor always shows raw traffic — that part is honest either way
         // Telemetry only flows while we are actually CONSUMING a real device. The bridge WebSocket can
         // outlive real-device mode (checkRxStale drops us to Standby while pccd keeps its socket up), and
         // an unguarded ingest would then refill S.pps / S.fix / S.sats the moment the stream resumed —
@@ -326,8 +264,12 @@ export function createRealDevice(session, opts = {}) {
         // so ws.onclose never fires and the app stays CONNECTED on frozen telemetry.
         // Stamp every arriving line; onTick flips to a no-signal state if this ages out.
         lastRxT = now();
+        if (damaged) return;
+        const news = fromGnss ? sky.push(text, lastRxT) : null;
         if (held) return;   // REVIEW owns S: the clock is still alive (watchdog stamped), its telemetry waits
         S.lastRxT = lastRxT;
+        if (news === 'used') solution(lastRxT);
+        if (news) showSky(lastRxT, news === 'list');
 
         // GGA — position + fix quality → S.fix
         if (/GGA/.test(text) && text.startsWith('$')) {
@@ -342,17 +284,11 @@ export function createRealDevice(session, opts = {}) {
                     // simulator, so a real device showed '—' forever and could inherit
                     // a prior sim's timestamp. Stamp it here, exactly as sim.tick does.
                     S.fixAgeT = now();
-                    // GGA's quality field (1=GPS, 2=DGPS, 4=RTK…) is not the
-                    // GSA 2D/3D flag; any positive quality means we have a
-                    // position. Match the sim's convention of type 3 for a
-                    // good fix (the fix panel keys its "3D FIX" label off
-                    // S.fix.valid, and 3 is the sim's locked-fix value).
-                    S.fix.type = 3;
                     S.fix.lat = g.lat;
                     S.fix.lon = g.lon;
-                    if (Number.isFinite(g.altitudeM)) S.fix.alt = g.altitudeM;
-                    if (Number.isFinite(g.hdop)) S.fix.hdop = g.hdop;
-                    S.fix.sats = Number.isFinite(g.satsUsed) ? g.satsUsed : S.fix.sats;
+                    S.fix.alt = g.altitudeM;
+                    S.fix.hdop = g.hdop;
+                    ggaUsed = g.satsUsed;
                     // Observer honesty: the sub-point reconstruction and the globe's
                     // OBS marker both key off S.obs, which otherwise stays at the
                     // Cambridge default. Adopt the device's own fix the first time we
@@ -369,11 +305,9 @@ export function createRealDevice(session, opts = {}) {
                         }
                     }
                 } else {
-                    // fix === 0 → no position
-                    S.fix.valid = false;
-                    S.fix.type = 0;
-                    S.fix.sats = 0;
+                    S.fix.valid = false;                   // fix === 0 → no position
                 }
+                solution(lastRxT);
                 // Sample POSITION-scatter / DOP / continuity history once per whole
                 // second (GGA is ~1 Hz; guard against faster emitters), mirroring
                 // sim.tick so the POSITION room populates on hardware. ENU east/north
@@ -428,11 +362,7 @@ export function createRealDevice(session, opts = {}) {
             return;
         }
 
-        // GSV — satellites in view → GSVBuffer (fires mergeSats on frame close)
-        if (/GSV/.test(text) && text.startsWith('$')) {
-            gsv.push(text);
-            return;
-        }
+        if (/GSV/.test(text) && text.startsWith('$')) return;     // the satellites: `sky` has it
 
         // $PMTXTS — per-PPS timing record → S.pps (drives the Timing room)
         if (text.startsWith('$PMTXTS,')) {
@@ -509,22 +439,19 @@ export function createRealDevice(session, opts = {}) {
     /// history empty, the per-device readings (tempcomp model, transits, ladders, dimmer) absent until
     /// THIS device sends them. connect() and a replay's start share it.
     function freshTelemetry() {
-        S.sats = [];
-        S.fix.valid = false;
-        S.fix.type = 0;
-        S.fix.sats = 0;
+        S.sats = []; sky.clear(); inView.clear();
+        Object.assign(S.fix, { valid: false, type: 0, sats: 0, alt: null, hdop: null, pdop: null, vdop: null });
         // Stale sim ground tracks / trails / chart history must not linger.
         S.gtrails.clear(); S.trails.clear(); gtrailLast.clear(); trailLast.clear();
         if (S.cn0Hist && S.cn0Hist.clear) S.cn0Hist.clear();
         if (Array.isArray(S.posHist)) S.posHist.length = 0;
         if (Array.isArray(S.dopHist)) S.dopHist.length = 0;
         if (Array.isArray(S.fixHist)) S.fixHist.length = 0;
-        lastHistT = 0; lastCn0T = 0;
+        lastHistT = 0;
         // SESSION recorder starts at zero for THIS connection — a prior sim's counts
         // must never headline a real session — and Started means connect, not page load.
         S.passes = 0; S.obsCount = 0; S.peakEl = 0;
         if (S.bins && S.bins.clear) S.bins.clear();
-        risenReal.clear();
         obsSeeded = false;
         S.deviceTimeMs = 0;             // no device time until an RMC lands
 
@@ -696,7 +623,7 @@ export function createRealDevice(session, opts = {}) {
         },
 
         ingestLine,
-        beginIngest() { ingesting = true; },   // arm consumption without a transport (selfTest; mirrors connect())
+        beginIngest() { ingesting = true; },   // take lines without a transport (tests)
         // REVIEW rebuilds S from a recording; while it does, a connected clock's lines must not write into
         // that frame (live GSV replaced the reviewed sky; live fixes joined a week-old position history).
         setHold(v) {
@@ -706,7 +633,7 @@ export function createRealDevice(session, opts = {}) {
             // during REVIEW joins the monitor and the RX clock catches up.
             if (clearOnRelease) { clearOnRelease = false; heldLog = []; wipeTelemetry(); return; }
             if (heldLog.length) { S.nmeaLog.push(...heldLog); if (S.nmeaLog.length > 420) S.nmeaLog.splice(0, S.nmeaLog.length - 420); heldLog = []; }
-            if (lastRxT) S.lastRxT = lastRxT;
+            if (lastRxT) { S.lastRxT = lastRxT; showSky(now(), false); }
         },
         // The browser recorder's tap: fn(ms, text, tx) for every line received and command sent.
         setTrafficTap(fn) { onTraffic = typeof fn === 'function' ? fn : null; },
@@ -714,23 +641,19 @@ export function createRealDevice(session, opts = {}) {
         // ---- REPLAY: recorded lines through this ingest, on the recording's clock (opts.replay) ----
         // replayBegin starts a fresh frame at `ms`, the way a connect does; replayLine feeds one recorded
         // line (tx: a command written to the clock, shown in the monitor only); replayTo advances the
-        // clock with no line, so a GSV frame closed just before the playhead still lands.
+        // clock with no line.
         replayBegin(ms) {
-            vNow = ms; gsvDue = 0; ingesting = true;
-            gsv._buffers.clear(); gsv.closedFrame = false;
+            vNow = ms; ingesting = true;
             freshTelemetry();
             S.t0 = Math.floor(ms / 1000);
             S.obsUserSet = false;   // like a connect: the recorded clock's first fix sets the observer
         },
         replayLine(ms, text, tx) {
-            if (gsvDue && ms >= gsvDue) { vNow = gsvDue; gsvDue = 0; gsv._flush(); }
             vNow = ms;
             if (tx) { log(String(text).trim(), false, 'tx'); return; }
             ingestLine(text);
-            if (gsv.closedFrame) { gsv.closedFrame = false; gsvDue = ms + 100; }
         },
         replayTo(ms) {
-            if (gsvDue && ms >= gsvDue) { vNow = gsvDue; gsvDue = 0; gsv._flush(); }
             if (ms > vNow) vNow = ms;
         },
         replayNow() { return vNow; },
@@ -853,112 +776,5 @@ export function createRealDevice(session, opts = {}) {
             await w.close();
             return true;
         },
-
-        /// Offline self-check: drive ingestLine with fixed, checksum-valid
-        /// sentences against a throwaway state and assert the parsed results.
-        /// No hardware, no randomness — safe to call on load.
-        selfTest() {
-            // Fixed literal sentences with correct XOR checksums (nmea.js splits
-            // on '*' before parsing, so a valid *HH is accepted, not required —
-            // but we include real ones so this doubles as a checksum sanity net).
-            //   GGA: 3D fix (qual 1), 52°12.318'N 000°07.308'E, 21.0m, hdop 0.98, 9 sats
-            const GGA = '$GNGGA,120000.00,5212.31800,N,00007.30800,E,1,09,0.98,21.0,M,45.3,M,,*7A';
-            //   RMC: active, same time, date 03/07/26 → 2026-07-03T12:00:00Z
-            const RMC = '$GNRMC,120000.00,A,5212.31800,N,00007.30800,E,0.03,,030726,,,A*5C';
-            //   GPGSV: one complete frame, 1 of 1, 3 sats (GPS)
-            const GSV = '$GPGSV,1,1,03,02,45,090,44,05,30,180,40,12,60,270,48*47';
-            //   GNGSA: 3D, PRNs 02/05/12, PDOP 2.10, HDOP 0.98, VDOP 1.85
-            const GSA = '$GNGSA,A,3,02,05,12,,,,,,,,,,2.10,0.98,1.85*00';
-
-            // A CONNECTED device: real+connected (mergeSats and the other writers gate on these) and
-            // ingesting armed (ingestLine's guard). selfTest exercises the exact consume-a-real-device path.
-            const fake = { S: { real: true, connected: true, nmeaLog: [], fix: {}, sats: [], obs: { lat: 52.2053, lon: 0.1218, alt: 21.0 }, gtrails: new Map(), trails: new Map(), cn0Hist: new Map(), posHist: [], dopHist: [], fixHist: [], bins: new Set(), passes: 0, peakEl: 0, obsCount: 0 } };
-            const rd = createRealDevice(fake); // isolated instance → its own GSVBuffer
-            rd.beginIngest();                   // ingestLine now no-ops unless consuming (the connect guard) — arm it
-
-            const checks = [];
-            const near = (a, b, tol) => Number.isFinite(a) && Math.abs(a - b) <= tol;
-
-            rd.ingestLine(GSA); // before GGA so PDOP/VDOP are set when the DOP history samples
-            checks.push({ name: 'GSA pdop 2.10 / vdop 1.85', ok: near(fake.S.fix.pdop, 2.10, 0.01) && near(fake.S.fix.vdop, 1.85, 0.01), detail: `pdop=${fake.S.fix.pdop} vdop=${fake.S.fix.vdop}` });
-
-            rd.ingestLine(GGA);
-            checks.push({ name: 'GGA fix.valid', ok: fake.S.fix.valid === true, detail: `valid=${fake.S.fix.valid}` });
-            checks.push({ name: 'GGA fix.type 3D', ok: fake.S.fix.type === 3, detail: `type=${fake.S.fix.type}` });
-            checks.push({ name: 'GGA lat ≈ 52.2053', ok: near(fake.S.fix.lat, 52.2053, 1e-3), detail: `lat=${fake.S.fix.lat}` });
-            checks.push({ name: 'GGA lon ≈ 0.1218', ok: near(fake.S.fix.lon, 0.1218, 1e-3), detail: `lon=${fake.S.fix.lon}` });
-            checks.push({ name: 'GGA alt ≈ 21.0', ok: near(fake.S.fix.alt, 21.0, 0.05), detail: `alt=${fake.S.fix.alt}` });
-            checks.push({ name: 'GGA hdop ≈ 0.98', ok: near(fake.S.fix.hdop, 0.98, 0.01), detail: `hdop=${fake.S.fix.hdop}` });
-            checks.push({ name: 'GGA sats = 9', ok: fake.S.fix.sats === 9, detail: `sats=${fake.S.fix.sats}` });
-
-            rd.ingestLine(RMC);
-            const expectMs = Date.UTC(2026, 6, 3, 12, 0, 0);
-            checks.push({
-                name: 'RMC deviceTimeMs plausible',
-                ok: Number.isFinite(fake.S.deviceTimeMs) && fake.S.deviceTimeMs === expectMs,
-                detail: `deviceTimeMs=${fake.S.deviceTimeMs} expect=${expectMs}`,
-            });
-
-            rd.ingestLine(GSV); // GSVBuffer flush is debounced; force it deterministically
-            // The onSatellites callback runs on a ~100ms timer — flush synchronously in its place, so
-            // selfTest returns without awaiting and leaves no timer behind. A throw here is a real
-            // mergeSats failure (the fake state lacking a field the live one has), so report it.
-            let gsvErr = null;
-            try { rd._flushGsvNow(); } catch (e) { gsvErr = e; }
-
-            const s0 = fake.S.sats[0] || {};
-            checks.push({ name: 'GSV sat count = 3', ok: fake.S.sats.length === 3, detail: gsvErr ? `mergeSats threw: ${gsvErr.message}` : `count=${fake.S.sats.length}` });
-            checks.push({ name: 'GSV sat[0] has az/el/cn0', ok: Number.isFinite(s0.az) && Number.isFinite(s0.el) && Number.isFinite(s0.cn0), detail: `az=${s0.az} el=${s0.el} cn0=${s0.cn0}` });
-            checks.push({ name: 'GSV sat[0] constellation GPS', ok: s0.constId === 'G' && s0.tok === 'gps', detail: `constId=${s0.constId} tok=${s0.tok}` });
-            checks.push({ name: 'GSV sat[0] key formatted', ok: s0.key === 'G02', detail: `key=${s0.key}` });
-            // sub-point reconstruction: az=90/el=45 GPS sat over a Cambridge observer
-            // must yield a finite ground point in-range (east of the observer).
-            const geoOk = s0.geo && Number.isFinite(s0.geo.lat) && Number.isFinite(s0.geo.lon) &&
-                Math.abs(s0.geo.lat) <= 90 && Math.abs(s0.geo.lon) <= 180;
-            checks.push({ name: 'GSV sat[0] geo reconstructed (finite, in-range)', ok: geoOk, detail: `geo=${JSON.stringify(s0.geo)}` });
-
-            // chart-history coverage (POSITION room + C/N0-over-time on hardware)
-            const ph = fake.S.posHist[0] || {};
-            checks.push({ name: 'posHist sampled (finite ENU)', ok: fake.S.posHist.length === 1 && Number.isFinite(ph.e) && Number.isFinite(ph.n), detail: `posHist=${fake.S.posHist.length} e=${ph.e} n=${ph.n}` });
-            const dh = fake.S.dopHist[0] || {};
-            checks.push({ name: 'dopHist sampled (h/p/v)', ok: fake.S.dopHist.length === 1 && near(dh.h, 0.98, 0.01) && near(dh.p, 2.10, 0.01) && near(dh.v, 1.85, 0.01), detail: `dop=${JSON.stringify(dh)}` });
-            checks.push({ name: 'fixHist sampled (3D, 9 sats)', ok: fake.S.fixHist.length === 1 && fake.S.fixHist[0].type === 3 && fake.S.fixHist[0].sats === 9, detail: `fixHist=${JSON.stringify(fake.S.fixHist[0])}` });
-            const ch0 = fake.S.cn0Hist.get('G02') || [];
-            checks.push({ name: 'cn0Hist sampled for G02', ok: ch0.length === 1 && ch0[0].v === 44, detail: `cn0Hist(G02)=${JSON.stringify(ch0)}` });
-
-            //   PMSTAR: two transits (VEGA 754 s → 63° S, M31 space-padded 3541 s → 12° N)
-            const STAR = '$PMSTAR,2,VEGA,754,63,S,M31 ,3541,12,N*43';   // XOR checksum (was *2C — wrong, so parsePMSTAR rejected it)
-            //   PMADEV/PMHDEV: 3 octaves at tau0=1 → taus [1,2,4]
-            const ADEV = '$PMADEV,1767225600,1,512,3,3.2e-11,2.1e-11,1.5e-11*77';
-            const HDEV = '$PMHDEV,1767225600,1,512,3,3.0e-11,2.0e-11,1.4e-11*7C';
-
-            rd.ingestLine(STAR);
-            const star = fake.S.star;
-            checks.push({ name: 'PMSTAR → S.star (2 entries, SD catalogue)', ok: !!star && star.n === 2 &&  star.stars.length === 2, detail: `star=${JSON.stringify(star)}` });
-            checks.push({ name: 'PMSTAR entry parsed (name/sec/alt/dir)', ok: !!star && star.stars[0].name === 'VEGA' && star.stars[0].secToTransit === 754 && star.stars[0].altDeg === 63 && star.stars[0].dir === 'S', detail: `star[0]=${JSON.stringify(star && star.stars[0])}` });
-            rd.ingestLine(STAR.slice(0, -2) + '00');   // corrupt checksum must not replace the good list
-            checks.push({ name: 'PMSTAR corrupt line dropped', ok: fake.S.star === star, detail: 'S.star replaced by a bad-checksum line' });
-
-            rd.ingestLine(ADEV);
-            rd.ingestLine(HDEV);
-            const sb = fake.S.stab;
-            checks.push({ name: 'PMADEV → S.stab.adev (taus 1/2/4)', ok: !!sb && !!sb.adev && sb.adev.kind === 'adev' && JSON.stringify(sb.adev.taus) === '[1,2,4]', detail: `adev=${JSON.stringify(sb && sb.adev)}` });
-            checks.push({ name: 'PMHDEV → S.stab.hdev + history of 2', ok: !!sb && !!sb.hdev && sb.hdev.kind === 'hdev' && sb.hist.length === 2, detail: `hdev=${JSON.stringify(sb && sb.hdev)} hist=${sb && sb.hist.length}` });
-
-            //   PMBRIT: ambient 400 → rail 666 on the BS scale, AUTO, segment balance 63, colons full
-            const BRIT = '$PMBRIT,400,666,A,63,256*4B';
-            rd.ingestLine(BRIT);
-            const br = fake.S.bright;
-            checks.push({ name: 'PMBRIT → S.bright (adc/dac/src/segk/colon)', ok: !!br && br.adc === 400 && br.dac === 666 && br.src === 'A' && br.segk === 63 && br.colon === 256 && br.at > 0, detail: `bright=${JSON.stringify(br)}` });
-            rd.ingestLine(BRIT.slice(0, -2) + '00');   // corrupt checksum must not replace the good reading
-            checks.push({ name: 'PMBRIT corrupt line dropped', ok: fake.S.bright === br, detail: 'S.bright replaced by a bad-checksum line' });
-
-            const pass = checks.every((c) => c.ok);
-            return { pass, checks };
-        },
-
-        // Test hook: flush the GSV buffer synchronously in place of its debounce timer, which is
-        // cancelled so nothing fires later, making selfTest deterministic without awaiting.
-        _flushGsvNow() { clearTimeout(gsv._debounceTimer); gsv._debounceTimer = null; gsv._flush(); },
     };
 }

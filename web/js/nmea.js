@@ -1,31 +1,26 @@
-// NMEA 0183 parsers for GGA (fix + position), RMC (time + date),
-// and GSV (satellites in view). Ports the parsing logic from
-// SerialManager.swift to run against the Web Serial line stream.
+// nmea.js: the receiver's own sentences. GGA (position and fix), RMC (date and time), and GSV with GSA (the
+// satellites). A parser takes one line and gives a plain object, or null for a line that it cannot read.
 //
-// Every parser is pure and synchronous: pass in a raw NMEA line, get back a
-// plain object (or `null` if the sentence is malformed / wrong type).
-//
-// The clock's GNSS module emits talker-prefixed variants: $GP (GPS),
-// $GL (GLONASS), $GA (Galileo), $GB / $BD (BeiDou), and $GN (combined).
-// GGA/RMC typically come as $GN since they're fix-aggregated; GSV is
-// per-constellation.
+// The receiver is of several systems: GGA, RMC and GSA come from all of them together ($GN…), GSV from each
+// ($GP…, $GL…, $GA…, $GB…, $GQ…).
 
+/// The satellite systems. `prefix` starts a satellite's name (G05), `nmea` is the system's number in GSA.
 export const CONSTELLATIONS = {
-    gps:     { id: 'gps',     name: 'GPS',     prefix: 'G', rgb: [0, 122, 255] },
-    glonass: { id: 'glonass', name: 'GLONASS', prefix: 'R', rgb: [255, 59, 48] },
-    galileo: { id: 'galileo', name: 'Galileo', prefix: 'E', rgb: [255, 149, 0] },
-    beidou:  { id: 'beidou',  name: 'BeiDou',  prefix: 'C', rgb: [90, 200, 250] },
+    gps:     { id: 'gps',     name: 'GPS',     prefix: 'G', nmea: 1, talkers: ['GP'],       rgb: [0, 122, 255] },
+    glonass: { id: 'glonass', name: 'GLONASS', prefix: 'R', nmea: 2, talkers: ['GL'],       rgb: [255, 59, 48] },
+    galileo: { id: 'galileo', name: 'Galileo', prefix: 'E', nmea: 3, talkers: ['GA'],       rgb: [255, 149, 0] },
+    beidou:  { id: 'beidou',  name: 'BeiDou',  prefix: 'C', nmea: 4, talkers: ['GB', 'BD'], rgb: [90, 200, 250] },
+    qzss:    { id: 'qzss',    name: 'QZSS',    prefix: 'J', nmea: 5, talkers: ['GQ', 'QZ'], rgb: [142, 142, 147] },
 };
+const SYSTEMS = Object.values(CONSTELLATIONS), byTalker = (t) => SYSTEMS.find((c) => c.talkers.includes(t));
 
-export function constellationFromTalker(talker) {
-    switch (talker) {
-        case '$GP': return CONSTELLATIONS.gps;
-        case '$GL': return CONSTELLATIONS.glonass;
-        case '$GA': return CONSTELLATIONS.galileo;
-        case '$GB': return CONSTELLATIONS.beidou;
-        case '$BD': return CONSTELLATIONS.beidou;
-        default: return null;
-    }
+/// Is this a whole sentence, `$…*HH` with the right checksum? The receiver puts one on every line.
+export function sentenceOK(line) {
+    const star = line.lastIndexOf('*');
+    if (line[0] !== '$' || star < 0 || !/^[0-9A-Fa-f]{2}$/.test(line.slice(star + 1).trim())) return false;
+    let c = 0;
+    for (let i = 1; i < star; i++) c ^= line.charCodeAt(i);
+    return c === parseInt(line.slice(star + 1), 16);
 }
 
 /// Strip the `*XX` checksum and split on commas, keeping empty fields.
@@ -97,110 +92,91 @@ export function parseRMC(line) {
     return { utc, active: true };
 }
 
-/// Parse $xxGSA — DOP + the PRNs used in the position solution.
-/// Fields after the talker: mode(A/M), fixType(1/2/3), 12 PRN slots, PDOP,
-/// HDOP, VDOP[, systemId]. The three DOP values sit at fixed indices 15/16/17
-/// (the 12 PRN slots are always present, even when empty), so a trailing NMEA
-/// 4.10 systemId field doesn't shift them. Returns
-/// { fixType, pdop, hdop, vdop, usedPRNs } or null.
+/// Parse $xxGSA: the precision of the fix, and the satellites in it that are of one system.
+/// Fields after the talker: A/M, fix (1 none, 2 2D, 3 3D), 12 satellite numbers, PDOP, HDOP, VDOP and, since
+/// NMEA 4.10, the system's number. Returns { fixType, pdop, hdop, vdop, used } or null; `used` holds names (G05).
 export function parseGSA(line) {
     const f = splitSentence(line);
     if (f.length < 18) return null;
     if (!f[0].endsWith('GSA')) return null;
     const num = (s) => { const v = parseFloat(s); return Number.isFinite(v) ? v : null; };
-    const usedPRNs = [];
-    for (let i = 3; i <= 14; i++) { const p = parseInt(f[i], 10); if (Number.isFinite(p)) usedPRNs.push(p); }
-    return { fixType: parseInt(f[2], 10) || 0, pdop: num(f[15]), hdop: num(f[16]), vdop: num(f[17]), usedPRNs };
+    const system = SYSTEMS.find((c) => c.nmea === parseInt(f[18], 10)) || byTalker(f[0].slice(1, 3));
+    const used = [];
+    // Without the system: before NMEA 4.10 the numbers from 65 on were GLONASS.
+    for (let i = 3; i <= 14; i++) { const n = parseInt(f[i], 10); if (n > 0) used.push(satName(system || (n > 64 && n < 97 ? CONSTELLATIONS.glonass : CONSTELLATIONS.gps), n)); }
+    return { fixType: parseInt(f[2], 10) || 0, pdop: num(f[15]), hdop: num(f[16]), vdop: num(f[17]), used };
 }
+const satName = (system, n) => system.prefix + String(n).padStart(2, '0');
 
-/// GSV (satellites in view) parser with multi-message reassembly.
-///
-/// GSV is multi-message: a single "frame" may span up to 4 sentences,
-/// each carrying up to 4 satellites. NMEA 4.10+ also appends a signal ID
-/// (e.g. `,1` for GPS L1 C/A) as the trailing field, meaning the same
-/// constellation can emit multiple concurrent GSV streams on different
-/// signals — we key buffers by (talker, signal) so they don't overwrite
-/// each other.
-///
-/// The buffer emits a `satellites` callback with a merged, deduplicated
-/// snapshot once every ~100ms of quiet — same debounce as the Mac app.
-export class GSVBuffer {
-    constructor({ onSatellites, debounceMs = 100 } = {}) {
-        this.onSatellites = onSatellites;
-        this.debounceMs = debounceMs;
-        this._buffers = new Map();    // bufferKey → [{id, prn, constellation, elevation, azimuth, snr}]
-        this._debounceTimer = null;
+/// The satellites as the receiver reports them. Every second it names those in its position (GSA). Every second or
+/// every few seconds it lists all that it knows above the horizon (GSV): a set of sentences for each system and
+/// signal, over half a second or more. Either counts as a whole, when it is over: at the receiver's next sentence of
+/// another kind. The firmware's own lines ($P…) come in between and end nothing.
+/// The caller gives the time in ms, so a replay runs on recorded time.
+export class Satellites {
+    static STAY_MS = 15000;          // how long a list or an answer counts when the receiver sends no newer one (pccd: 15 s)
+
+    constructor() { this.clear(); }
+    clear() {
+        this._sets = new Map();      // talker + signal → { at, sats }
+        this._open = new Map();      // the sets that are coming in: { total, next, sats }
+        this._list = new Map();      // the whole sets of the report that is coming in
+        this._gsa = null;            // the answer that is coming in: { type, used }
+        this._used = null;           // the last whole one, with its time `at`
     }
 
-    push(line) {
-        const fields = splitSentence(line);
-        if (fields.length < 4) return;
-        if (!fields[0].endsWith('GSV')) return;
-        const talker = fields[0].slice(0, 3);
-        const constellation = constellationFromTalker(talker);
-        if (!constellation) return;
-
-        const numMsg = parseInt(fields[1], 10);
-        const msgNum = parseInt(fields[2], 10);
-        if (!Number.isFinite(numMsg) || !Number.isFinite(msgNum)) return;
-
-        // Detect trailing signal ID (NMEA 4.10+): when data-field count is
-        // 4n+1, the extra field is the signal-ID byte.
-        const dataFields = fields.length - 4;
-        const signalId = (dataFields > 0 && dataFields % 4 === 1) ? (fields[fields.length - 1] || '') : '';
-        const bufferKey = `${talker}_${signalId}`;
-
-        if (msgNum === 1) {
-            this._buffers.set(bufferKey, []);
+    /// One of the receiver's sentences. Returns what it completed: 'list' (GSV), 'used' (GSA), or null. The two follow
+    /// each other, so one sentence ends one of them at most.
+    push(line, t) {
+        const kind = line.slice(3, 6);
+        if (line[0] !== '$' || line[1] === 'P') return null;
+        let done = null;
+        if (kind !== 'GSV' && this._list.size) {
+            for (const [key, sats] of this._list) this._sets.set(key, { at: t, sats });
+            this._list.clear(); done = 'list';
         }
-        if (!this._buffers.has(bufferKey)) {
-            // First message we've seen for this key wasn't msgNum 1 —
-            // drop rather than record a partial frame.
-            return;
+        if (kind !== 'GSA' && this._gsa) { this._used = { at: t, ...this._gsa }; this._gsa = null; done = 'used'; }
+        if (kind === 'GSV') this._gsv(splitSentence(line));
+        else if (kind === 'GSA') {
+            const a = parseGSA(line); if (!a) return done;
+            const g = (this._gsa ??= { type: 0, used: new Set() });
+            g.type = Math.max(g.type, a.fixType);
+            for (const name of a.used) g.used.add(name);
         }
-
-        for (let i = 4; i + 3 < fields.length; i += 4) {
-            const prn = parseInt(fields[i], 10);
-            const elevation = parseInt(fields[i + 1], 10);
-            const azimuth = parseInt(fields[i + 2], 10);
-            const snrRaw = fields[i + 3];
-            if (!Number.isFinite(prn) || !Number.isFinite(elevation) || !Number.isFinite(azimuth)) continue;
-            const snr = snrRaw === '' ? null : parseInt(snrRaw, 10);
-            this._buffers.get(bufferKey).push({
-                id: `${constellation.prefix}${prn}`,
-                prn,
-                constellation,
-                elevation,
-                azimuth,
-                snr: Number.isFinite(snr) ? snr : null,
-            });
-        }
-
-        if (msgNum === numMsg && this.onSatellites) {
-            // debounceMs < 0: the owner runs the debounce on its own clock (a replay keeps recorded
-            // time, not wall time) — mark the frame closed and let it call _flush().
-            if (this.debounceMs < 0) { this.closedFrame = true; return; }
-            clearTimeout(this._debounceTimer);
-            this._debounceTimer = setTimeout(() => this._flush(), this.debounceMs);
-        }
+        return done;
     }
 
-    _flush() {
-        // Dedup across all buffers by satellite id, preferring entries
-        // with SNR data (same precedence rule as the Mac app).
-        const merged = new Map();
-        for (const sats of this._buffers.values()) {
-            for (const sat of sats) {
-                const existing = merged.get(sat.id);
-                if (existing) {
-                    if (existing.snr == null && sat.snr != null) {
-                        merged.set(sat.id, sat);
-                    }
-                } else {
-                    merged.set(sat.id, sat);
-                }
+    _gsv(f) {
+        const system = byTalker(f[0].slice(1, 3)), total = parseInt(f[1], 10), n = parseInt(f[2], 10);
+        if (!system) return;
+        const key = f[0] + ((f.length - 4) % 4 === 1 ? f[f.length - 1] : '');      // one field more than four for each satellite: the signal
+        const set = n === 1 ? { total, next: 1, sats: [] } : this._open.get(key);
+        if (!set || set.total !== total || set.next !== n) { this._open.delete(key); return; }   // a sentence is missing: the last whole set stays
+        const num = (v) => (/^-?\d+$/.test(v) ? parseInt(v, 10) : null);
+        for (let i = 4; i + 3 < f.length; i += 4) {
+            const prn = num(f[i]), el = num(f[i + 1]), az = num(f[i + 2]), snr = num(f[i + 3]);
+            if (prn > 0) set.sats.push({ key: satName(system, prn), system, prn, el: az == null ? null : el, az: el == null ? null : az, snr: snr > 0 ? snr : null });
+        }
+        if (n < total) { set.next++; this._open.set(key, set); return; }
+        this._open.delete(key);
+        this._list.set(key, set.sats);
+    }
+
+    /// Those in the position: { type: 1 none, 2 2D, 3 3D; used: names }. null: the receiver has not said for 15 s.
+    used(t) { return this._used && t - this._used.at <= Satellites.STAY_MS ? this._used : null; }
+
+    /// All that the receiver knows above the horizon: [{ key, system, prn, el, az, snr, used, at }]. null is what it did
+    /// not give: a direction, a signal, whether the satellite is used. `at`: when this reading came. On two signals
+    /// the stronger one counts.
+    list(t) {
+        const used = this.used(t), out = new Map();
+        for (const { at, sats } of this._sets.values()) {
+            if (t - at > Satellites.STAY_MS) continue;
+            for (const s of sats) {
+                const other = out.get(s.key);
+                if (!other || (s.snr ?? 0) > (other.snr ?? 0)) out.set(s.key, { ...s, used: used ? used.used.has(s.key) : null, at });
             }
         }
-        this.onSatellites(Array.from(merged.values()));
+        return [...out.values()];
     }
 }

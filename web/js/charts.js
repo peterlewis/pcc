@@ -43,6 +43,10 @@ function clear(ctx, w, h, tok) { ctx.clearRect(0, 0, w, h); ctx.fillStyle = tok.
 
 function sq(ctx, x, y, s) { ctx.fillRect(x - s / 2, y - s / 2, s, s); }
 
+// The colour of a track by the first letter of its satellite's name: the satellite itself may have set.
+const SYSTEM_TOK = { G: 'gps', R: 'glo', E: 'gal', C: 'bds', J: 'txt2' };
+const trackColor = (tok, key) => tok[SYSTEM_TOK[key[0]]] || tok.txt3;
+
 // ---------------------------------------------------------------- sky plot
 export function drawSky(canvas, tok, data, opts) {
   const { ctx, w, h } = c2d(canvas);
@@ -95,7 +99,7 @@ export function drawSky(canvas, tok, data, opts) {
     }
     // current sats — the design blob: radius 30, centre alpha .16 (bright foreground)
     for (const s of data.sats) {
-      if (s.el < 0) continue;
+      if (!(s.el > 0)) continue;
       const [x, y] = pt(s.az, s.el);
       blob(x, y, 30, 0.16);
     }
@@ -145,8 +149,7 @@ export function drawSky(canvas, tok, data, opts) {
     const gapMax = Math.max(150, Math.min(900, span / 240));
     ctx.lineWidth = 1;
     for (const [key, tr] of data.trails) {
-      const sat = data.sats.find((s) => s.key === key);
-      ctx.strokeStyle = (sat && tok[sat.tok]) || tok[{ G: 'gps', R: 'glo', E: 'gal', C: 'bds' }[key[0]]] || tok.txt3;
+      ctx.strokeStyle = trackColor(tok, key);
       let curA = -1;
       for (let i = 1; i < tr.length; i++) {
         if (tr[i].el < -2 || tr[i - 1].el < -2) continue;
@@ -182,16 +185,16 @@ export function drawSky(canvas, tok, data, opts) {
     ctx.font = F9; ctx.fillText('MOON', x + 8, y + 3); ctx.globalAlpha = 1;
   }
 
-  // satellites
+  // satellites: size = C/N0, filled = used, faint = no signal. One without a direction has no place here (null).
   ctx.font = F9; ctx.textAlign = 'left';
   for (const s of data.sats) {
-    if (s.el < 0) continue;
+    if (!(s.el > 0)) continue;
     const [x, y] = pt(s.az, s.el);
     const col = tok[s.tok];
-    const size = 3.5 + Math.max(0, (s.cn0 - 24)) / 28 * 5;
+    const size = 3.5 + 5.5 * cn0Part(s.cn0);
     ctx.fillStyle = col; ctx.strokeStyle = col;
-    if (s.used) sq(ctx, x, y, size);
-    else { ctx.globalAlpha = 0.75; ctx.strokeRect(x - size / 2, y - size / 2, size, size); ctx.globalAlpha = 1; }
+    if (s.used !== false) sq(ctx, x, y, size);
+    else { ctx.globalAlpha = s.cn0 == null ? 0.4 : 0.75; ctx.strokeRect(x - size / 2, y - size / 2, size, size); ctx.globalAlpha = 1; }
     if (opts.labels) { ctx.fillStyle = tok.txt3; ctx.fillText(s.key, x + size / 2 + 3, y + 3); }
   }
 
@@ -253,19 +256,24 @@ function nowEdge(ctx, tok, fr) {
 }
 
 // ---------------------------------------------------------------- C/N0 vs elevation
+// The C/N0 scale of every chart, dB-Hz. A receiver behind a window still tracks at 6: a scale from 15 put one reading in
+// six below the frame.
+const CN0_LO = 5, CN0_HI = 55, CN0_TICKS = [10, 20, 30, 40, 50];
+const cn0Part = (v) => Math.max(0, Math.min(1, ((v ?? CN0_LO) - CN0_LO) / (CN0_HI - CN0_LO)));
+const cn0Ticks = (ctx, tok, fr) => yTicks(ctx, tok, fr, CN0_TICKS.map((v) => ({ v, f: cn0Part(v) })), (v) => v);
 export function drawCn0Elev(canvas, tok, sats, showMedian) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
   const fr = frame(ctx, w, h, tok, { ml: 34 });
-  const X = (el) => fr.X(el / 90), Y = (c) => fr.Y((c - 15) / 40);
-  yTicks(ctx, tok, fr, [20, 30, 40, 50].map((v) => ({ v, f: (v - 15) / 40 })), (v) => v);
+  const X = (el) => fr.X(el / 90), Y = (c) => fr.Y(cn0Part(c));
+  sats = sats.filter((s) => s.el > 0 && s.cn0 != null);
+  cn0Ticks(ctx, tok, fr);
   ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   for (const e of [0, 30, 60, 90]) ctx.fillText(e + '°', X(e), fr.m.t + fr.ih + 4);
   ctx.textAlign = 'left';
   ctx.fillText('dB-Hz', fr.m.l + 4, fr.m.t + 3);
   for (const s of sats) {
-    if (s.el < 0) continue;
-    ctx.fillStyle = tok[s.tok]; ctx.globalAlpha = s.used ? 1 : 0.45;
+    ctx.fillStyle = tok[s.tok]; ctx.globalAlpha = s.used === false ? 0.45 : 1;
     sq(ctx, X(s.el), Y(s.cn0), 4);
   }
   ctx.globalAlpha = 1;
@@ -299,7 +307,7 @@ export function drawCn0Time(canvas, tok, series, spanSec, now, note) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
   const fr = frame(ctx, w, h, tok, { ml: 34 });
-  yTicks(ctx, tok, fr, [20, 30, 40, 50].map((v) => ({ v, f: (v - 15) / 40 })), (v) => v);
+  cn0Ticks(ctx, tok, fr);
   xTimeTicks(ctx, tok, fr, h, spanSec);
   ctx.save();
   ctx.beginPath(); ctx.rect(fr.m.l, fr.m.t, fr.iw, fr.ih); ctx.clip();
@@ -309,7 +317,7 @@ export function drawCn0Time(canvas, tok, series, spanSec, now, note) {
     for (const p of tr.pts) {
       const f = 1 - (now - p.t) / spanSec;
       if (f < 0) continue;
-      const x = fr.X(f), y = fr.Y((p.v - 15) / 40);
+      const x = fr.X(f), y = fr.Y(cn0Part(p.v));
       started ? ctx.lineTo(x, y) : ctx.moveTo(x, y); started = true;
     }
     ctx.stroke();
@@ -402,7 +410,7 @@ export function drawContinuity(canvas, tok, hist, spanSec, now, ttffSec, t0, not
   for (const p of hist) {
     const f = 1 - (now - p.t) / spanSec;
     if (f < 0) continue;
-    ctx.fillStyle = p.type === 3 ? tok.lock : p.type >= 1 ? tok.acq : tok.none;
+    ctx.fillStyle = p.type === 3 || p.type == null ? tok.lock : p.type >= 1 ? tok.acq : tok.none;      // null: a fix, 2D or 3D not known
     ctx.globalAlpha = 0.9;
     ctx.fillRect(fr.X(f), fr.m.t + 3, Math.max(1, fr.iw / spanSec + 0.5), bandH);
   }
@@ -845,10 +853,7 @@ export function drawGlobe(canvas, tok, g) {
     const span = g.opts.trailAge || 1800;   // fade over the actual TRAIL window (was hardcoded 30 min)
     for (const [key, tr] of g.gtrails) {
       if (tr.length < 2) continue;
-      // Colour by constellation even for a sat not currently in view (long tracks span below-horizon
-      // spans): prefer the live sat's tok, else derive from the PRN prefix (G/R/E/C).
-      const sat = g.sats.find((x) => x.key === key);
-      const col = (sat && tok[sat.tok]) || tok[{ G: 'gps', R: 'glo', E: 'gal', C: 'bds' }[key[0]]] || tok.txt3;
+      const col = trackColor(tok, key);
       const refT = tr[tr.length - 1].t || nowS;
       let prev = null, pq = null;
       for (const p of tr) {
@@ -882,8 +887,8 @@ export function drawGlobe(canvas, tok, g) {
     ctx.fillStyle = col; ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.arc(g0.x, g0.y, 1.3, 0, TAU); ctx.fill();
     ctx.globalAlpha = 1;
     // the satellite itself — glowing
-    ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = sat.used ? 10 : 6;
-    ctx.beginPath(); ctx.arc(fx, fy, sat.used ? 3.4 : 2.4, 0, TAU); ctx.fill();
+    ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = sat.used === false ? 6 : 10;
+    ctx.beginPath(); ctx.arc(fx, fy, sat.used === false ? 2.4 : 3.4, 0, TAU); ctx.fill();
     ctx.shadowBlur = 0;
     if (g.opts.labels) { ctx.fillStyle = tok.txt3; ctx.fillText(sat.key, fx + 5, fy + 3); }
   }
@@ -989,8 +994,7 @@ export function drawMap(canvas, tok, g) {
     const span = g.opts.trailAge || 1800;   // fade over the actual TRAIL window
     for (const [key, tr] of g.gtrails) {
       if (tr.length < 2) continue;
-      const sat = g.sats.find((x) => x.key === key);
-      const col = (sat && tok[sat.tok]) || tok[{ G: 'gps', R: 'glo', E: 'gal', C: 'bds' }[key[0]]] || tok.txt3;
+      const col = trackColor(tok, key);
       const refT = tr[tr.length - 1].t || nowS;
       let prev = null, pq = null;
       for (const p of tr) {
@@ -1012,9 +1016,9 @@ export function drawMap(canvas, tok, g) {
   for (const sat of g.sats) {
     if (!sat.geo || !Number.isFinite(sat.geo.lat) || !Number.isFinite(sat.geo.lon)) continue;
     const p = P(sat.geo.lon, sat.geo.lat), col = tok[sat.tok] || tok.txt3;
-    ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = sat.used ? 8 : 4;
-    ctx.globalAlpha = sat.used ? 1 : 0.6;
-    ctx.beginPath(); ctx.arc(p.x, p.y, sat.used ? 3 : 2.2, 0, TAU); ctx.fill();
+    ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = sat.used === false ? 4 : 8;
+    ctx.globalAlpha = sat.used === false ? 0.6 : 1;
+    ctx.beginPath(); ctx.arc(p.x, p.y, sat.used === false ? 2.2 : 3, 0, TAU); ctx.fill();
     ctx.shadowBlur = 0; ctx.globalAlpha = 1;
     if (g.opts.labels) { ctx.fillStyle = tok.txt3; ctx.fillText(sat.key, p.x + 5, p.y + 3); }
   }

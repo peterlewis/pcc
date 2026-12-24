@@ -15,7 +15,7 @@
 // layer (skytrailstore.js) and the renderers (polar.js / globe.js) consume
 // them.
 
-import { CONSTELLATIONS } from './nmea.js?v=3';
+import { CONSTELLATIONS } from './nmea.js?v=4';
 
 // MARK: - Observation record -----------------------------------------------
 
@@ -361,7 +361,7 @@ export const RetentionWindow = {
 /// nmea.js owns the dict; this augments it in place the first time the
 /// module loads so callers don't have to import two sources. Idempotent.
 (function augmentConstellations() {
-    const altitudes = { gps: 20200, glonass: 19100, galileo: 23222, beidou: 21528 };
+    const altitudes = { gps: 20200, glonass: 19100, galileo: 23222, beidou: 21528, qzss: 35786 };
     for (const key of Object.keys(CONSTELLATIONS)) {
         const c = CONSTELLATIONS[key];
         if (!c.altitudeKm) c.altitudeKm = altitudes[key] ?? 20200;

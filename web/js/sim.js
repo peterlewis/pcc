@@ -532,11 +532,12 @@ export function createSession(opts = {}) {
       return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="PCC Web"><trk><name>PCC session</name><trkseg>\n${pts}\n</trkseg></trk></gpx>`;
     },
     toJSON() {
+      const round1 = (v) => (v == null ? null : +v.toFixed(1));
       return JSON.stringify({
         session: { started: new Date(t0 * 1000).toISOString(), observer: obs, grid: maidenhead(obs.lat, obs.lon) },
         stats: { passes: S.passes, observations: S.obsCount, peakEl: +S.peakEl.toFixed(1), fixes: S.posHist.length },
         pps: { samples: S.pps.samples.length, jitterSeries: S.pps.list.length, fit: fitQuad(S.pps.samples) },
-        satellites: S.sats.filter((s) => s.visible).map((s) => ({ id: s.key, az: +s.az.toFixed(1), el: +s.el.toFixed(1), cn0: +s.cn0.toFixed(1), used: s.used })),
+        satellites: S.sats.filter((s) => s.visible).map((s) => ({ id: s.key, az: round1(s.az), el: round1(s.el), cn0: round1(s.cn0), used: s.used })),
       }, null, 2);
     },
     toNMEA() { return S.nmeaLog.filter((l) => l.dir === 'rx').map((l) => l.text).join('\n'); },
