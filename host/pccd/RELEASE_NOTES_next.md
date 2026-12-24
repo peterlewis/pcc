@@ -19,22 +19,20 @@ Daemons on v0.4.1+ update in place: **DEVICE → UPDATES → UPDATE NOW**.
   the reason, and the app records in the browser until there is room.
 - **It says when the computer's time is too far out.** Pulses more than 0.5 s away are not used. The
   log and `/health` (`far_offset_s`) now say so; set the computer's time once and they count again.
-
-## Safer
-
-Versions up to 0.11.0 had security weaknesses. A web page could read the recordings, which say where
-the clock is, and send commands to the clock. Another program on the same computer could replace
-`pccd`. This version fixes them, so please update.
-
-- **An update is checked before any of it runs.** On macOS the program must carry the release
-  signature, and the app and the installer must be the ones it was packed with.
 - **It uses the clock's own port and drive only**, by their USB IDs. Other boards are left alone.
-- **It answers this computer's own pages and the hosted app**, and no other site.
-- **Other accounts cannot open the recordings**, which say where the clock is. Programs on this
-  computer can still ask pccd for them, as the app does.
 - **A wrong date deletes nothing.** Old recordings go only while the clock agrees with the
   computer's date, and the charts show every row of a day that began with a wrong one.
-- **The installer keeps your options.** Every installed file belongs to root.
+- **The installer keeps your options.**
+
+## Security
+
+- **Other web sites are refused.** Only this computer's own pages and the hosted app can read the
+  recordings and send commands to the clock. Before, any web page could.
+- **Only a checked update can replace `pccd`.** On macOS the program must carry the release
+  signature, and the app and the installer must be the ones it was packed with. Every installed file
+  belongs to root. Before, another program on the same computer could replace it.
+- **Other accounts cannot open the recordings**, which say where the clock is. Programs on this
+  computer can still ask pccd for them, as the app does.
 
 ## Changed
 
