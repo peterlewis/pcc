@@ -129,9 +129,9 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=101'), import('./charts.js?v=111'), import('./realdev.js?v=126'), import('./emu-driver.js?v=46'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=101'), import('./charts.js?v=111'), import('./realdev.js?v=126'), import('./emu-driver.js?v=47'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
-      try { localStorage.removeItem('pccweb.cuckoo'); } catch (e) {}   // parked feature's persisted setting — clear the ghost
+      try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession({ preroll: 1560 });
       this.realdev = RD.createRealDevice(this.session); // real Mk IV over Web Serial -> same session.S
       // ONE RECORDER: with no pccd recorder behind this connection, the browser keeps the clock's stream
@@ -174,6 +174,8 @@ class Component extends DcLite {
       const text = this.cfgEd.runningText;
       this.emuReady = ED.createEmuDriver({ config: text }).then((d) => {
         this.emu = d; this._emuLast = performance.now();
+        d.setLive(this.appMode() === 'connected');
+        d.setLocation(this.here.lat, this.here.lon, this.here.src);
         if (this.cfgEd.runningText !== text) this.runSettings();
       }).catch((e) => console.error('[pcc] emu init failed:', e));
       CH.loadLand().then((l) => { this.land = l; this.landTried = true; if (this.state.section === 'ground') this.drawChart(this.state.groundProj === 'flat' ? 'map' : 'globe'); });
@@ -472,8 +474,7 @@ class Component extends DcLite {
   emuObserverTag() {
     if (!this.emu) return '';
     const s = this.emu.state();
-    const src = s.geo === 'device' ? 'DEVICE GPS' : s.geo === 'manual' ? 'MANUAL'
-      : s.geo === 'denied' ? 'DEFAULT · LOCATION DENIED' : 'DEFAULT';
+    const src = this.placeName();
     // Sat data is CelesTrak-only now — no synthetic fallback. Honest tag: the real count when we have
     // TLEs (live or cached), else why we don't (policy block vs simply no data yet).
     const sats = s.satsReal ? (this.emu.sats().length + ' REAL SATS IN VIEW')
@@ -548,39 +549,36 @@ class Component extends DcLite {
   }
   // ---------- sky-history persistence ----------
   // The SKY accumulations (az/el trails, ground tracks, C/N0 + pos/DOP/fix histories) build up over
-  // hours and used to die on every reload. Persist them, honouring the three-state model: REAL and
-  // SIM histories live in separate buckets and only ever restore into their own kind — sim data can
-  // never dress up as a real sky. A deliberate SIMULATION STOP clears its bucket (ending the fiction
-  // ends its history); a reload or an accidental unplug of a real clock gets its sky back.
-  skyHistKey(kind) { return 'pccweb.skyHist.' + kind; }
+  // hours and used to die on every reload. The clock's are kept, so a reload or a lost connection gets the
+  // sky back. A simulation computes its own at each start.
+  SKY_HIST = 'pccweb.skyHist.real';
   saveSkyHistory() {
     const S = this.session && this.session.S;
-    if (!S || !S.connected || this._reviewing) return;   // REVIEW's S is the replayed past, not this sky
-    const kind = S.real ? 'real' : 'sim';
+    if (!S || !S.connected || !S.real || this._reviewing) return;   // REVIEW's S is the replayed past, not this sky
     const m2a = (m) => [...m.entries()];
     const payload = {
       v: 1, savedAt: Date.now(), obs: S.obs ? { lat: S.obs.lat, lon: S.obs.lon } : null,
       trails: m2a(S.trails), gtrails: m2a(S.gtrails),
       // With a pccd archive on the bridge host, that is the system of record — this store becomes a
       // paint cache for instant reload, so the bulky series keep only a short tail. Web Serial (no
-      // daemon) and sim sessions keep the full depth: nothing else records those.
-      cn0: [...S.cn0Hist.entries()].map(([k, h]) => [k, h.slice(this.state.bridgeInfo && this.state.bridgeInfo.history && S.real ? -120 : -600)]),
-      posHist: (this.state.bridgeInfo && this.state.bridgeInfo.history && S.real) ? S.posHist.slice(-600) : S.posHist,
-      dopHist: (this.state.bridgeInfo && this.state.bridgeInfo.history && S.real) ? S.dopHist.slice(-600) : S.dopHist,
-      fixHist: (this.state.bridgeInfo && this.state.bridgeInfo.history && S.real) ? S.fixHist.slice(-600) : S.fixHist,
+      // daemon) keeps the full depth: nothing else records it.
+      cn0: [...S.cn0Hist.entries()].map(([k, h]) => [k, h.slice(this.state.bridgeInfo && this.state.bridgeInfo.history ? -120 : -600)]),
+      posHist: (this.state.bridgeInfo && this.state.bridgeInfo.history) ? S.posHist.slice(-600) : S.posHist,
+      dopHist: (this.state.bridgeInfo && this.state.bridgeInfo.history) ? S.dopHist.slice(-600) : S.dopHist,
+      fixHist: (this.state.bridgeInfo && this.state.bridgeInfo.history) ? S.fixHist.slice(-600) : S.fixHist,
     };
-    try { localStorage.setItem(this.skyHistKey(kind), JSON.stringify(payload)); }
+    try { localStorage.setItem(this.SKY_HIST, JSON.stringify(payload)); }
     catch (e) {
       // quota: retry without the bulkier histories — the sky trails are the part people miss
       try { payload.cn0 = []; payload.posHist = []; payload.dopHist = []; payload.fixHist = [];
-        localStorage.setItem(this.skyHistKey(kind), JSON.stringify(payload)); } catch (e2) {}
+        localStorage.setItem(this.SKY_HIST, JSON.stringify(payload)); } catch (e2) {}
     }
   }
-  restoreSkyHistory(kind) {
+  restoreSkyHistory() {
     const S = this.session && this.session.S;
     if (!S) return;
     let p = null;
-    try { p = JSON.parse(localStorage.getItem(this.skyHistKey(kind)) || 'null'); } catch (e) {}
+    try { p = JSON.parse(localStorage.getItem(this.SKY_HIST) || 'null'); } catch (e) {}
     if (!p || p.v !== 1) return;
     if (Date.now() - p.savedAt > 12 * 3600e3) return;   // half a sidereal lap — older sky is stale
     // Adopt the saved observer BEFORE restoring, so the connect-time obs-seed (realdev.js: first
@@ -588,7 +586,7 @@ class Component extends DcLite {
     // was actually collected at. Same place -> the seed is a no-op and the restored sky survives;
     // genuinely moved -> the seed still (correctly) clears the now-stale trails. Without this the
     // restore was wiped ~1 s after connect for every user not sitting at the default meridian.
-    if (kind === 'real' && p.obs && Number.isFinite(p.obs.lat) && Number.isFinite(p.obs.lon) && S.obs && !S.obsUserSet) {
+    if (p.obs && Number.isFinite(p.obs.lat) && Number.isFinite(p.obs.lon) && S.obs && !S.obsUserSet) {
       S.obs.lat = p.obs.lat; S.obs.lon = p.obs.lon;
     }
     const into = (arr, m) => { for (const [k, v] of arr || []) if (!m.has(k)) m.set(k, v); };
@@ -596,7 +594,7 @@ class Component extends DcLite {
     if (!S.posHist.length && p.posHist) S.posHist.push(...p.posHist);
     if (!S.dopHist.length && p.dopHist) S.dopHist.push(...p.dopHist);
     if (!S.fixHist.length && p.fixHist) S.fixHist.push(...p.fixHist);
-    if (this.session.log) this.session.log('rx', 'sky history restored (' + kind + ', saved ' + Math.round((Date.now() - p.savedAt) / 60000) + ' min ago)');
+    if (this.session.log) this.session.log('rx', 'sky history restored (saved ' + Math.round((Date.now() - p.savedAt) / 60000) + ' min ago)');
   }
 
   // STANDBY face: the user's own system time, no GPS fix. Big row = HH:MM:SS (24h), the three
@@ -604,45 +602,57 @@ class Component extends DcLite {
   // decimal point off, colon steady (no PPS heartbeat to sync to). Same firmware-shaped frame the
   // emulator emits, so it flows through applyDeviceFrame unchanged — no fabricated precision.
   paintStandby() { this.paintFaceAt(new Date()); }
-  // Start / stop SIMULATION — one switch drives both data sources of the simulated world: the
-  // emulator's virtual GPS (the clock face) and the sim telemetry session (sats / charts). Never
-  // available while a real device is connected (sim and real never mix).
+  // Start / stop SIMULATION: one switch for both sources of the simulated world, the emulator's virtual GPS (the
+  // face) and the simulated session (satellites, charts). A clock and a simulation never run together: the clock wins.
   setSim(on) {
     on = !!on;
-    if (this.session && this.session.S && this.session.S.real) return;   // real device owns the app
+    const S = this.session && this.session.S;
+    if (!S || on === !!this.state.sim || (on && S.real)) return;
+    if (this._reviewing) this.exitReview();  // REVIEW has S: give it back first
     this.setState({ sim: on });
     this._emuLast = performance.now();       // resume the emulator cleanly (no dt spike from the pause)
     if (on) {
-      this.runSettings(true);                                             // the simulated clock powers on
-      if (this.session && !this.session.S.connected) { this.session.connect(); this.session.log && this.session.log('tx', 'SIMULATION START'); }
-      this.restoreSkyHistory('sim');   // reload continuity — sim history only ever restores into sim
-      // Ask the browser for a location ONLY here — when the user opts into a simulation. Standby
-      // never prompts; a real clock brings its own GPS fix. Skip if already located (device/manual).
-      if (this.emu && this.emu.state && this.emu.state().geo === 'default') this.geolocate(true);
+      this.runSettings(true);                // the simulated clock powers on
+      this.session.connect(); this.session.log('tx', 'SIMULATION START');
+      if (this.home.src === 'default') this.geolocate(true);   // the one time that the app asks without a click on a location button
     } else {
-      if (this.session && this.session.S.connected && !this.session.S.real) { this.session.disconnect(); this.session.log && this.session.log('tx', 'SIMULATION STOP'); }
-      try { localStorage.removeItem(this.skyHistKey('sim')); } catch (e) {}   // deliberate stop ends the fiction AND its history
-      this.setState({ scenario: 'locked' });
+      // What belongs to the simulation goes with it: its telemetry, its place and its switches.
+      if (S.connected && !S.real) { this.session.disconnect(); this.session.log('tx', 'SIMULATION STOP'); }
+      this.session.setScenario('locked'); this.setState({ scenario: 'locked' });
+      if (this.emu) this.emu.setSignal(true);
+      if (!S.real) { this.runSettings(true); this.goHome(); }
     }
     this.syncFaces();
   }
 
-  // --- Observer location cascade: DEFAULT (Greenwich) → BROWSER (on simulation start) → the
-  // connected clock's own GPS fix. One setter keeps the emulator state, the panel inputs and the
-  // observer tag in agreement, so the shown lat/lon always reflects the best-known source. ------
-  applyEmuLoc(la, lo, src) {
-    if (!this.emu || !isFinite(la) || !isFinite(lo)) return Promise.resolve(null);
-    const z = this.emu.setLocation(la, lo, src);   // manual → a promise resolving to the zone
-    this.setState({});                             // the fields, the observer tag and the precision panel follow
-    return Promise.resolve(z);
+  // ---------- the observer's place ----------
+  // `here` is where the face and the sky are computed for. `home` is the app's own place: Greenwich, or the one set
+  // in Standby. A simulation starts at home and may go elsewhere, a clock brings its own fix, and after both the app
+  // is home again. src: default · denied · device (the browser's location) · manual · clock · none (no fix yet).
+  home = { lat: 51.4779, lon: -0.0015, src: 'default' };
+  here = this.home;
+  placeName() { return { default: 'DEFAULT', denied: 'DEFAULT · LOCATION DENIED', device: 'THIS COMPUTER', manual: 'SET BY HAND', clock: 'CLOCK GPS', none: 'NO FIX' }[this.here.src]; }
+  setPlace(lat, lon, src) {
+    const S = this.session && this.session.S, mode = this.appMode();
+    if (!S || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) || (mode === 'connected') !== (src === 'clock')) return;
+    const moved = Math.max(Math.abs(lat - S.obs.lat), Math.abs(lon - S.obs.lon));
+    this.here = { lat, lon, src };
+    if (mode === 'standby') this.home = this.here;
+    S.obs.lat = lat; S.obs.lon = lon; S.obsUserSet = src === 'manual';
+    if (this.emu) this.emu.setLocation(lat, lon, src);
+    if (moved > 1) this.globeRot = { lat, lon };
+    if (mode === 'simulation' && moved) { this.session.disconnect(); this.session.connect(); }   // its sky is computed for one place
+    this.setState({});
   }
-  // Ask the browser for the location. Fires only on a user action or when a simulation starts —
-  // never automatically at boot. Silent on refusal (flags DEFAULT · LOCATION DENIED honestly).
+  goHome() { if (!this._reviewing) this.setPlace(this.home.lat, this.home.lon, this.home.src); }
+  // Ask the browser. The answer counts only while the app is still in the state that asked.
   geolocate(auto) {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    const mode = this.appMode();
+    if (mode === 'connected' || typeof navigator === 'undefined' || !navigator.geolocation) return;
+    const then = (fn) => (p) => { if (this.appMode() === mode && !this._reviewing) fn(p); };
     navigator.geolocation.getCurrentPosition(
-      (p) => this.applyEmuLoc(p.coords.latitude, p.coords.longitude, 'device'),
-      () => { if (this.emu && this.emu.denyGeo) { this.emu.denyGeo(); this.setState({}); } },
+      then((p) => this.setPlace(p.coords.latitude, p.coords.longitude, 'device')),
+      then(() => { if (this.here.src === 'default') this.setPlace(this.here.lat, this.here.lon, 'denied'); }),
       { timeout: 8000, maximumAge: auto ? 600000 : 60000 });
   }
   driveEmu() {
@@ -686,7 +696,6 @@ class Component extends DcLite {
         this._fedNmea = new WeakSet();
         for (const it of log) if (it && typeof it === 'object') this._fedNmea.add(it);   // skip the backlog; feed from now on
         this._lastPpsSec = null;
-        this._emuFixLat = null; this._emuFixLon = null;   // re-adopt the clock's own fix as the observer
       }
       for (let i = 0; i < log.length; i++) {
         const it = log[i];
@@ -704,18 +713,9 @@ class Component extends DcLite {
         else if (/PMTXTS/.test(it.text)) { m = it.text.match(/PMTXTS,\d+,(\d+)/); if (m) ppsSec = String(+m[1] % 60).padStart(2, '0'); }
         if (ppsSec !== null && ppsSec !== this._lastPpsSec) { this._lastPpsSec = ppsSec; this.emu.pulsePps(); }
       }
-      // The observer follows the clock: mirror its own GPS fix into BOTH the emulator location
-      // (drives the face + panel) AND the session observer S.obs (drives astronomy — sat trails,
-      // globe, sidereal/solar), so the whole app uses the ACTUAL position, not the browser/default.
-      // Only on a real move, and only if the user hasn't deliberately pinned the observer.
-      const S = this.session.S;
-      if (S.fix && S.fix.valid && isFinite(S.fix.lat) && isFinite(S.fix.lon) && !S.obsUserSet &&
-          this.emu.state().geo !== 'manual' &&   // a deliberate manual pin still wins
-          (this._emuFixLat == null || Math.abs(S.fix.lat - this._emuFixLat) > 1e-4 || Math.abs(S.fix.lon - this._emuFixLon) > 1e-4)) {
-        this._emuFixLat = S.fix.lat; this._emuFixLon = S.fix.lon;
-        this.emu.setLocation(S.fix.lat, S.fix.lon, 'device');
-        S.obs.lat = S.fix.lat; S.obs.lon = S.fix.lon;   // astronomy reference frame tracks the fix
-      }
+      // The observer is where the clock's own fix is. Only a real move counts (0.0001 degree, about 10 m).
+      const F = this.session.S.fix, at = this.here;
+      if (F && F.valid && (at.src !== 'clock' || Math.abs(F.lat - at.lat) > 1e-4 || Math.abs(F.lon - at.lon) > 1e-4)) this.setPlace(F.lat, F.lon, 'clock');
     } else {   // NOT connected → the virtual GPS owns the firmware. Unconditional (same self-healing
       // rationale as the standby branch): setLive(false) is a boolean store, free at frame rate.
       this.emu.setLive(false); this._emuLive = false;
@@ -852,11 +852,14 @@ class Component extends DcLite {
     if (again && ed !== this.appCfg) ed.unread();
     else (ed = new SettingsEditor()).load(DEFAULT_CONFIG, 'unread');
     this.useEditor(ed);
+    if (this.emu) this.emu.setLive(true);
+    this.here = { ...this.home, src: 'none' };         // the clock's fix is still to come
     this.runSettings(true);
   }
   editApp() {
     if (this.cfgEd === this.appCfg) return;
     this.useEditor(this.appCfg);
+    if (this.emu) this.emu.setLive(false);
     this.runSettings(true);
   }
   // The settings that run are now others: the emulator reads them, and every control shows them. Nothing goes to a
@@ -3085,7 +3088,7 @@ class Component extends DcLite {
     const lat = S && S.obs ? S.obs.lat : NaN, lon = S && S.obs ? S.obs.lon : NaN;
     if (Number.isFinite(lat) && Number.isFinite(lon)) {
       try { gridV = ASTRO.maidenhead(lat, lon); gridSt = standby ? 'stale' : 'live'; } catch (e) { gridV = dash; }
-      gridS = S && S.obsUserSet ? 'SET BY HAND' : (standby ? 'DEFAULT' : 'FROM FIX');
+      gridS = this._reviewing ? 'RECORDED FIX' : this.placeName();
     }
 
     // 6 · SOURCE — which of the three states is driving the face, and where it comes from.
@@ -3378,27 +3381,16 @@ class Component extends DcLite {
       // about to overrule would be a control with no effect.
       onBright: (e) => { const b = (+e.target.value) / 100; this.setState({ brightness: b, brightSrc: 'slider' }); this.allFaces((f) => f.setBrightness(Math.pow(b, this.state.gamma))); this.drawChart('gammaCurve'); if (this.state.brightLock) { this.devBright(b); this.emuBright(b); } },
       // Observer location shim: drives the emulator's virtual GPS (sidereal/solar/grid + real sky).
-      emuLatVal: this.emu ? this.emu.state().lat.toFixed(4) : '51.4779',
-      emuLonVal: this.emu ? this.emu.state().lon.toFixed(4) : '-0.0015',
+      emuLatVal: this.here.lat.toFixed(4), emuLonVal: this.here.lon.toFixed(4),
       emuObserverTag: this.emuObserverTag(),
       emuTzTag: this.emuTzTag(),
       // In CONNECTED mode the observer IS the clock's own GPS fix — the app reflects it, it can't
       // override it. Lock the location controls (device drives location); editable in sim/standby.
-      obsCtrlDisabled: this.appMode() === 'connected',
+      obsCtrlDisabled: this.appMode() === 'connected' || !!this._reviewing,
       obsGeoStyle: 'display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--face-led,#ff4530);background:transparent;border:1px solid var(--face-led,#ff4530);border-radius:5px;padding:8px 13px;cursor:' + (this.appMode() === 'connected' ? 'not-allowed;opacity:.4' : 'pointer'),
       obsSetStyle: 'font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--txt);background:var(--well);border:1px solid var(--line2);padding:6px 12px;margin-left:4px;cursor:' + (this.appMode() === 'connected' ? 'not-allowed;opacity:.4' : 'pointer'),
       onGeolocate: () => this.geolocate(false),
-      onSetLoc: () => {
-        const la = parseFloat(this.els.emuLat && this.els.emuLat.value);
-        const lo = parseFloat(this.els.emuLon && this.els.emuLon.value);
-        // Resolve the observed location's zone (ZoneDetect) then, if a real clock is attached,
-        // mirror that zone to it so device and emulator agree — otherwise the device keeps the
-        // browser zone while the emulator shows the observed one.
-        this.applyEmuLoc(la, lo, 'manual').then((zone) => {
-          const S = this.session && this.session.S;
-          if (zone && S && S.real && this.realdev) this.devSend('zone_override = ' + zone);
-        });
-      },
+      onSetLoc: () => this.setPlace(parseFloat(this.els.emuLat && this.els.emuLat.value), parseFloat(this.els.emuLon && this.els.emuLon.value), 'manual'),
       // CUCKOO schedule segmented control (persisted)
       cbBrightLock: this.cb(st.brightLock), oBrightLock: () => this.toggleBrightLock(),
       brightLockNote: st.brightLock ? 'UNLOCK RESTORES AUTO (SENSOR)' : 'LOCK TO HOLD THIS VALUE ON THE CLOCK',
@@ -3443,16 +3435,7 @@ class Component extends DcLite {
       oDgOff: () => this.set2({ diag: 'off' }), oDgTest: () => this.set2({ diag: 'test', standby: false }), oDgVbat: () => this.set2({ diag: 'vbat', standby: false }), oDgSat: () => this.set2({ diag: 'satview', standby: false }),
       tzVal: st.tzOverride, onTz: (e) => this.setState({ tzOverride: e.target.value }),
       mxVal: st.matrixFreq, onMx: (e) => this.setState({ matrixFreq: e.target.value }),
-      onApplyPos: () => {
-        const la = parseFloat(this.els.latIn && this.els.latIn.value), lo = parseFloat(this.els.lonIn && this.els.lonIn.value);
-        if (isNaN(la) || isNaN(lo) || Math.abs(la) > 85 || Math.abs(lo) > 180 || !this.session) return;
-        const S = this.session.S;
-        S.obs.lat = la; S.obs.lon = lo;
-        S.obsUserSet = true; // a deliberate pin — real-device fix seeding must not override it
-        S.posHist.length = 0; S.trails.clear(); S.gtrails.clear(); S.cn0Hist.clear(); S.bins.clear();
-        this.globeRot = { lon: lo, lat: la };
-        this.onTickStats(); this.setState({}); requestAnimationFrame(() => this.drawCharts());
-      },
+      onApplyPos: () => this.setPlace(parseFloat(this.els.latIn && this.els.latIn.value), parseFloat(this.els.lonIn && this.els.lonIn.value), 'manual'),
       onReboot: () => {
         if (!(this.session && this.session.S.connected && !this.session.S.rebooting)) return;
         if (!this.state.rebootArm) {
@@ -3488,6 +3471,7 @@ class Component extends DcLite {
     if (this._left) return;
     this._tries = 0;
     this.setState({ linkLost: 'lost' });
+    this.goHome();
     this.retryLater();
   }
   retryLater() { clearTimeout(this._retry); this._retry = setTimeout(() => this.keepConnected(), retryDelay(this._tries++)); }
@@ -3502,23 +3486,23 @@ class Component extends DcLite {
     if (this.state.linkLost && !this._left && !S.connected && !this.state.sim) this.retryLater();
   }
   // DISCONNECT, for whatever is there: the clock, the wait for one, or a simulation.
-  leaveClock() {
+  async leaveClock() {
     clearTimeout(this._retry);
     const S = this.session && this.session.S;
     if (this.state.sim) this.setSim(false);
     else {
       this.setLeft(true);
-      if (S && S.real && this.realdev) this.realdev.disconnect();
-      this.editApp();
+      if (S && S.real && this.realdev) await this.realdev.disconnect();
+      this.editApp(); this.goHome();
     }
     if (this.session) this.session.log('tx', 'CLOSE');
-    this.setState({ linkLost: null, scenario: 'locked' }); this.syncFaces();
+    this.setState({ linkLost: null }); this.syncFaces();
   }
 
   // Connect to a real Mk IV. From a click it may open the browser's port picker (Web Serial needs the
   // click); `quiet` is an attempt nobody clicked for (keepConnected).
   async connectRealDevice({ quiet = false } = {}) {
-    if (!this.realdev || this._connecting || (this.session && this.session.S.connected)) return;
+    if (!this.realdev || this._connecting || this.appMode() === 'connected') return;
     if (!quiet) this.setLeft(false);
     // A hosted page that has neither Web Serial nor a bridge in sight: the way through is the local app,
     // and the band says so — a bare "no transport" error left people guessing which address to use.
@@ -3529,14 +3513,16 @@ class Component extends DcLite {
       return;
     }
     if (this._reviewing) this.exitReview();   // a connect starts the live buffers afresh: give S back first
+    this.setSim(false);                       // no line of the clock may meet the simulated ones
     this._connecting = true;
     try {
       await this.realdev.connect({ quiet });
       clearTimeout(this._retry);
+      this.setSim(false);                     // one that was started while this waited
       this.editClock(this.state.linkLost === 'lost');
       if (this.state.linkLost) this.setState({ linkLost: null });
       try { localStorage.setItem('pcc.realDeviceSeen', '1'); } catch (e) { /* private mode */ }
-      this.restoreSkyHistory('real');   // reload/unplug continuity — a real sky only restores into a real session
+      this.restoreSkyHistory();
       this.setState({});
       // config.txt by itself: through pccd when it sees the drive, else a remembered handle whose permission
       // still holds. Deferred a beat so the connect's own log lines land first.
@@ -3696,8 +3682,8 @@ class Component extends DcLite {
       readCfgStyle: this.btn(false, this.appMode() === 'standby' || !(this.bridgeDrive() || (typeof window !== 'undefined' && ('showDirectoryPicker' in window || 'showOpenFilePicker' in window)))),
       // SIMULATE is a toggle, never greyed by history — only blocked while a real device is live.
       // CONNECT DEVICE needs A transport: Web Serial or a detected pccd bridge (any browser).
-      realDisabled: conn || !(serialOk || bridgeOk), connectDisabled: !!(S && S.real), discDisabled: !conn && !st.linkLost,
-      btnRealStyle: this.btn(true, conn || !(serialOk || bridgeOk)), btnConnStyle: this.btn(false, !!(S && S.real)), btnDiscStyle: this.btn(false, !conn && !st.linkLost),
+      realDisabled: !!(S && S.real) || !(serialOk || bridgeOk), connectDisabled: !!(S && S.real), discDisabled: !conn && !st.linkLost,
+      btnRealStyle: this.btn(true, !!(S && S.real) || !(serialOk || bridgeOk)), btnConnStyle: this.btn(false, !!(S && S.real)), btnDiscStyle: this.btn(false, !conn && !st.linkLost),
       simBtnLabel: st.sim ? 'STOP SIMULATION' : 'SIMULATE',
       realSeen, isReal: !!(S && S.real),
       supSerial: serialOk ? 'AVAILABLE' : 'NOT AVAILABLE', supSerialC: serialOk ? 'var(--lock)' : 'var(--none)',
@@ -5130,6 +5116,7 @@ class Component extends DcLite {
     if (this._fedNmea && S.nmeaLog) for (const it of S.nmeaLog) if (it && typeof it === 'object') this._fedNmea.add(it);
     this._archTrail = null;
     this.reviewPause();
+    if (this.appMode() === 'standby') this.goHome();      // the clock may have gone meanwhile
     if (this.drawCharts) this.drawCharts();
     this.setState({});
   }

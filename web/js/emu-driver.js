@@ -99,7 +99,8 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     lapse: false,                      // time-lapse: the thresholds are seconds, not hours
     holdoverFade: false, fadeAge: 0,   // significance_fade: on? + swept holdover age (s) under time-lapse
     zone: null,                        // zone_override: wins over every other zone, as on the clock
-    locZone: null,                     // the zone at a position set by hand (ZoneDetect); wins over the browser's
+    locZone: null,                     // the zone at a position set by hand (ZoneDetect); wins over the browser's,
+                                       // and a clock on the wire (live) does not use it
     tzZone: 'UTC', tzAge: 0,
     live: false };   // LIVE = fed by a real device's NMEA (not the virtual GPS)
 
@@ -158,15 +159,16 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // Resolve the zone at an observed position via the firmware's own ZoneDetect, then adopt it.
   async function resolveZoneFromPos(la, lo) {
     if (!tzBytes || !(await ensureTzMap())) return null;  // needs both /TZRULES.BIN and /TZMAP.BIN
+    if (state.geo !== 'manual' || state.lat !== la || state.lon !== lo) return null;   // elsewhere by now
     const zone = E.zoneFromPos(la, lo);                   // e.g. "America/New_York" (also loads its rules)
     if (zone) { state.locZone = zone; tzZoneLoaded = zone; applyTz(); }
-    return zone || null;                                  // so the caller can mirror it to a connected clock
+    return zone || null;
   }
   // Set the observer's timezone. Prefers the firmware's real rules[] engine (loadZone -> DST handled
   // automatically by setNextTimestamp each second); without the rules file it is the browser's offset.
   // Called whenever a zone changes, and cheaply each minute for the label.
   function applyTz() {
-    const zone = state.zone || state.locZone || browserTz().zone;
+    const zone = state.zone || (!state.live && state.locZone) || browserTz().zone;
     state.tzAge = 0;
     if (tzZoneLoaded === zone) { state.tzZone = zone; return; }
     if (tzBytes && E.loadZone(zone) === 0) { tzZoneLoaded = state.tzZone = zone; return; }   // firmware DST engine now authoritative
@@ -231,7 +233,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     E.clearMenu();
     readFile(Object.entries(POWER_ON).filter(([, v]) => v != null).map(([k, v]) => `${k} = ${v}`).join('\n'));
     loadConfig(text);
-    E.setPos(state.lat, state.lon);
+    if (state.live) E.setPos(-9999, -9999); else E.setPos(state.lat, state.lon);   // live: the clock's sentences bring it
     E.setAdc(state.adc);
     E.setVbus(state.vbus ? 1 : 0);
     E.poll();
@@ -258,18 +260,12 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     state.lat = la; state.lon = lo; state.geo = src || state.geo;
     if (gps) { gps.lat = la; gps.lon = lo; }
     E.setPos(la, lo); refreshSats();
-    // A manually-observed location may be in a different zone than the browser — resolve it from the
-    // position via ZoneDetect (lazy 12 MB map). Auto-geolocation ('device') ≈ the browser zone, so
-    // skip the download there. Returns a promise → the resolved zone, so a caller can mirror it to a
-    // connected clock.
+    // A place set by hand may be in another zone than the browser: the firmware's ZoneDetect finds it, in a 12 MB
+    // map that is loaded then. Every other place is taken to be in the browser's zone.
     if (src === 'manual') return resolveZoneFromPos(la, lo);
+    if (state.locZone) { state.locZone = null; applyTz(); }
     return Promise.resolve(null);
   }
-
-  // NOTE: the browser is NOT asked for a location at boot. Standby keeps the DEFAULT observer
-  // (Greenwich); the app requests geolocation only when a SIMULATION is started, and a connected
-  // clock overrides it with its own GPS fix. See app-controller: geolocate() / driveEmu (connected).
-  function denyGeo() { if (state.geo === 'default') state.geo = 'denied'; }
 
   // Decode the firmware's latched segment buffers into a device frame for the faces.
   function frame() {
@@ -330,7 +326,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // --- LIVE (real hardware) — feed the connected Mk IV's own NMEA/PPS into the SAME firmware
     // renderer, so it reconstructs exactly what the physical clock shows, with its REAL fix. This
     // is the elegant half of "one renderer": swap the virtual GPS for the real serial stream. ---
-    setLive(on) { state.live = !!on; if (on) applyTz(); },   // stop the virtual GPS; keep the observer's zone
+    setLive(on) { if (state.live === !!on) return; state.live = !!on; applyTz(); },   // the virtual GPS stops; the zone is no longer that of a place set by hand
     feedLine(nmea) { if (nmea) { E.feedNmea(nmea); drain(); } },   // one raw $Gx sentence from the device
     pulsePps() { E.pps(); drain(); },                              // one PPS edge (from $PMTXTS or the RMC second)
     frame,
@@ -387,7 +383,6 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // their own curve to dim with the digits.
     colonScale(dac) { return E.colonScale(dac | 0); },
     setLocation(la, lo, src = 'manual') { return setLoc(la, lo, src); },   // returns a promise → resolved zone (manual)
-    denyGeo,   // browser refused / failed geolocation → keep DEFAULT but flag it honestly
     // real sats currently reported (with az/el/cn0) — for the app to plot the true constellation
     sats() { return gps ? gps.shownSats : []; },
     satsLoaded() { return tracker.loaded; },

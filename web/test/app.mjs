@@ -1,0 +1,86 @@
+// The whole app in Node: its real code and the real firmware, with a page that has no elements. `app.rv()` is what
+// the page would show (every {{name}} of index.html), and a test calls the app's own functions as the buttons do.
+// Nothing here reaches the network: `fetch` answers from this folder, from the pretend pccd, or with 404.
+import { readFileSync } from 'node:fs';
+import { fakeBridge, frame, tick } from './fakes.mjs';
+
+const web = new URL('../', import.meta.url);
+const store = (init = {}) => {
+    const m = new Map(Object.entries(init));
+    return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), clear: () => m.clear() };
+};
+const set = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+let n = 0;
+
+/// Start the app. `files` is the pretend clock's drive ({ 'config.txt': text, ... }), read through pccd.
+/// `clock: false` starts pccd without a clock on USB, `pccd: false` without pccd. `left`: the user pressed
+/// DISCONNECT in this tab before, so the app does not connect by itself.
+/// `app.geo` answers the browser's question for the location: app.geo.answer(lat, lon) or app.geo.refuse().
+export async function startApp({ files = {}, clock = true, pccd = true, local = {}, left = false } = {}) {
+    const listeners = () => ({ addEventListener() {}, removeEventListener() {} });
+    const page = { protocol: 'http:', hostname: 'localhost', host: 'localhost:4192', port: '4192', pathname: '/', search: '', hash: '', origin: 'http://localhost:4192', href: 'http://localhost:4192/', reload() {}, replace() {}, assign() {} };
+    set('document', { baseURI: web.href, getElementById: () => ({ nodeType: 9 }), documentElement: { dataset: {} }, visibilityState: 'visible', ...listeners() });
+    set('window', { ...listeners(), matchMedia: () => ({ matches: true, ...listeners() }), location: page, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1 });
+    set('location', page);
+    const geo = { asked: [], answer: (lat, lon) => geo.asked.splice(0).forEach((q) => q.yes({ coords: { latitude: lat, longitude: lon } })), refuse: () => geo.asked.splice(0).forEach((q) => q.no({ code: 1 })) };
+    set('navigator', { geolocation: { getCurrentPosition: (yes, no) => geo.asked.push({ yes, no }) } });
+    set('localStorage', store(local));
+    set('sessionStorage', store(left ? { 'pcc.left': '1' } : {}));
+    set('indexedDB', { open: () => ({}) });          // a database that never opens: the browser log stays off
+    set('requestAnimationFrame', () => 0);          // no frames by themselves: a test calls app.frame()
+    set('cancelAnimationFrame', () => {});
+    for (const name of ['setInterval', 'setTimeout']) {   // the app's timers must not keep the test alive
+        const real = globalThis[name];
+        if (!real.unrefs) set(name, Object.assign((...a) => { const t = real(...a); if (new Error().stack.includes('/web/js/')) t.unref?.(); return t; }, { unrefs: true }));
+    }
+    const drive = { ...files };
+    const bridge = fakeBridge({
+        running: pccd,
+        health: files['config.txt'] == null ? {} : { drive: '/Volumes/CLOCK' },
+        routes: {
+            '/drive': (u, init) => {
+                const name = u.searchParams.get('file');
+                if (init.method === 'POST') { drive[name] = init.body; return Response.json({ ok: true, version: 'v2' }); }
+                return drive[name] == null ? new Response('', { status: 404 }) : new Response(drive[name], { headers: { 'X-Mtime': '1798000000', 'X-Version': 'v1' } });
+            },
+        },
+    });
+    bridge.plugged = clock; bridge.drive = drive;
+    const answer = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+        const u = new URL(String(url), web);
+        if (u.protocol !== 'file:') return answer(url, init);
+        try { const b = readFileSync(u); return new Response(b); } catch { return new Response('', { status: 404 }); }
+    };
+    await import(`../js/app-controller.js?app=${++n}`);
+    const app = window.__pcc;
+    app.bridge = bridge; app.geo = geo;
+    app.rv = () => app.renderVals();
+    /// `ms` of the app's running time, one drawn frame every 100 ms.
+    app.frame = (ms = 100) => { for (let t = 0; t < ms; t += 100) { app._emuLast = performance.now() - 100; app.driveEmu(); } };
+    for (let i = 0; i < 200 && !(app.ready && app.emuReady); i++) await tick(10);
+    await app.emuReady;
+    await tick();
+    return app;
+}
+
+/// What the clock sends in the second `t` (epoch, UTC), with a fix at `lat`, `lon`. `fix: false`: no satellites.
+/// The rest of $PMTXTS as a good clock has it: `ns` the phase, `flags` 7 = valid, pulse, good RTC.
+export function second(t, { lat = 51.4779, lon = -0.0015, fix = true, seq = t % 100000, ns = 0, calerr = -40, sincecal = t % 63, temp = 32, flags = fix ? 7 : 5, sats = 9 } = {}) {
+    const d = new Date(t * 1000), two = (v) => String(v).padStart(2, '0');
+    const hms = two(d.getUTCHours()) + two(d.getUTCMinutes()) + two(d.getUTCSeconds()) + '.000', dmy = two(d.getUTCDate()) + two(d.getUTCMonth() + 1) + two(d.getUTCFullYear() % 100);
+    const dm = (v, w) => { const a = Math.abs(v), g = Math.floor(a); return String(g).padStart(w, '0') + ((a - g) * 60).toFixed(4).padStart(7, '0'); };
+    const at = fix ? `${dm(lat, 2)},${lat < 0 ? 'S' : 'N'},${dm(lon, 3)},${lon < 0 ? 'W' : 'E'}` : ',,,';
+    const ticks = Math.round(ns / 12.5), subms = ticks < 0 ? 999 : 0, systick = ticks < 0 ? -ticks : 79999 - ticks;
+    return [
+        frame(`GNRMC,${hms},${fix ? 'A' : 'V'},${at},0.00,0.00,${dmy},,,${fix ? 'A' : 'N'}`),
+        frame(`GNGGA,${hms},${at},${fix ? 1 : 0},${String(fix ? sats : 0).padStart(2, '0')},${fix ? '0.90' : '25.5'},${fix ? '46.0,M,45.5,M' : ',,,'},,`),
+        ...(fix || flags & 2 ? [frame(`PMTXTS,${seq},${t},${subms},${systick},79999,${calerr},${sincecal},${temp},${flags}`)] : []),
+    ];
+}
+/// Seconds of a clock, one after the other, each drawn by the app. Returns the next second.
+export function run(app, seconds, opts = {}) {
+    let t = opts.from ?? Math.floor(Date.now() / 1000);
+    for (let i = 0; i < seconds; i++, t++) { for (const l of second(t, opts)) app.bridge.line(l); app.frame(1000); app.onTickStats?.(); }
+    return t;
+}
