@@ -3007,6 +3007,7 @@ class Component extends DcLite {
   // The clock, the wait for one, or an attempt to connect: it ends here, and the app has its own settings again.
   async stopWaiting() {
     clearTimeout(this._retry);
+    this._connecting = false;                 // an attempt on its way is given up (realdev.disconnect), and CONNECT may start another at once
     this._dsAuto.clear();
     this.setState({ linkLost: null });
     const gone = this.realdev && this.realdev.disconnect();
@@ -3036,7 +3037,9 @@ class Component extends DcLite {
     }
     if (this._reviewing) this.exitReview();   // a connect starts the live buffers afresh: give S back first
     this.setSim(false);                       // no line of the clock may meet the simulated ones
-    this._connecting = true;
+    // This attempt. One that stopWaiting() gave up still waits for an answer (pccd's, up to 350 ms) and ends there by
+    // itself: it must not keep a click on CONNECT out meanwhile, nor take the flag from the attempt that follows it.
+    const turn = this._connecting = {};
     try {
       await this.realdev.connect({ quiet });
       clearTimeout(this._brTimer);            // a slider that moved just before was for the page
@@ -3044,7 +3047,9 @@ class Component extends DcLite {
       clearTimeout(this._retry);
       const back = this.state.linkLost === 'lost';
       if (this.state.linkLost) this.setState({ linkLost: null });
-      if (back && await this.realdev.goesOn()) this.goOnWithClock();
+      const on = back && await this.realdev.goesOn();
+      if (this._connecting !== turn) return;  // given up while it waited for a pulse
+      if (on) this.goOnWithClock();
       else if (this.session.S.real) this.editClock(back);
       if (!this.session.S.real) return;       // gone again, or left, while this waited
       try { localStorage.setItem('pcc.realDeviceSeen', '1'); } catch (e) { /* private mode */ }
@@ -3057,7 +3062,7 @@ class Component extends DcLite {
       // pccd runs: wait for the clock. A visit that was lost is still that: the clock may have run on.
       if (e && e.noClock) { this._tries = 0; this.setState({ linkLost: this.state.linkLost === 'lost' ? 'lost' : 'none' }); this.retryLater(); }
       this.setState({});
-    } finally { this._connecting = false; }
+    } finally { if (this._connecting === turn) this._connecting = false; }
   }
 
   // The port identifier shown in the header and Connect room. Never invent an OS

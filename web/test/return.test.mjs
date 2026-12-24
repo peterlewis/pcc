@@ -228,6 +228,24 @@ test('DISCONNECT and SIMULATE stop an attempt that is on its way', async () => {
     }
 });
 
+test('CONNECT right after DISCONNECT connects, while the attempt that was given up still waits for pccd', async () => {
+    const app = await start();
+    app.bridge.drop();
+    let open = null;                                 // pccd takes its time to answer
+    app.bridge.routes['/health'] = () => new Promise((r) => { open = () => r(Response.json({ pccd: 1, version: '0.11.0', device: app.bridge.device, serial_open: true })); });
+    app.keepConnected({ pccd: 1, device: app.bridge.device, serial_open: true });
+    await until(() => app._connecting && open, 'the attempt runs');
+    app.rv().onDisconnect();
+    delete app.bridge.routes['/health'];             // the next question is answered at once
+    app.rv().onConnectReal();
+    await until(() => app.appMode() === 'connected' && !app._connecting, 'the click connects');
+    open();                                          // the answer for the attempt that was given up
+    await tick(100);
+    app.frame(500);
+    assert.deepEqual([app.appMode(), app._left, !!app._connecting, app.bridge.sockets.filter((s) => s.open).length], ['connected', false, false, 1]);
+    app.setLeft(true); clearTimeout(app._retry);
+});
+
 test('the drive is read for a clock that is there, and for nothing else', async () => {
     const app = await start();
     let picked = 0;
