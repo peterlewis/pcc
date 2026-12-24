@@ -947,7 +947,7 @@ static const char *qval(const char *qs, const char *key){
 // the order of time (the computer's date was wrong, and was set), so each bucket has a place of its own.
 static char *hist_pass(char typ, int skip, const char *hdr, double from, double to, long points, size_t *blen){
   char **row=calloc((size_t)points,sizeof *row), *out; if (!row) return NULL;
-  size_t cap=strlen(hdr)+2, o;
+  size_t cap=strlen(hdr)+2, o=0;
   for (time_t d = (time_t)from - ((time_t)from % 86400); d <= (time_t)to; d += 86400){
     char day[16]; hist_day_of(d,day,sizeof day);
     int piped; FILE *fp=hist_open_day(day,&piped); if(!fp) continue;
@@ -2891,7 +2891,7 @@ int main(int argc, char **argv){
 
   { char t[]="/tmp/pccd-lock-XXXXXX"; g_lock=mkstemp(t); if (g_lock>=0){ unlink(t); fcntl(g_lock,F_SETFD,FD_CLOEXEC); } }   // drive_lock()
   // Just after an update, a child of the old program can hold the port for some milliseconds more: try for 3 s.
-  for (int i=0; (g_listen=listen_open(opt_port))<0 && errno==EADDRINUSE && i<150 && !g_stop; i++) usleep(20000);
+  for (double end=now_mono_ns()+3e9; (g_listen=listen_open(opt_port))<0 && errno==EADDRINUSE && now_mono_ns()<end && !g_stop;) usleep(20000);
   if (g_listen<0){ fprintf(stderr,"[pccd] cannot listen on 127.0.0.1:%d: %s\n",opt_port,strerror(errno)); return 1; }
   if (bakpath[0]) bak_reap_at = now_mono_ns() + 15e9;   // port bound → arm the rollback-copy reap
   fprintf(stderr,"[pccd] v" PCCD_VERSTR " — http/ws on http://127.0.0.1:%d  (health: /health)%s\n",opt_port,opt_dry?"  [DRY RUN]":"");

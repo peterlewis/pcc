@@ -45,6 +45,7 @@ with Pccd("-p", str(port), port_dev=False, wait=False) as d:
 web = tempfile.mkdtemp(prefix="pccd-web-")
 with open(os.path.join(web, "index.html"), "w") as f: f.write("<title>app</title>")
 with open(os.path.join(web, "big.bin"), "wb") as f: f.write(b"\0" * (12 << 20))
+with open(os.path.join(web, "huge.bin"), "wb") as f: f.truncate(200 << 20)       # more than any system takes for a client that does not read
 with Pccd("-w", web, drive={"config.txt": "page_ms = 2000\r\n", "fwt.bin": b"\0" * (3 << 20)}) as d:
     wait_for(lambda: b'"mounted":"' in d.get("/drive").body, 7)
     slow = []
@@ -91,7 +92,7 @@ def status(s):
     try: return int((s.recv(12) or b"HTTP/1.1 0").split()[1])
     except OSError: return None                                                     # no answer in time
 with Pccd("-w", web) as d:
-    socks = [ask(d, "/big.bin", 4096) for _ in range(40)]; got = [status(s) for s in socks]
+    socks = [ask(d, "/huge.bin", 4096) for _ in range(40)]; got = [status(s) for s in socks]
     check("of 40 at once, 32 are answered and 8 are told to try again", (got.count(200), got.count(503)) == (32, 8), got)
     for s in socks: s.close()
     check("when they have gone there is room again", wait_for(lambda: d.get("/big.bin", timeout=5).status == 200, 5))
@@ -99,16 +100,16 @@ with Pccd("-w", web) as d:
 # ---- a client that is slow, and a drive that does not answer (the time limits are one second here) ----
 hang = os.path.join(web, "hang"); busy = os.path.join(web, "busy")
 with Pccd("-w", web, binary=pretend(), env={"PRETEND_HANG": hang, "PRETEND_BUSY": busy}) as d:
-    slow = ask(d, "/big.bin", 4096); part = socket.create_connection(("127.0.0.1", d.port)); part.settimeout(3); part.sendall(b"GET / HTTP/1.1\r\n")
+    slow = ask(d, "/huge.bin", 4096); part = socket.create_connection(("127.0.0.1", d.port)); part.settimeout(3); part.sendall(b"GET / HTTP/1.1\r\n")
     t = time.time(); check("a request that does not arrive is dropped", status(part) == 0 and time.time() - t < 2, "%.1f s" % (time.time() - t))
-    time.sleep(1.5); n = 0
+    left = wait_for(lambda: not d.children(), 12); n = 0      # each time the system takes a little more for the client, the second begins again
     try:
         while True:
             b = slow.recv(1 << 20)
             if not b: break
             n += len(b)
     except OSError: pass
-    check("a client that takes nothing is left", 0 < n < 12 << 20, n)
+    check("a client that takes nothing is left", left and 0 < n < 200 << 20, (left, n))
     wait_for(lambda: b'"mounted":"' in d.get("/drive").body, 7)
     open(hang, "w").close(); tab = d.ws()
     socks = [ask(d, "/drive") for _ in range(12)]; time.sleep(0.5)

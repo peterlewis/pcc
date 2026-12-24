@@ -207,6 +207,17 @@ class Pccd:
 
     def ws(self, **kw): return WS(self.port, **kw)
 
+    def children(self):
+        """The processes that this pccd has started and that have not ended."""
+        if sys.platform == "darwin": return subprocess.run(["pgrep", "-P", str(self.p.pid)], stdout=subprocess.PIPE).stdout.split()
+        out = []
+        for p in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open("/proc/%s/stat" % p) as f: parent = int(f.read().rpartition(")")[2].split()[1])
+            except OSError: continue                             # it has just ended
+            if parent == self.p.pid: out.append(p)
+        return out
+
     def stop(self, seconds=1.0):
         """SIGTERM. True when it obeyed in time."""
         if self.p.poll() is not None: return True

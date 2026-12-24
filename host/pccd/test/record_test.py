@@ -134,18 +134,18 @@ def long_files(hist):                                    # the day's file is lon
         with open(os.path.join(hist, name), "w") as f: f.write("x\n" * 512 * kb)
 with Pccd(hist=long_files, binary=pretend(), env={"PRETEND_FULL": full}) as d:
     says = lambda: d.get("/health").json().get("history_error"); pulses = lambda: (lambda h: h["sent"] + h["rejected"])(d.get("/health").json()); n = 0
-    def lines(seconds):
+    def lines(seconds, least=0):                             # a pause can take three times as long on a busy computer
         global n
-        end = time.time() + seconds
-        while time.time() < end: n += 1; d.pulse(int(time.time()), seq=n); d.feed(sentence("GNTXT,line %d" % n)); time.sleep(0.05)
+        end, enough = time.time() + seconds, n + least
+        while time.time() < end or n < enough: n += 1; d.pulse(int(time.time()), seq=n); d.feed(sentence("GNTXT,line %d" % n)); time.sleep(0.05)
     lines(1.3); check("while there is room nothing is said", says() is None and "recording" not in d.log(), (says(), d.log()[-300:]))
     had = pulses(); room = os.path.getsize(os.path.join(d.hist, raw(int(time.time())))) + 40
     with open(full + ".new", "w") as f: f.write(str(room))
-    os.replace(full + ".new", full); lines(2.4)
+    os.replace(full + ".new", full); lines(2.4, 40)
     check("a disk without room: /health says why nothing is recorded", says() and "too large" in says().lower(), says())
     check("...and the log says it, once", d.log().count("the recording cannot be written") == 1, d.log()[-400:])
     check("...while the pulses go on", pulses() - had > 20 and d.health()[1] < 0.5, pulses() - had)
-    os.unlink(full); start = n; lines(3.6)
+    os.unlink(full); start = n; lines(3.6, 60)
     check("room again: it goes on, and says that", wait_for(lambda: says() is None, 2) and d.log().count("the recording is written again") == 1, (says(), d.log()[-400:]))
     got = "".join(open(os.path.join(d.hist, f)).read() for f in files(d) if f.startswith("stream/")).splitlines(); there = {l[14:] for l in got}
     missing = [i for i in range(start + 1, n - 25) if sentence("GNTXT,line %d" % i) not in there]
