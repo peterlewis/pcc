@@ -37,4 +37,34 @@ with Pccd(drive={"config.txt": ORIG}) as d:
     d.feed(sentence("PMCFG,8,2,page_ms,9999")); d.feed(sentence("PMCFG,8,0,END,1"))
     time.sleep(1.0)
     check("a set with a bad checksum, or one that does not start at 1, is not used", read() == new)
+# What the owner wrote stays: a note after a value, a comment that begins like the sync line, the learned model.
+NOTES = ("# synced with the workshop clock every Sunday\r\n"
+         "page_ms = 2000   # how long a page shows\r\n"
+         "freq_hold = off ; set by hand\r\n"
+         "tc_a1 = -3.21e-2   # learned 2026-11\r\n"
+         " tc_seed=on\r\n"
+         "# synced 2026-11-12 08:45: 2 settings from the clock's menu (pccd)\r\n"
+         "# synced 2026-11-12 08:44 by the clock      \r\n"
+         "MODE_UNIX = enabled\r\n")
+with Pccd(drive={"config.txt": NOTES}) as d:
+    cfg = os.path.join(d.drive, "config.txt")
+    wait_for(lambda: b"menu_export = on" in d.commands(), 8)
+    items = [("page_ms", "2250"), ("freq_hold", "on")]
+    for i, (k, v) in enumerate(items): d.feed(sentence("PMCFG,5,%d,%s,%s" % (i + 1, k, v)))
+    d.feed(sentence("PMCFG,5,0,END,%d" % len(items)))
+    wait_for(lambda: "config sync: wrote" in d.log(), 5)
+    lines = open(cfg, newline="").read().split("\r\n")
+    at = lambda l: lines.index(l) if l in lines else -9
+    check("a note after a value is kept, on a line of its own above the setting",
+          at("# how long a page shows") + 1 == at("page_ms = 2250") and at("; set by hand") + 1 == at("freq_hold = on"), lines)
+    check("a comment of the owner that begins '# synced' is kept", lines[0] == "# synced with the workshop clock every Sunday", lines)
+    marks = [l for l in lines if l.startswith("# synced 2")]
+    check("the sync lines of before are replaced by one", len(marks) == 1 and "2 settings from the clock's menu (pccd)" in marks[0] and lines[-2] == marks[0], marks)
+    check("the learned model is as it was, byte for byte", "tc_a1 = -3.21e-2   # learned 2026-11" in lines and " tc_seed=on" in lines, lines)
+    m1 = os.stat(cfg).st_mtime_ns; new = open(cfg, newline="").read()
+    d.feed(sentence("PMCFG,6,1,page_ms,2250")); d.feed(sentence("PMCFG,6,2,freq_hold,on")); d.feed(sentence("PMCFG,6,0,END,2"))
+    d.feed(sentence("PMCFG,7,1,MODE_UNIX,enabled")); d.feed(sentence("PMCFG,7,0,END,1"))
+    tab = d.ws(); d.feed("$GNTXT,done*00"); tab.lines(3, until=lambda o: any("GNTXT,done" in l for l in o))   # pccd has read them
+    wait_for(lambda: not d.children(), 3)
+    check("the same choices again write nothing", os.stat(cfg).st_mtime_ns == m1 and open(cfg, newline="").read() == new)
 finish()

@@ -19,3 +19,8 @@
   took in part is completed before the next command. Before, the clock read the part and the next
   command as one line. A command that the port refuses is not sent later; the log says when that
   starts, and how many it was.
+- **Config sync keeps your notes.** When pccd writes a menu choice into `config.txt`, a note after
+  the old value (`page_ms = 2000   # how long a page shows`) is kept. It goes to a line of its own
+  above the setting, because the clock reads all that follows the `=` as the value. A comment of
+  yours that begins `# synced` is kept too: only the sync lines that pccd and the clock write are
+  replaced. Before, both were removed.

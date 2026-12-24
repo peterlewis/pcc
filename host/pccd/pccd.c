@@ -1561,16 +1561,32 @@ static void cfg_line_val(const char *l, size_t n, char *out, size_t cap){
   for (const char *p=eq+1; p<l+n && o+1<cap; p++) if (*p!=' ' && *p!='\r' && *p!='\n') out[o++]=*p;
   out[o]=0;
 }
+// A sync line: the one that pccd writes (cfg_sync_apply), or the clock's own ("# synced 2026-11-12 08:45 by the
+// clock", config_write in the firmware). It has the date and the time, and one of these two endings. Any other
+// comment that begins "# synced" was written by the owner of the file.
+static int cfg_is_mark(const char *l, size_t n){
+  static const char shape[]="dddd-dd-dd dd:dd", clk[]=" by the clock", ours[]=" from the clock's menu (pccd)";
+  size_t m=strlen(CFG_MARK), sh=sizeof shape-1;
+  while (n && (l[n-1]=='\n' || l[n-1]=='\r' || l[n-1]==' ')) n--;
+  if (n<m+1+sh || strncmp(l,CFG_MARK,m) || l[m]!=' ') return 0;
+  for (size_t i=0;i<sh;i++){ char c=l[m+1+i]; if (shape[i]=='d' ? !isdigit((unsigned char)c) : c!=shape[i]) return 0; }
+  const char *t=l+m+1+sh; size_t tn=n-(m+1+sh);
+  if (tn==sizeof clk-1 && !memcmp(t,clk,tn)) return 1;
+  return tn>sizeof ours && t[0]==':' && isdigit((unsigned char)t[2]) && !memcmp(t+tn-(sizeof ours-1),ours,sizeof ours-1);
+}
 // Give each item's key its value in a config.txt. The first line for a key is rewritten in place and
 // keeps its position; later lines for the same key go; a key with no line gets one at the end; an
 // empty value removes the key's lines. Comments, blank lines and every other key are left byte for
-// byte. Returns 1 with the new text in *out (malloc'd) when anything changed, and then the old sync
-// comment is replaced by `marker`; returns 0, *out NULL, when the file already says all of it.
+// byte. A note after the value of a rewritten line ("page_ms = 2000   # how long") is kept, on a line of
+// its own above the setting: the clock takes all that follows the '=' as the value, so behind a word a
+// note would spoil the value that pccd writes. Returns 1 with the new text in *out (malloc'd) when
+// anything changed, and then the old sync lines are replaced by `marker`; returns 0, *out NULL, when
+// the file already says all of it.
 static int cfg_upsert(const char *in, size_t n, const CfgItem *it, int ni, const char *marker, char **out, size_t *outn){
   *out=NULL; *outn=0;
   if (ni<=0 || ni>CFGS_MAX) return 0;
   const char *eol = (n>=2 && memmem(in,n,"\r\n",2)) ? "\r\n" : "\n";
-  size_t cap = n + (size_t)ni*80 + strlen(marker) + 16, o=0;
+  size_t cap = n + (size_t)ni*84 + strlen(marker) + 16, o=0;
   char *b=malloc(cap); if (!b) return 0;
   char used[CFGS_MAX]; memset(used,0,sizeof used);
   int changed=0;
@@ -1578,7 +1594,7 @@ static int cfg_upsert(const char *in, size_t n, const CfgItem *it, int ni, const
     const char *nl=memchr(in+i,'\n',n-i);
     size_t ll = nl ? (size_t)(nl-(in+i))+1 : n-i;          // the line with its line ending
     const char *l=in+i; i+=ll;
-    if (ll>=strlen(CFG_MARK) && !strncmp(l,CFG_MARK,strlen(CFG_MARK))) continue;   // the old sync comment
+    if (cfg_is_mark(l,ll)) continue;                       // the old sync line
     char key[64]; cfg_line_key(l,ll,key,sizeof key);
     int j=-1;
     if (key[0]) for (int k=0;k<ni;k++) if (!strcasecmp(it[k].key,key)){ j=k; break; }
@@ -1587,6 +1603,10 @@ static int cfg_upsert(const char *in, size_t n, const CfgItem *it, int ni, const
     used[j]=1;
     char val[64]; cfg_line_val(l,ll,val,sizeof val);
     if (!strcmp(val,it[j].val)){ memcpy(b+o,l,ll); o+=ll; continue; }   // already says it
+    const char *eq=memchr(l,'=',ll), *note=eq; size_t nn=0;
+    while (note<l+ll && *note!='#' && *note!=';') note++;
+    if (note<l+ll){ nn=(size_t)(l+ll-note); while (nn && (note[nn-1]=='\n' || note[nn-1]=='\r' || note[nn-1]==' ')) nn--; }
+    if (nn>1){ memcpy(b+o,note,nn); o+=nn; o += (size_t)snprintf(b+o,cap-o,"%s",eol); }   // more than the '#' alone
     o += (size_t)snprintf(b+o,cap-o,"%s = %s%s",it[j].key,it[j].val,eol); changed=1;
   }
   for (int k=0;k<ni;k++) if (!used[k] && it[k].val[0]){
@@ -1965,15 +1985,24 @@ static int self_test(void){
       { "# top\r\nPage_MS = 2000\r\nbrightness = 2000\r\nMODE_UNIX=enabled\r\npage_ms = 9\r\nnmea = rmc\r\n",
         "# top\r\npage_ms = 2250\r\nMODE_UNIX = disabled\r\nnmea = rmc\r\nfreq_hold = on\r\n# synced T\r\n" },
       // a commented-out line is not the key's line; LF file; no final newline; the old sync comment is replaced
-      { "#page_ms = 1\n# synced old\n; freq_hold = off\nnmea=rmc",
+      { "#page_ms = 1\n# synced 2026-11-12 08:45: 1 setting from the clock's menu (pccd)\n; freq_hold = off\nnmea=rmc",
         "#page_ms = 1\n; freq_hold = off\nnmea=rmc\npage_ms = 2250\nfreq_hold = on\nMODE_UNIX = disabled\n# synced T\n" },
       // already says all of it: no change, and so no write
       { "page_ms=2250\nfreq_hold = on\nMODE_UNIX = disabled\n# synced old\nnmea = rmc\n", NULL },
+      // a note after a value goes to a line of its own above the setting (the clock reads all after '=' as the
+      // value); the lines of the learned model, which the set does not name, stay byte for byte
+      { "page_ms = 2000   # how long a page shows\nfreq_hold = off ; my note\nnmea = rmc # as it was\ntc_a1 = 1.5e-3   # learned\n tc_seed=on\nMODE_UNIX=disabled#\n",
+        "# how long a page shows\npage_ms = 2250\n; my note\nfreq_hold = on\n# as it was\nnmea = rmc\ntc_a1 = 1.5e-3   # learned\n tc_seed=on\nMODE_UNIX = disabled\n# synced T\n" },
+      // only a sync line of pccd or of the clock is replaced: any other comment that begins "# synced" is the owner's
+      { "# synced the day I moved house\n# synced 2026-11-12 08:45: 2 settings from the clock's menu (pccd)\n# synced 2026-11-12 08:45 by the clock   \n#synced\n# synced 2026-11-12 08:45 by the clock, I think\n# synced 2026-11-12 08:45: mine\npage_ms = 1\n",
+        "# synced the day I moved house\n#synced\n# synced 2026-11-12 08:45 by the clock, I think\n# synced 2026-11-12 08:45: mine\npage_ms = 2250\nfreq_hold = on\nMODE_UNIX = disabled\nnmea = rmc\n# synced T\n" },
     };
     for (unsigned i=0;i<sizeof U/sizeof *U;i++){
       char *o; size_t on; int ch=cfg_upsert(U[i].in,strlen(U[i].in),it,5,mk,&o,&on);
       if (U[i].want ? (!ch || on!=strlen(U[i].want) || memcmp(o,U[i].want,on)) : ch){
         fprintf(stderr,"cfg_upsert FAIL %u: %.*s\n",i,ch?(int)on:0,ch?o:""); fail=1; }
+      else if (ch){ char *o2; size_t on2;                      // and its own result is left as it is
+        if (cfg_upsert(o,on,it,5,mk,&o2,&on2)){ fprintf(stderr,"cfg_upsert FAIL %u: changed again: %.*s\n",i,(int)on2,o2); fail=1; free(o2); } }
       free(o); }
     // the set reader: whole and in order is taken; a bad checksum, a gap or a strange value is not
     int save=opt_cfgsync; opt_cfgsync=0;                       // parse only: never touch a drive from the self-test
