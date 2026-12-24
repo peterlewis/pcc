@@ -1,6 +1,6 @@
 # Conformance harness — clock4 WASM firmware emulator
 
-Three independent tiers prove the emcc-built emulator (`../../clock-fw.mjs`, the real megabuild
+Independent tiers prove that the emcc-built emulator (`../../clock-fw.mjs`, the real megabuild
 firmware `main.c` compiled to WASM) behaves like real Mk IV silicon.
 
 ## Tier 1 — golden-trace vs INDEPENDENT truth  ·  `run.mjs`
@@ -15,9 +15,6 @@ node run.mjs
 Covers: civil time/date/dp/colon, sidereal(+colon+live), solar(+lonscale+bias, 0 s deviation),
 precision ladder P0–P3 (incl. the asymmetric P1 branch), alt-mode position-loss honesty,
 calendar modes (unix/ordinal/isoweek/weekday), grid.
-
-## Tier 2 — astro byte-anchor  ·  `../../proof.mjs`
-Green-anchors the WASM astro math (LST / EoT) against `test_astro.c` reference vectors.
 
 ## Tier 1b — firmware timezone engine  ·  `tz_check.mjs`  ·  **912/912 PASS**
 Registers the REAL `qspi/output/tzrules.bin` into the emulator's in-memory FATFS shim, loads a zone
@@ -60,17 +57,6 @@ TDR = 0xFE` with `huart2.Instance` NULL — MX init is stubbed — a store to US
 which WASM tolerates as a benign linear-memory write but native faults on. Fixed by pointing
 `huart2.Instance` at the shimmed `USART2` in `emu_boot`/`emu_boot_cold`.) `runner_native.c` uses
 `setvbuf(_IONBF)` so a fault never swallows buffered output.
-
-## Tier 3c — disciplined-timing metrology + model  ·  `timing_model.mjs`  ·  **model within 1.26× ✓**
-Characterises the REAL clock's timing from a bench `$PMTXTS` capture: the sub-second PPS phase
-(SysTick-VAL residual) and the LSE frequency error (calerr). Computes the OVERLAPPING Allan
-deviation, then builds a phase-noise model and confirms it overlays the measured Allan deviation at
-every τ (1–256 s). Bench result: **8.6 ns RMS disciplined jitter, 18.89 ppm LSE, Allan slope −1.15
-(white PM)** — so the emulator's precision/uncertainty can be grounded on measurement, not a flat
-sigma. `emu_set_systick()` injects a model-drawn phase before `emu_pps()` so the emulator's own
-`$PMTXTS` carries realistic sub-second jitter (verified: emitted systick == injected). LIMITATION:
-the capture is GPS-LOCKED throughout, so it characterises the DISCIPLINED phase noise + LSE error,
-NOT free-running holdover drift — that needs a GPS-unplugged capture (physical, not scriptable).
 
 ## Tier 3d — live-mode DISPLAY advances (freeze guard)  ·  `live_display_check.mjs`  ·  **8/8 PASS**
 The other tiers check the emulator's `currentTime`; this one checks the DECODED 7-seg DISPLAY, which is

@@ -1,7 +1,6 @@
 # hinge-demo — the Mk IV fold, verified
 
-Reference animation + stills for the **entry interaction** in `DESIGN_BRIEF.md` §6.2:
-the app opens the way the physical clock opens.
+Reference animation + stills for the **entry interaction**: the app opens the way the physical clock opens.
 
 ## The real motion
 

@@ -74,7 +74,6 @@ web/
     ├── prefilter.mjs       # pccd's filter in front of chrony
     ├── telemetrylog.js / streamreplay.js    # the browser's recorder; plays a recording back
     ├── datasources.js      # REST values for the date row
-    ├── demo7.js            # SHOWCASE, parked: no page uses it
     └── datalink/           # Timex Datalink (hidden, WIP)
 ```
 

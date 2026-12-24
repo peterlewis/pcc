@@ -1312,10 +1312,8 @@ const char* emu_zone_from_pos(float lat, float lon){
   return zonebuf;
 }
 
-/* Inject the SysTick down-counter value (0..LOAD) the next PPS edge will capture. The metrology
- * model (timing_model.mjs) draws this from the measured disciplined phase-jitter distribution so
- * the emulator's own $PMTXTS carries a realistic sub-second phase (systick) instead of 0 — the
- * "injectable jitter" that grounds the emitted timing. Set it right before emu_pps(). */
+/* The SysTick down-counter value (0..LOAD) that the next PPS edge captures. The emulator's own $PMTXTS
+ * then carries a realistic sub-second phase instead of 0. Set it right before emu_pps(). */
 void emu_set_systick(unsigned v){ SysTick->VAL = v; }
 /* The free-running cycle counter at the coming pulse: capturePPS() reads it, and the Allan ring takes it from there. */
 void emu_set_dwt(double v){ DWT->CYCCNT = (uint32_t)v; }
