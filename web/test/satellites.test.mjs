@@ -195,7 +195,7 @@ test('SIGNAL lists every satellite, and a dash where there is no signal', async 
     assert.equal(rows.length, 29);
     assert.deepEqual([rows[0].key, rows[0].val, rows[0].dim], ['G10', '39', '0.45']);
     assert.deepEqual([rows.at(-1).val, rows.at(-1).w], ['—', '0%']);
-    assert.deepEqual([app.rv().fixTypeLabel, app.rv().satsLabel, app.rv().fFix, app.rv().fSatsUV], ['3D', '14/29', '3D FIX', '14 / 29']);
+    assert.deepEqual([app.rv().fixTypeLabel, app.rv().cSats, app.rv().fFix, app.rv().fSatsUV], ['3D', '14 / 29', '3D FIX', '14 / 29']);
     for (const l of [...second(t), gsa(1, [1, 2, 4], { mode: 2 }), LAST]) app.bridge.line(l);
     assert.deepEqual([app.rv().fixTypeLabel, app.rv().fFix, app.rv().cFix], ['2D', '2D FIX', '2D · HDOP 0.90']);
 });

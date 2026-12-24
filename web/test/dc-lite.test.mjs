@@ -51,7 +51,7 @@ async function list(rows) {
         h('div', { style: 'opacity:{{r.dim}}', 'data-state': '{{r.st}}' }, h('b', {}, '{{r.name}}'), h('span', {}, '{{r.val}} {{unit}}'), h('button', { onClick: '{{r.onGo}}', disabled: '{{r.off}}' }, 'GO'))));
     await page.mount(root);
     page.show = (next) => { page.rows = next; page.render(); };
-    page.els = () => root.childNodes[0].childNodes;
+    page.els = () => root.childNodes;
     page.text = () => page.els().map((e) => e.childNodes[0].textContent + '=' + e.childNodes[1].textContent);
     return page;
 }
@@ -112,6 +112,17 @@ test('a log that gets one line puts one row in the page', async () => {
     assert.ok(document.moves < 10, document.moves + ' nodes moved');      // the new row and what is in it
     assert.equal(p.els().length, 240);
     assert.equal(p.text().at(-1), 'L240=0 dB');
+});
+
+test('a list among other elements keeps its place, and alone it needs no element of its own', async () => {
+    globalThis.document = document;
+    const page = new (class extends DcLite { rows = ['A', 'B']; renderVals() { return { rows: this.rows }; } })();
+    const list = () => h('sc-for', { list: '{{rows}}', as: 'r' }, h('b', {}, '{{r}}'));
+    const alone = h('div', {}, '\n  ', list(), '\n'), among = h('div', {}, h('i', {}, 'first'), list(), h('i', {}, 'last')), root = h('div', {}, alone, among);
+    await page.mount(root);
+    page.rows = ['A', 'B', 'C']; page.render();
+    assert.equal(among.textContent, 'firstABClast');
+    assert.deepEqual(alone.childNodes.map((n) => n.tagName), ['B', 'B', 'B']);
 });
 
 test('a screen reader hears "off": aria attributes keep the word false', () => {

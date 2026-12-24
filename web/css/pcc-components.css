@@ -10,9 +10,12 @@
      alert   wrong, or it erases something */
 
 /* ---- the page ------------------------------------------------------------------------------------------------ */
-.app { position:fixed; inset:0; display:flex; flex-direction:column; background:var(--bg); color:var(--txt); font:400 var(--fs-2)/var(--lh-1) var(--sans); }
+.app { position:fixed; inset:0; overflow:hidden; container:app / inline-size; background:var(--bg); color:var(--txt); font:400 var(--fs-2)/var(--lh-1) var(--sans); }
+.app__frame { position:absolute; inset:0; display:flex; flex-direction:column; }
 .app__body { flex:1; display:flex; min-height:0; }
-.main { flex:1; min-width:0; overflow:auto; scrollbar-gutter:stable; container:room / inline-size; }
+.desk { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
+.main { flex:1; min-height:0; overflow:auto; scrollbar-gutter:stable; container:room / inline-size; }
+.main:focus { outline:none; }
 .page { display:grid; gap:var(--sp-4); align-content:start; padding:var(--sp-5); max-width:var(--w-page); }
 .room { display:grid; gap:var(--sp-4); align-content:start; min-width:0; animation:pcc-in var(--t-3) var(--ease) both; }
 
@@ -23,12 +26,12 @@
 .stack { display:grid; gap:var(--sp-4); align-content:start; min-width:0; }
 .wide { grid-column:1 / -1; }
 @container room (max-width: 776px) { .split, .half { grid-template-columns:minmax(0,1fr); } }
+@container room (max-width: 610px) { .page { padding:var(--sp-4); } }
 
 /* Controls beside each other, and a list of them in columns. */
 .line { display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-3) var(--sp-4); }
 .line--ends { justify-content:space-between; }
 .cols { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--w-field-2)),1fr)); gap:0 var(--sp-5); }
-.push { margin-left:auto; }
 
 /* ---- words --------------------------------------------------------------------------------------------------- */
 .name { margin:0; font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; color:var(--txt2); }
@@ -38,11 +41,13 @@
 .big { font:700 var(--fs-5)/var(--lh-4) var(--mono); color:var(--txt-hi); }
 .huge { font:700 var(--fs-6)/var(--lh-5) var(--mono); color:var(--txt-hi); }
 .unit { margin-left:var(--sp-1); font:400 var(--fs-1)/var(--lh-1) var(--mono); color:var(--txt3); }
+.unit:empty { display:none; }
 .legend[data-state="live"], .note[data-state="live"], .val[data-state="live"] { color:var(--lock); }
 .legend[data-state="sim"], .legend[data-state="warn"], .note[data-state="warn"], .val[data-state="sim"], .val[data-state="warn"] { color:var(--acq); }
 .legend[data-state="alert"], .note[data-state="alert"], .val[data-state="alert"] { color:var(--none); }
 .val[data-state="stale"] { color:var(--txt2); }
 .val[data-state="absent"] { color:var(--txt3); }
+.keep { text-transform:none; }
 .only-heard { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
 /* ---- the rack: the six numbers that a room answers for, always in the same six places -------------------------- */
@@ -51,8 +56,9 @@
 .rack__k, .rack__v, .rack__s { margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-family:var(--mono); }
 .rack__k { font-size:var(--fs-1); line-height:var(--lh-1); letter-spacing:var(--ls-2); text-transform:uppercase; color:var(--txt2); }
 .rack__v { font-size:var(--fs-4); line-height:var(--lh-3); font-weight:700; color:var(--txt-hi); }
-.rack__v--word { font-size:var(--fs-3); }
-.rack__s { font-size:var(--fs-1); line-height:var(--lh-1); letter-spacing:var(--ls-1); color:var(--txt3); }
+.rack__v[data-size="word"] { font-size:var(--fs-3); }
+.rack__v[data-size="long"] { font-size:var(--fs-2); }
+.rack__s { font-size:var(--fs-1); line-height:var(--lh-1); color:var(--txt3); }
 .rack__cell[data-state="sim"] .rack__v { color:var(--acq); }
 .rack__cell[data-state="stale"] .rack__v { color:var(--txt2); }
 .rack__cell[data-state="absent"] .rack__v { color:var(--txt3); }
@@ -61,7 +67,7 @@
 .rack[data-fresh="stale"] .rack__v { color:var(--txt2); }
 .rack[data-fresh="dead"] .rack__v { color:var(--txt3); }
 @container room (max-width: 987px) { .rack { grid-template-columns:repeat(3,minmax(0,1fr)); } }
-@container room (max-width: 480px) { .rack { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@container room (max-width: 610px) { .rack { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
 /* ---- the module ---------------------------------------------------------------------------------------------- */
 .mod { display:flex; flex-direction:column; min-width:0; background:var(--panel); border:1px solid var(--line); }
@@ -182,20 +188,25 @@ textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); whit
 .lamp--small[data-state] { box-shadow:none; }
 .badge { flex:none; padding:0 var(--sp-2); background:var(--beta-fill); border:1px solid var(--beta); border-radius:var(--r-1); color:var(--beta); font:700 var(--fs-1)/var(--fs-2) var(--mono); letter-spacing:var(--ls-2); white-space:nowrap; }
 
-/* ---- the frame around the rooms ---------------------------------------------------------------------------------- */
-.head { flex:none; display:flex; align-items:stretch; min-height:var(--sp-7); background:var(--panel); border-bottom:1px solid var(--line); }
-.head__part { display:flex; align-items:center; gap:var(--sp-3); padding:0 var(--sp-4); background:transparent; border:0; border-left:1px solid var(--line-soft); color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; }
+/* ---- the frame around the rooms ----------------------------------------------------------------------------------
+   Under 987 px the rail shows small names under its icons, and MONITOR and the theme are in the status menu. Under
+   610 px (a phone) the rail is a bar at the bottom, and the docked clock takes the place of the name. */
+.head { flex:none; display:flex; align-items:stretch; height:var(--sp-7); background:var(--panel); border-bottom:1px solid var(--line); }
+.head__part { flex:none; display:flex; align-items:center; gap:var(--sp-3); padding:0 var(--sp-4); background:transparent; border:0; border-left:1px solid var(--line-soft); color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); white-space:nowrap; }
 button.head__part { cursor:pointer; transition:color var(--t-2), background var(--t-2); }
 button.head__part:hover, .head__part[aria-expanded="true"] { color:var(--txt-hi); background:var(--strip); }
 button.head__part:focus-visible { outline-offset:-2px; }
+.head__part[data-state="warn"] { color:var(--acq); }
 .head__two { display:grid; text-align:left; }
-.head__two b { color:var(--txt-hi); font-size:var(--fs-2); }
+.head__two b { color:var(--txt-hi); font-size:var(--fs-2); letter-spacing:var(--ls-2); }
+.head__menu { flex:none; position:relative; display:flex; }
+.head__dock { flex:1; min-width:0; display:flex; }
 .brand { flex:none; display:flex; flex-direction:column; justify-content:center; width:var(--w-rail); padding:0 var(--sp-5); border-right:1px solid var(--line); }
 .brand__1 { font:700 var(--fs-2)/var(--lh-1) var(--mono); color:var(--txt-hi); white-space:nowrap; }
-.brand__2 { display:flex; align-items:center; justify-content:space-between; }
+.brand__2 { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-3); }
 
 .rail { flex:none; display:flex; flex-direction:column; width:var(--w-rail); padding:var(--sp-4) 0; background:var(--panel); border-right:1px solid var(--line); overflow-y:auto; }
-.nav { position:relative; display:flex; align-items:center; gap:var(--sp-4); padding:var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-5); background:transparent; border:0; color:var(--txt2); font:400 var(--fs-2)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; text-align:left; cursor:pointer; }
+.nav { flex:none; position:relative; display:flex; align-items:center; gap:var(--sp-4); padding:var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-5); background:transparent; border:0; color:var(--txt2); font:400 var(--fs-2)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-align:left; cursor:pointer; transition:color var(--t-2); }
 .nav svg { flex:none; width:var(--sp-4); height:var(--sp-4); }
 .nav .lamp { margin-left:auto; }
 .nav:hover { color:var(--txt-hi); }
@@ -203,11 +214,32 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .nav:focus-visible { outline-offset:-2px; }
 .rail__foot { display:grid; margin-top:auto; padding:var(--sp-5) var(--sp-5) 0; }
 
-.tabs { position:sticky; top:0; z-index:6; flex:none; display:flex; height:var(--sp-6); padding:0 var(--sp-3); background:var(--panel); border-bottom:1px solid var(--line); overflow-x:auto; scrollbar-width:none; }
-.tab { flex:none; padding:0 var(--sp-4); background:transparent; border:0; color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; cursor:pointer; }
+.tabs { position:sticky; top:0; z-index:6; display:flex; padding:0 var(--sp-3); background:var(--panel); border-bottom:1px solid var(--line); }
+.tab { flex:none; height:var(--sp-6); padding:0 var(--sp-4); background:transparent; border:0; color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; cursor:pointer; transition:color var(--t-2); }
 .tab:hover { color:var(--txt-hi); }
 .tab[aria-current="page"] { color:var(--txt-hi); box-shadow:inset 0 -2px 0 var(--led); }
 .tab:focus-visible { outline-offset:-2px; }
+
+.only-narrow { display:none; }
+@container app (max-width: 987px) {
+  .head__wide { display:none; }
+  .only-narrow { display:flex; justify-content:space-between; }
+  .brand { width:auto; padding:0 var(--sp-4); }
+  .rail { width:var(--sp-7); padding:0; }
+  .nav { flex-direction:column; gap:var(--sp-1); padding:var(--sp-3) 0; font-size:var(--fs-1); letter-spacing:0; }
+  .nav svg { width:var(--sp-5); height:var(--sp-5); }
+  .nav .lamp { position:absolute; top:var(--sp-2); right:var(--sp-2); }
+  .rail__foot { display:none; }
+}
+@container app (max-width: 610px) {
+  .head[data-docked] .brand, .head__two span, .head__rec { display:none; }
+  .app__body { flex-direction:column-reverse; }
+  .rail { flex-direction:row; width:auto; padding-bottom:env(safe-area-inset-bottom); border-right:0; border-top:1px solid var(--line); }
+  .nav { flex:1; justify-content:center; height:var(--sp-7); }
+  .nav[aria-current="page"] { box-shadow:inset 0 2px 0 var(--led); }
+  .tabs { display:grid; grid-template-columns:repeat(3,1fr); padding:0; }
+  .tab { padding:0; }
+}
 
 /* A message under the header: what is the matter, one line about it, and what you can do. */
 .band { flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-2) var(--sp-4); padding:var(--sp-3) var(--sp-5); background:var(--strip); border-bottom:1px solid var(--line2); }
@@ -218,13 +250,14 @@ button.head__part:focus-visible { outline-offset:-2px; }
 
 /* What opens over the page: the status menu under the header, and MONITOR along the bottom. */
 .pop { position:absolute; top:100%; right:0; z-index:200; width:var(--w-pop); background:var(--panel); border:1px solid var(--line2); border-radius:0 0 var(--r-2) var(--r-2); box-shadow:0 var(--sp-4) var(--sp-6) var(--shade); }
-.drawer { flex:none; display:flex; flex-direction:column; height:var(--h-plot-3); background:var(--panel); border-top:1px solid var(--line2); box-shadow:0 calc(-1 * var(--sp-3)) var(--sp-6) var(--shade); }
+.drawer { flex:none; display:flex; flex-direction:column; height:min(62vh,var(--h-plot-3)); background:var(--panel); border-top:1px solid var(--line2); box-shadow:0 calc(-1 * var(--sp-3)) var(--sp-6) var(--shade); }
 .drawer[inert] { display:none; }
 .log { flex:1; min-height:0; margin:0; padding:var(--sp-3) var(--sp-4); overflow:auto; background:var(--well); font:400 var(--fs-1)/var(--lh-1) var(--mono); color:var(--txt); }
 .log__row { display:grid; grid-template-columns:auto auto minmax(0,1fr); gap:0 var(--sp-4); }
 .log__t { color:var(--txt3); }
-.log__d[data-state="tx"] { color:var(--led); }
 .log__s { overflow-wrap:anywhere; }
+.log__row [data-state="tx"] { color:var(--led); }
+.log__row [data-state="alert"] { color:var(--none); }
 
 /* A module that opens and closes (FACE's accessories). */
 .fold { display:flex; align-items:center; gap:var(--sp-3); padding:0; background:none; border:0; color:inherit; font:inherit; letter-spacing:inherit; text-transform:inherit; cursor:pointer; }
@@ -238,7 +271,30 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .chg__row + .chg__row { border-top:1px solid var(--line-soft); }
 .chg__was { color:var(--txt3); }
 
-/* ---- the clock: its board and its two buttons ------------------------------------------------------------------ */
+/* ---- the clock: two boards on a hinge, dark in both themes ------------------------------------------------------
+   The code gives every piece its place and its size, and turns the clock over the hinge. */
+.board, .hinge { position:absolute; background:var(--inset); border:1px solid var(--clock-bezel); }
+.board { z-index:1; }
+.board canvas { position:absolute; }
+.pivot { position:absolute; left:0; top:0; z-index:2; width:0; height:0; }
+.pin { position:absolute; border-radius:50%; background:radial-gradient(circle at 50% 44%, var(--clock-bezel) 0 34%, var(--clock-pin) 34% 52%, var(--clock-cap) 52%); }
+.dock { flex:1; display:flex; align-items:center; gap:var(--sp-3); min-width:0; padding:0 var(--sp-4) 0 var(--sp-5); }
+.dock__stage { flex:none; position:relative; }
+.dock__stage:not([data-pose]) { visibility:hidden; }
+@container app (max-width: 610px) { .dock__fold { display:none; } .dock { padding-left:var(--sp-4); } }
+
+/* The entry screen: the clock alone, before it opens. */
+.entry { position:absolute; inset:0; z-index:40; }
+.entry__bg { position:absolute; inset:0; background:radial-gradient(115% 85% at 50% 40%, var(--bg) 52%, color-mix(in oklab, var(--bg) 85%, black)); }
+.entry__shadow { position:absolute; opacity:0; background:radial-gradient(closest-side, var(--shade), transparent 74%); }
+.entry__clock { position:absolute; width:0; height:0; cursor:pointer; }
+.entry__open { position:absolute; display:grid; justify-items:center; gap:var(--sp-3); padding:var(--sp-3) var(--sp-5); transform:translateX(-50%); background:none; border:0; border-radius:var(--r-1); color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); cursor:pointer; }
+.entry__open::before { content:""; width:1px; height:var(--sp-5); background:var(--line2); }
+.entry__open:hover, .entry__clock:hover ~ .entry__open { color:var(--txt-hi); }
+.entry__key { padding:0 var(--sp-2); border:1px solid var(--line2); font:inherit; }
+.entry__foot { position:absolute; inset:auto 0 0; display:flex; justify-content:space-between; flex-wrap:wrap; gap:var(--sp-2) var(--sp-5); padding:var(--sp-5); color:var(--txt3); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); }
+
+/* The clock's two buttons, and both together. */
 .mbtn { display:grid; min-width:var(--w-field-1); padding:var(--sp-2) var(--sp-4); background:var(--strip); border:1px solid var(--line2); border-radius:var(--r-1); color:var(--txt-hi); font:700 var(--fs-3)/var(--lh-2) var(--mono); text-align:center; cursor:pointer; user-select:none; touch-action:none; transition:border-color var(--t-2); }
 .mbtn:hover { border-color:var(--txt3); }
 .mbtn:active, .mbtn[aria-pressed="true"] { border-color:var(--led); color:var(--led); background:var(--led-fill); }

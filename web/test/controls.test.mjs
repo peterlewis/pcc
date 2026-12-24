@@ -1,7 +1,7 @@
 process.env.TZ = 'Asia/Tokyo';                  // the browser's zone, far from UTC
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { run, startApp } from './app.mjs';
+import { readout, run, startApp } from './app.mjs';
 import { tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 
@@ -144,11 +144,11 @@ test('Standby follows UTC, the zone and BLANK', async () => {
     const app = await startApp({ clock: false, left: true }), face = watch(app);
     const time = () => { app._mq = 0; app.frame(); return face.shows.time.big.slice(0, 4).join(''); };
     const at = (hours) => digits(new Date(Date.now() + hours * 3600e3));
-    assert.deepEqual([time(), app.rv().rkZoneV, app.rv().rkZoneS], [at(9), 'UTC+09', 'ASIA/TOKYO']);
+    assert.deepEqual([time(), ...readout(app, 'Zone').slice(0, 2)], [at(9), 'UTC+09', 'TOKYO']);
     app.rv().oSrcUtc();
-    assert.deepEqual([time(), app.rv().rkZoneV], [at(0), 'UTC']);
+    assert.deepEqual([time(), readout(app, 'Zone')[0]], [at(0), 'UTC']);
     app.rv().onTz({ target: { value: 'Asia/Kolkata' } });
-    assert.deepEqual([time(), app.rv().rkZoneV, app.rv().rkZoneS], [at(5.5), 'UTC+05:30', 'ASIA/KOLKATA']);
+    assert.deepEqual([time(), ...readout(app, 'Zone').slice(0, 2)], [at(5.5), 'UTC+05:30', 'KOLKATA']);
     app.rv().oSrcLocal();
     assert.equal(time(), at(9));
     app.rv().oStandby(); app.frame();

@@ -110,9 +110,12 @@ export class DcLite {
       const asVar = node.getAttribute('as') || 'item';
       const tmpl = document.createElement('template');
       while (node.firstChild) tmpl.content.appendChild(node.firstChild);
-      const anchor = document.createElement('div');
-      anchor.style.display = 'contents';
-      node.replaceWith(anchor);
+      // Alone in its parent, a list needs no element of its own: its rows are the parent's children, for the CSS and
+      // for a screen reader.
+      let anchor = node.parentNode;
+      const near = Array.from(anchor.childNodes).filter((n) => n !== node);
+      if (near.every((n) => n.nodeType === 8 || (n.nodeType === 3 && !n.nodeValue.trim()))) { for (const n of near) n.remove(); node.remove(); }
+      else { anchor = document.createElement('div'); anchor.style.display = 'contents'; node.replaceWith(anchor); }
       if (listName) this._fors.push({ anchor, listName, asVar, tmpl, rows: new Map() });
       return;
     }

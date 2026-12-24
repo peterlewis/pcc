@@ -105,3 +105,10 @@ export function run(app, seconds, opts = {}) {
     for (let i = 0; i < seconds; i++, t++) { for (const l of second(t, opts)) app.bridge.line(l); app.frame(1000); app.onTickStats?.(); }
     return t;
 }
+
+/// One of the readouts on top of the rooms: its value with the unit, the line under it, and where it comes from (live:
+/// the clock, sim, stale: old or assumed, absent: a dash).
+export function readout(app, name) {
+    const v = app.rv(), c = ['display', 'sky', 'timing', 'device'].flatMap((room) => app.rackOf(room, v)).find((x) => x.k === name);
+    return [c.v + c.u, c.s, c.state];
+}

@@ -2,7 +2,7 @@
 // the die temperature. Then the clock's own lines go on from there.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startApp, second, setTime, TICKS } from './app.mjs';
+import { readout, second, setTime, startApp, TICKS } from './app.mjs';
 import { fakeBridge, fakeCanvas, tick } from './fakes.mjs';
 import { drawArchiveAux } from '../js/charts.js';
 import { addRecorded, noPulses } from '../js/ppsts.js';
@@ -114,8 +114,7 @@ test('the pulses that came during REVIEW are filled in when it ends', async (t) 
 test('a clock that lost its GPS before the page was opened: HOLDOVER counts from its last pulse', async (t) => {
     const app = await connected(t, recorder({ pulse: (s) => s < T0 - 1200 }));
     await settle(app);
-    const v = app.rv();
-    assert.deepEqual([v.tRackSt, v.tHold + ' ' + v.tHoldU, v.tHoldSub], ['stale', '20 min', 'NO PULSE · FREE-RUNNING']);
+    assert.deepEqual(readout(app, 'Holdover'), ['20min', 'RUNS FREE', 'stale']);
 });
 
 test('nothing is taken from a recorder whose computer has the wrong time, or from a pccd without these rows', async (t) => {

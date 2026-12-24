@@ -3,7 +3,7 @@
 process.env.TZ = 'UTC';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { second, setTime, startApp, TICKS } from './app.mjs';
+import { readout, second, setTime, startApp, TICKS } from './app.mjs';
 import { fakeCanvas, frame, newSession, tick } from './fakes.mjs';
 import { createRealDevice } from '../js/realdev.js';
 import { drawPhase, drawPpmTemp, drawStair } from '../js/charts.js';
@@ -35,7 +35,7 @@ test('while the pulses come, the room is locked and shows how far they spread', 
     const app = await timing();
     play(app, T0, 120);
     const v = app.rv();
-    assert.deepEqual([v.tHold, v.tHoldU, v.tHoldSub, v.tRackSt], ['0', 's', 'GPS DISCIPLINED', 'live']);
+    assert.deepEqual(readout(app, 'Holdover'), ['0s', 'GPS DISCIPLINED', 'live']);
     assert.deepEqual([cell(v, 'Jitter'), cell(v, 'P2p')], ['35 ns', '200 ns']);
     assert.match(v.ppsBanner, /LIVE/);
 });
@@ -45,14 +45,14 @@ test('when the pulses stop, the room says so, although the clock\'s flag stays',
     let t = play(app, T0, 60);
     t = play(app, t, 12, { fix: false });
     let v = app.rv();
-    assert.deepEqual([v.tHold, v.tHoldU, v.tHoldSub, v.tRackSt], ['12', 's', 'NO PULSE · FREE-RUNNING', 'stale']);
+    assert.deepEqual(readout(app, 'Holdover'), ['12s', 'RUNS FREE', 'stale']);
     assert.match(v.ppsBanner, /^NO PULSE FOR 12 s$/);
     assert.equal(cell(v, 'Jitter').slice(-2), 'ns', 'the pulses of the last quarter of an hour still count');
     play(app, t + 1200, 3, { fix: false });
     v = app.rv();
     assert.deepEqual([v.tHold, v.tHoldU, v.tJitter, v.tP2p, v.tTemp], ['20', 'min', '—', '—', '—'], 'nothing is left of them');
     play(app, t + 1300, 5);
-    assert.deepEqual([app.rv().tHold, app.rv().tHoldSub, app.rv().tRackSt], ['0', 'GPS DISCIPLINED', 'live'], 'and back');
+    assert.deepEqual(readout(app, 'Holdover'), ['0s', 'GPS DISCIPLINED', 'live'], 'and back');
 });
 
 test('before the first pulse there are dashes and the reason', async () => {
@@ -60,17 +60,17 @@ test('before the first pulse there are dashes and the reason', async () => {
     let t = play(app, T0, 5, { fix: false });
     let v = app.rv();
     assert.deepEqual([v.tJitter, v.tP2p, v.tDrift, v.tHold, v.tTemp, v.tSeq], Array(6).fill('—'));
-    assert.deepEqual([v.tRackSt, v.ppsBanner, v.tHoldSub], ['absent', 'NO FIX · NO PULSE YET', 'NO PULSE YET']);
+    assert.deepEqual([v.ppsBanner, ...readout(app, 'Holdover')], ['NO FIX · NO PULSE YET', '—', 'NO PULSE YET', 'absent']);
     t = play(app, t, 3, { without: /PMTXTS/ });
     assert.equal(app.rv().ppsBanner, 'NO PULSE YET', 'the app has just asked for them');
     play(app, t, 5, { without: /PMTXTS/ });
-    assert.deepEqual([app.rv().tRackSt, app.rv().ppsBanner], ['absent', 'NO $PMTXTS · NEEDS THE EXTENDED FIRMWARE']);
+    assert.deepEqual([readout(app, 'PPS edges')[2], app.rv().ppsBanner], ['absent', 'NO $PMTXTS · NEEDS THE EXTENDED FIRMWARE']);
 });
 
 test('a pulse without a valid time is no lock', async () => {
     const app = await timing();
     play(app, T0, 5, { flags: 6 });
-    assert.deepEqual([app.rv().tRackSt, app.rv().tJitter], ['absent', '—']);
+    assert.deepEqual(readout(app, 'Phase jitter'), ['—', 'NO PULSE YET', 'absent']);
 });
 
 test('the drift is a dash until the crystal has been measured', async () => {

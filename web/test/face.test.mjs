@@ -1,7 +1,7 @@
 process.env.TZ = 'Europe/London';               // the browser's zone
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { run, second, setTime, startApp } from './app.mjs';
+import { readout, run, second, setTime, startApp } from './app.mjs';
 import { frame, gsv, tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 import { CLOCKFACE_CORE } from '../js/clockface.js';
@@ -12,8 +12,8 @@ async function connect(config) {
     await until(() => app.appMode() === 'connected' && (config == null || app.cfgEd.from === 'clock'), 'the clock connects');
     return app;
 }
-// One readout: its value, the line under it, and where it comes from (live: the clock, sim, stale: assumed, absent: a dash).
-const cell = (app, k) => { const v = app.rv(); return [v[`rk${k}V`] + (v[`rk${k}U`] || ''), v[`rk${k}S`], v[`rk${k}St`]]; };
+const NAMES = { Sig: 'Significant to', Row: 'Date row', Brt: 'Brightness', Zone: 'Zone', Grid: 'Grid', Src: 'Source' };
+const cell = (app, k) => readout(app, NAMES[k]);
 const cells = (app, ...keys) => Object.fromEntries(keys.map((k) => [k, cell(app, k)]));
 const type = (app, line) => { app.els.cmd = { value: line }; app.sendCmd(); };
 const PARIS = { lat: 48.8566, lon: 2.3522 };
@@ -33,7 +33,7 @@ test('a clock whose settings nobody read: a dash, and the reason', async () => {
     });
     assert.match(app.rv().emuObserverTag, /^NO FIX/, 'and no coordinates of another place');
     run(app, 3, { from: t, ...PARIS });
-    assert.deepEqual(cells(app, 'Sig', 'Grid'), { Sig: ['1ms', 'LOCKED TO THE PULSE', 'live'], Grid: ['JN18eu', 'CLOCK GPS', 'live'] });
+    assert.deepEqual(cells(app, 'Sig', 'Grid'), { Sig: ['1ms', 'PULSE LOCK', 'live'], Grid: ['JN18eu', 'CLOCK GPS', 'live'] });
 });
 
 test('what the app sent is known, also without the file', async () => {
@@ -42,27 +42,27 @@ test('what the app sent is known, also without the file', async () => {
     app.rv().onTz({ target: { value: 'Asia/Kolkata' } });
     app.showMode('grid');
     app.state.brightness = 0.4; app.rv().oBrightLock();
-    assert.deepEqual(cells(app, 'Row', 'Brt', 'Zone'), { Row: ['MAIDENHEAD', 'AS SENT', 'live'], Brt: ['40%', 'FIXED', 'live'], Zone: ['UTC+05:30', 'ASIA/KOLKATA', 'live'] });
+    assert.deepEqual(cells(app, 'Row', 'Brt', 'Zone'), { Row: ['MAIDENHEAD', 'AS SENT', 'live'], Brt: ['40%', 'FIXED', 'live'], Zone: ['UTC+05:30', 'KOLKATA', 'live'] });
 });
 
 test('with its settings, the readouts are the clock\'s', async () => {
     const app = await connect('MODE_ISO8601_STD = off\nMODE_ISO_WEEK = on\nzone_override = Asia/Tokyo\nbrightness = 0.25\n');
     run(app, 3, PARIS);
     assert.deepEqual(cells(app, 'Row', 'Brt', 'Zone', 'Grid'), {
-        Row: ['ISO WEEK', 'AT POWER-ON', 'stale'], Brt: ['25%', 'FIXED', 'live'], Zone: ['UTC+09', 'ASIA/TOKYO', 'live'], Grid: ['JN18eu', 'CLOCK GPS', 'live'],
+        Row: ['ISO WEEK', 'AT POWER-ON', 'stale'], Brt: ['25%', 'FIXED', 'live'], Zone: ['UTC+09', 'TOKYO', 'live'], Grid: ['JN18eu', 'CLOCK GPS', 'live'],
     });
 });
 
 test('a clock that finds its zone and its brightness by itself', async () => {
     const app = await connect(DEFAULT_CONFIG);
     run(app, 3);
-    assert.deepEqual(cells(app, 'Brt', 'Zone'), { Brt: ['—', 'AUTO · NOT REPORTED', 'absent'], Zone: ['UTC+00', 'EUROPE/LONDON · ASSUMED', 'stale'] });
+    assert.deepEqual(cells(app, 'Brt', 'Zone'), { Brt: ['—', 'AUTO · NOT SENT', 'absent'], Zone: ['UTC+00', 'LONDON · ASSUMED', 'stale'] });
 });
 
 test('BRIGHTNESS is what the clock reports', async () => {
     const app = await connect(DEFAULT_CONFIG);
     const says = (body) => { app.bridge.line(frame('PMBRIT,' + body)); return cell(app, 'Brt'); };
-    assert.deepEqual(says('2100,1229,A,40,200'), ['30%', 'AUTO · AMBIENT 2100', 'live']);
+    assert.deepEqual(says('2100,1229,A,40,200'), ['30%', 'AUTO · LIGHT 2100', 'live']);
     assert.deepEqual(says('2100,4095,M,0,256'), ['100%', 'FIXED', 'live'], 'its own menu, whatever the file says');
     assert.deepEqual(says('2100,0,S,0,256'), ['0%', 'DISPLAY OFF', 'live']);
 });
@@ -81,7 +81,7 @@ test('DATE ROW names what the display shows', async () => {
     app.els.textInput = { value: 'HELLO' }; app.rv().onSendText();
     assert.deepEqual(shows(), ['TEXT', 'AS SENT', 'live']);
     app.rv().oDgVbat();
-    assert.deepEqual(shows(), ['BATTERY', 'READ IT ON THE CLOCK', 'live']);
+    assert.deepEqual(shows(), ['BATTERY', 'SEE THE CLOCK', 'live']);
     type(app, 'MODE_STANDBY = enabled');
     assert.deepEqual([shows(), app.state.standby], [['BLANK', 'AS SENT', 'live'], true]);
     type(app, 'MODE_ISO8601_STD = enabled');
@@ -92,7 +92,7 @@ test('SIGNIFICANT TO follows the clock\'s pulses', async (t) => {
     t.after(() => setTime(null));
     const app = await connect(DEFAULT_CONFIG);
     live(app, 40, { from: live(app, 5), fix: false });
-    assert.deepEqual(cell(app, 'Sig'), ['1ms', 'NO PULSE FOR 40 s', 'stale'], 'the clock keeps its digits for a while');
+    assert.deepEqual(cell(app, 'Sig'), ['1ms', 'NO PULSE · 40 s', 'stale'], 'the clock keeps its digits for a while');
     assert.deepEqual(cell(app, 'Grid'), ['IO91xl', 'LAST FIX', 'stale']);
 });
 
@@ -144,15 +144,15 @@ test('Standby shows this computer, the simulation its own clock', async () => {
     app.state.brightness = 0.6;
     assert.deepEqual(cells(app, 'Sig', 'Row', 'Brt', 'Zone', 'Grid', 'Src'), {
         Sig: ['—', 'NO CLOCK', 'absent'], Row: ['ISO 8601', 'SYSTEM TIME', 'stale'], Brt: ['60%', 'THIS SCREEN', 'stale'],
-        Zone: ['UTC+00', 'EUROPE/LONDON', 'stale'], Grid: ['IO91xl', 'DEFAULT', 'stale'], Src: ['SYSTEM', 'HOST CLOCK · NO DEVICE', 'stale'],
+        Zone: ['UTC+00', 'LONDON', 'stale'], Grid: ['IO91xl', 'DEFAULT', 'stale'], Src: ['SYSTEM', 'THIS COMPUTER', 'stale'],
     });
     app.rv().onStandbyExplore();
     app.frame(8000);
     app.showMode('moon'); app.frame(1000);
     const v = cells(app, 'Sig', 'Row', 'Brt', 'Zone', 'Grid', 'Src');
-    assert.deepEqual([v.Row, v.Zone, v.Grid], [['MOON PHASE', 'EMULATOR', 'sim'], ['UTC+00', 'EUROPE/LONDON', 'sim'], ['IO91xl', 'DEFAULT', 'sim']]);
+    assert.deepEqual([v.Row, v.Zone, v.Grid], [['MOON PHASE', 'EMULATOR', 'sim'], ['UTC+00', 'LONDON', 'sim'], ['IO91xl', 'DEFAULT', 'sim']]);
     assert.deepEqual([v.Sig[0], v.Sig[2], v.Src[0]], ['1ms', 'sim', 'SIM']);
-    assert.match(v.Brt.join(' '), /^\d+% AUTO · AMBIENT 2600 sim$/);
+    assert.match(v.Brt.join(' '), /^\d+% AUTO · LIGHT 2600 sim$/);
     app.rv().oBrightLock();
     assert.deepEqual(cell(app, 'Brt'), ['60%', 'FIXED', 'sim']);
 });
@@ -164,9 +164,9 @@ test('REVIEW shows what was recorded', async () => {
     app.enterReview();
     S.fix = { ...S.fix, valid: true, ...PARIS }; Object.assign(S.obs, PARIS);
     assert.deepEqual(cells(app, 'Sig', 'Brt', 'Zone', 'Grid'), {
-        Sig: ['—', 'WALL TIME ONLY', 'absent'], Brt: ['—', 'NOT RECORDED', 'absent'], Zone: ['UTC+02', 'EUROPE/PARIS · DST', 'stale'], Grid: ['JN18eu', 'RECORDED FIX', 'live'],
+        Sig: ['—', 'WALL TIME ONLY', 'absent'], Brt: ['—', 'NOT RECORDED', 'absent'], Zone: ['UTC+02', 'PARIS · DST', 'stale'], Grid: ['JN18eu', 'RECORDED FIX', 'live'],
     });
-    assert.deepEqual(cell(app, 'Src').slice(0, 2).map((s) => s.split(' · ')[0]), ['RECORDING', 'pccd']);
+    assert.deepEqual(cell(app, 'Src'), ['RECORDING', 'BY pccd', 'live']);
     S.fix = { ...S.fix, valid: false };
     assert.deepEqual(cell(app, 'Grid'), ['—', 'NO FIX', 'absent']);
     app.exitReview();

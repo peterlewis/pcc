@@ -57,10 +57,10 @@ test('the counters are of the clock: lines in a second, satellites in view', asy
     const app = await connected(t), sky = gsv('GP', [[1, 40, 100, 40], [2, 30, 200, 38], [3, 20, 300, null]]);
     play(app, T0, 20, { more: sky });
     const v = app.rv(), sent = second(T0).length + sky.length;
-    assert.equal(v.monRate, sent + ' LINES/S');
+    assert.equal(v.monRate, sent + ' lines/s');
     assert.match(v.emuObserverTag, / · 3 SATELLITES IN VIEW$/);
     await app.leaveClock();
-    assert.equal(app.rv().monRate, '0 LINES/S');
+    assert.equal(app.rv().monRate, '0 lines/s');
 });
 
 test('REVIEW drops no pulse, and has no session', async (t) => {

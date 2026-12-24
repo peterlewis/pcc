@@ -206,17 +206,16 @@ class Component extends DcLite {
       const t0 = e.target, tag0 = t0 && t0.tagName;
       const typing = tag0 === 'INPUT' || tag0 === 'TEXTAREA' || tag0 === 'SELECT' || (t0 && t0.isContentEditable);
       if ((e.key === 'Enter' || e.key === ' ') && this.state.phase === 'entry') { e.preventDefault(); this.beginFold(); return; }
-      // 1..9,0 jump to nav item 1..10 (0 -> item 10 / Export), in the app only and
-      // never while typing in a field.
-      if (this.state.phase === 'app' && !e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key)) {
-        const t = e.target, tag = t && t.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
-        const idx = e.key === '0' ? 9 : parseInt(e.key, 10) - 1;
-        const secs = this.SECTIONS;
-        if (idx >= 0 && idx < secs.length) { e.preventDefault(); this.go(secs[idx]); }
-      }
+      if (this.state.phase !== 'app') return;
+      if (e.key === 'Escape' && this.closeTop()) { e.preventDefault(); return; }
+      // 1, 2, 3… open the rooms in the order of the rail.
+      const room = !typing && !e.ctrlKey && !e.metaKey && !e.altKey && this.RAIL[+e.key - 1];
+      if (room) { e.preventDefault(); this.goRoom(room); }
     };
     window.addEventListener('keydown', this.onKey);
+    // The status menu closes at a click beside it.
+    this.onPointerDown = (e) => { const menu = this.els.statusMenu; if (this.state.hdrPop && menu && !menu.contains(e.target)) this.setState({ hdrPop: false }); };
+    document.addEventListener('pointerdown', this.onPointerDown);
     // If the tab is hidden mid-fold, rAF/WAAPI stall — don't strand the user; jump to the app.
     this.onVis = () => { if (document.visibilityState === 'hidden' && (this.state.phase === 'folding' || this.state.phase === 'docking')) this.jumpToApp(); };
     document.addEventListener('visibilitychange', this.onVis);
@@ -225,6 +224,7 @@ class Component extends DcLite {
   componentWillUnmount() {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKey);
+    document.removeEventListener('pointerdown', this.onPointerDown);
     document.removeEventListener('visibilitychange', this.onVis);
     clearTimeout(this.rebootTimer); clearTimeout(this._retry);
     cancelAnimationFrame(this.raf);
@@ -563,7 +563,7 @@ class Component extends DcLite {
   // is home again. src: default · denied · device (the browser's location) · manual · clock · none (no fix yet).
   home = { lat: 51.4779, lon: -0.0015, src: 'default' };
   here = this.home;
-  placeName() { return { default: 'DEFAULT', denied: 'DEFAULT · LOCATION DENIED', device: 'THIS COMPUTER', manual: 'SET BY HAND', clock: 'CLOCK GPS', none: 'NO FIX' }[this.here.src]; }
+  placeName() { return { default: 'DEFAULT', denied: 'LOCATION DENIED', device: 'THIS COMPUTER', manual: 'SET BY HAND', clock: 'CLOCK GPS', none: 'NO FIX' }[this.here.src]; }
   // The place of the sky and the grid on this page. No `lat`: a clock without a fix so far, or none at the time that
   // REVIEW shows.
   placeShown() {
@@ -1073,9 +1073,12 @@ class Component extends DcLite {
     await this.settle(move, dur);
     if (target) target.style.visibility = '';
     this.setState({ phase: 'app', entryVisible: false });
+    this.intoApp();
   }
 
-  jumpToApp() { this.setState({ phase: 'app', entryVisible: false, docked: true }); }
+  jumpToApp() { this.setState({ phase: 'app', entryVisible: false, docked: true }); this.intoApp(); }
+  // The entry's button goes with the entry. Who used it with the keyboard goes on from the room.
+  intoApp() { const at = document.activeElement, main = this.els.main; if (main && main.focus && at && this.els.hint === at) main.focus({ preventScroll: true }); }
 
 
   // Closing the docked clock IS closing the hinge, and it is THE ENTRY FOLD RUN BACKWARDS —
@@ -1440,47 +1443,24 @@ class Component extends DcLite {
   // the menu bar instead of width-constrained to the panel. Size it from the board geometry so
   // its proportions (M.W:M.H = 7.68:1, digits inset) are respected exactly — a true miniature —
   // and lay the hinge (link + pins) on the seam with identical relative math to sizeDispBar.
-  // Free width the header row can give the docked clock: row width minus every non-dock cluster.
-  // The flex:1 spacer is slack, not a claim, so it is excluded; ~52px covers the dock wrapper's own
-  // padding + collapse button. Valid whether or not the dock is currently mounted.
+  // The width that the header has for the docked clock. Its slot takes all that the other parts leave free.
   hdrDockAvail() {
-    const hdr = document.querySelector('header'); if (!hdr) return null;
-    if (hdr.clientWidth < 200) return null;   // header hidden / not laid out (fold screen) — measurement is meaningless
-    // Direct measure, robust against media-query overlays: what the dock may use = the spacer's slack
-    // + whatever the dock cluster already occupies, minus any genuine row overflow. Summing "all the
-    // other clusters" broke after a mobile round-trip (a full-width overlay child poisoned the sum).
-    let spacer = 0, dockW = 0;
-    for (const ch of hdr.children) {
-      const grow = parseFloat(getComputedStyle(ch).flexGrow) || 0;
-      if (grow >= 1) { spacer += ch.getBoundingClientRect().width; continue; }
-      if (this.els.dockSlot && (ch === this.els.dockSlot || ch.contains(this.els.dockSlot))) dockW += ch.getBoundingClientRect().width;
-    }
-    const overflow = Math.max(0, hdr.scrollWidth - hdr.clientWidth);
-    return spacer + dockW - overflow - 60;   // 60 ≈ dock wrapper padding + collapse button + border slack
+    const slot = this.els.dockSlot, fold = slot && slot.querySelector('.dock__fold');
+    if (!slot || !slot.offsetParent) return null;                       // not laid out: nothing to measure
+    return slot.clientWidth - 34 - (fold && fold.offsetWidth ? fold.offsetWidth + 8 : 0);     // its two edges, and the fold button
   }
-  HDR_MIN_H = 24;   // below this the digits stop being legible — collapse instead of cropping
+  HDR_MIN_H = 24;   // a lower docked clock cannot be read
+  // The narrowest docked clock that can be read: open it is two boards wide, folded one board wide and two rows high.
+  hdrNeeds(pose) { const M = this.MM; return pose === 'closed' ? M.W * this.HDR_MIN_H / (2 * M.H) : 2 * M.W * this.HDR_MIN_H / M.H; }
+  // Hidden for want of width, the docked clock comes back when it fits again. The 24 px keep it from flickering.
+  hdrUnhide() { if (this.state.hdrAutoHide && this.hdrDockAvail() >= this.hdrNeeds('closed') + 24) this.setState({ hdrAutoHide: false }); }
 
   sizeHdrBar() {
     const E = this.els, M = this.MM;
     const dock = E.dockSlot ? E.dockSlot.querySelector('[data-dockbar]') : null;
     if (!dock || !E.hdrDateHalf || !E.hdrTimeHalf) return;
-    // The header's clusters lay out over several frames (fonts, sc-if mounts), so a mount-time
-    // free-space measure is stale — at that instant the other clusters can still be 0 wide, which
-    // reads as "plenty of room". Observe THOSE clusters (brand + the right-side groups): when their
-    // real widths land, re-size against the true free space. The dock and the flex spacer are
-    // excluded (the dock is what we resize; the spacer stays 0 whenever the header is full), and the
-    // apply-guard below breaks any observer->write->observer echo.
-    if (!this._hdrRO && typeof ResizeObserver !== 'undefined') {
-      const hdr = document.querySelector('header');
-      if (hdr) {
-        this._hdrRO = new ResizeObserver(() => this.sizeHdrBar());
-        for (const ch of hdr.children) {
-          if (ch.style && ch.style.flex && ch.style.flex.startsWith('1')) continue;
-          if (E.dockSlot && (ch === E.dockSlot || ch.contains(E.dockSlot))) continue;
-          this._hdrRO.observe(ch);
-        }
-      }
-    }
+    // The slot changes its width when a font loads or another part of the header changes, never through the dock.
+    if (!this._hdrRO && typeof ResizeObserver !== 'undefined') { this._hdrRO = new ResizeObserver(() => this.sizeHdrBar()); this._hdrRO.observe(E.dockSlot); }
     // Height-constrained on a roomy header, width-constrained on a narrow one (phones): the docked
     // clock scales to the free space instead of running off the right edge of the viewport.
     const avail = this.hdrDockAvail();
@@ -1553,17 +1533,9 @@ class Component extends DcLite {
     if (this.state.phase === 'entry') this.layoutEntry();
     this.sizeDispBar();
     this.sizeHdrBar();
-    const availR = this.hdrDockAvail();
-    if (this.state.hdrAutoHide) {
-      // First fallback is the closed clamshell (one board), so un-hiding needs only that much room.
-      const need = this.MM.W * (this.HDR_MIN_H / this.MM.H) + 24;   // +24: hysteresis, no flapping at the edge
-      if (availR !== null && availR >= need) this.setState({ hdrAutoHide: false });
-    }
-    if (this.state.hdrPoseAuto && this.state.hdrPose === 'closed' && !this._hdrFolding) {
-      // The clock folded itself shut for want of width — unfold when the open pose fits again.
-      const needOpen = 2 * this.MM.W * (this.HDR_MIN_H / this.MM.H) + 24;
-      if (availR !== null && availR >= needOpen) this.foldHdrClock(false);
-    }
+    this.hdrUnhide();
+    // The clock folded itself for want of width: it unfolds when it fits open again.
+    if (this.state.hdrPoseAuto && this.state.hdrPose === 'closed' && !this._hdrFolding && this.hdrDockAvail() >= this.hdrNeeds('open') + 24) this.foldHdrClock(false);
     this.drawCharts();
   }
 
@@ -1621,11 +1593,7 @@ class Component extends DcLite {
     // dock toggle) — the observer/mount triggers all have gaps, and the apply-guard makes this a
     // no-op (two rect reads) when the size is already right.
     this.sizeHdrBar();
-    if (this.state.hdrAutoHide) {
-      const need = this.MM.W * (this.HDR_MIN_H / this.MM.H) + 24;   // closed clamshell is the first fallback
-      const avail = this.hdrDockAvail();
-      if (avail >= need) this.setState({ hdrAutoHide: false });
-    }
+    this.hdrUnhide();
     // REVIEW: session.S is frozen to the playhead by the scrub — never advance live data over it.
     if (this._reviewing) { this.onTickStats(); this.drawCharts(); return; }
     // A clock on the wire drives session.S with its lines. In a simulation the emulator sends them.
@@ -2256,7 +2224,7 @@ class Component extends DcLite {
     const prevSec = this.state.section;
     (this._lastSub = this._lastSub || {})[this.roomOf(sec)] = sec; // remember the sub-tab per room
     this.traverseClock(prevSec, sec);   // measure the source BEFORE the rerender (setState is microtask-coalesced)
-    this.setState({ section: sec });
+    this.setState({ section: sec }, () => { const tab = this.els.tabs && this.els.tabs.querySelector('[aria-current="page"]'); if (tab && tab.scrollIntoView) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
     localStorage.setItem('pccweb.section', sec);
     if (this.els.main) this.els.main.scrollTop = 0;
     if (sec === 'export') { this.refreshTelStats(); this.openReview(); }   // log counts + load the scrub model
@@ -2347,6 +2315,15 @@ class Component extends DcLite {
       datalink: ['datalink'],   // program a vintage Timex Datalink watch by light (its own room)
     };
   }
+  // The rooms as the rail shows them, from top to bottom.
+  get RAIL() { return ['display', 'sky', 'timing', 'device', ...(this.DATALINK_SHOW ? ['datalink'] : [])]; }
+  // Escape closes what lies on top, and gives the focus back to the button that opened it.
+  closeTop() {
+    const back = (key, within) => { const at = document.activeElement; if (this.els[key] && (!within || within.contains(at))) this.els[key].focus(); };
+    if (this.state.hdrPop) { this.setState({ hdrPop: false }); back('statusBtn'); return true; }
+    if (this.state.drawerOpen) { this.setState({ drawerOpen: false }); back('monitorBtn', this.els.drawer); return true; }
+    return false;
+  }
   roomOf(sec) { for (const r in this.ROOMS) if (this.ROOMS[r].includes(sec)) return r; return 'display'; }
   goRoom(room) {
     const subs = this.ROOMS[room] || ['display'];
@@ -2380,23 +2357,21 @@ class Component extends DcLite {
     return Math.round(S.nmeaLog.filter((l) => l.dir === 'rx' && now - l.t < span * 1000).length / span);
   }
   connInfo() {
-    const S = this.session && this.session.S;
-    if (!S) return { led: 'var(--txt3)', glow: 'transparent', state: 'INITIALISING', sub: 'LOADING MODULES' };
-    if (!S.connected && this.state.linkLost) return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', ...(this.state.linkLost === 'lost'
-      ? { state: 'RECONNECTING', sub: 'CLOCK LOST · SYSTEM TIME' } : { state: 'WAITING', sub: 'NO CLOCK ON USB' }) };
-    if (!S.connected) return { led: 'var(--line2)', glow: 'transparent', state: 'STANDBY', sub: 'SYSTEM TIME · NO CLOCK' };
-    if (S.rebooting) return { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)', state: 'REBOOT', sub: 'RE-ENUMERATING USB' };
+    const S = this.session && this.session.S, info = (st, state, sub) => ({ st, state, sub });
+    if (!S) return info(false, 'STARTING', 'LOADING');
+    if (this._reviewing) return info('warn', 'REVIEW', 'RECORDED DATA');
+    if (!S.connected && this.state.linkLost) return this.state.linkLost === 'lost' ? info('warn', 'RECONNECTING', 'CLOCK LOST') : info('warn', 'WAITING', 'NO CLOCK ON USB');
+    if (!S.connected) return info(false, 'STANDBY', 'NO CLOCK');
+    if (S.rebooting) return info('warn', 'REBOOT', 'USB STARTS AGAIN');
+    if (S.lastRxT && this.rackFresh().rkFresh === 'dead') return info('alert', 'NO SIGNAL', this.rackFresh().rkAge);
     // The state is what the receiver's sentences say. A simulated clock sends the same ones, and is named as one.
-    const lock = { led: 'var(--lock)', glow: 'rgba(54,201,139,.55)' }, acq = { led: 'var(--acq)', glow: 'rgba(245,181,61,.5)' }, none = { led: 'var(--none)', glow: 'rgba(255,106,61,.55)' };
     const sub = (text) => (S.real ? text : 'SIMULATION · ' + text);
-    if (S.fix.valid) return { ...lock, state: 'LOCKED', sub: sub(fixName(S.fix)) + (S.real ? ' · STREAM OK' : '') };
-    if (S.sats.length) return { ...acq, state: 'NO FIX', sub: sub('SEARCHING SKY') };
-    if (S.viewed === 0) return { ...none, state: 'NO FIX', sub: sub('NO SATELLITES') };
-    if (!S.real) return S.lastRxT ? { ...acq, state: 'NO FIX', sub: sub('SEARCHING SKY') } : { ...acq, state: 'STARTING', sub: 'SIMULATION' };
-    if (S.deviceTimeMs) return { ...none, state: 'NO FIX', sub: 'GPS TIME, NO POSITION' };
-    return S.realConnectedAt && Date.now() - S.realConnectedAt < 6000
-      ? { ...acq, state: 'CONNECTING', sub: 'WAITING FOR NMEA…' }
-      : { ...none, state: 'NO SIGNAL', sub: 'NO NMEA ON THIS PORT' };
+    if (S.fix.valid) return info(this.ofNow, 'LOCKED', sub(fixName(S.fix)));
+    if (S.sats.length) return info('warn', 'NO FIX', sub('SEARCHING'));
+    if (S.viewed === 0) return info('alert', 'NO FIX', sub('NO SATELLITES'));
+    if (!S.real) return S.lastRxT ? info('warn', 'NO FIX', sub('SEARCHING')) : info('warn', 'STARTING', 'SIMULATION');
+    if (S.deviceTimeMs) return info('alert', 'NO FIX', 'GPS TIME, NO PLACE');
+    return S.realConnectedAt && Date.now() - S.realConnectedAt < 6000 ? info('warn', 'CONNECTING', 'WAITING FOR DATA') : info('alert', 'NO SIGNAL', 'NOTHING FROM THIS PORT');
   }
   // The satellites in the position and those in view, as the receiver counts them. A dash: it did not say.
   satCount() { const S = this.session.S; return [num(S.fix.sats), num(S.viewed)]; }
@@ -2758,10 +2733,68 @@ class Component extends DcLite {
 
   // ---------- renderVals ----------
   renderVals() {
-    return Object.assign({},
+    const v = Object.assign({},
       this.rvShell(), this.rvDisplay(), this.rvConnect(), this.rvConfig(), this.rvSats(),
       this.rvSignal(), this.rvPosition(), this.rvTiming(), this.rvGlobe(),
       this.rvMonitor(), this.rvExport(), this.rvFirmware(), this.rvArchive(), this.rvSignalPath());
+    v.rack = this.rackOf(this.roomOf(this.state.section), v);
+    v.rackOn = v.rack.length > 0;
+    return v;
+  }
+
+  // ---- the readouts on top of a room ----
+  // Six for each room, the same on all its tabs: [name, value, unit, line under it, state, why there is no value].
+  // White: the clock says so. Amber: the simulation. Grey: old, or from this computer. What nobody knows is a dash,
+  // with the reason under it.
+  rackOf(room, v) {
+    const S = this.session && this.session.S, st = this.state, rv = this._reviewing, conn = !!(S && (S.connected || rv)), real = conn && (S.real || rv), own = this.ofNow;
+    const why = (reason) => (conn ? reason : 'NO CLOCK');
+    const sky = () => {
+      const F = S && S.fix, valid = conn && F.valid, age = valid && S.fixAgeT ? (this.viewNowMs() - S.fixAgeT) / 1000 : null, d = valid ? F.hdop : null, now = valid ? own : 'absent', none = why(valid ? 'NOT GIVEN' : 'NO FIX');
+      return [
+        ['Satellites', v.fSatsUV, '', conn && S.sats.length ? inViewBySystem(S.sats, ' ') : 'USED / IN VIEW', conn ? own : 'absent', none],
+        ['HDOP', v.fHdop, '', d == null ? '' : d < 1 ? 'IDEAL GEOMETRY' : d < 2 ? 'GOOD GEOMETRY' : d < 5 ? 'MODERATE' : 'POOR GEOMETRY', now, none],
+        this.gridCell(),
+        ['Fix age', v.cAge, '', 'ONE EACH SECOND', age == null ? 'absent' : age < 5 ? own : age < 30 ? 'stale' : 'alert', none],
+        ['Sky coverage', v.sCover, '', S && S.passes ? 'HIGHEST ' + num(S.peakEl, 0, '°') : 'OF THE SKY SEEN', conn && S.bins.size ? own : 'absent', why('NOTHING SEEN YET')],
+        ['Recorded', v.sPasses, 'passes', this.withAge(v.sObs + ' READINGS'), conn && S.passes ? own : 'absent', why('NO PASS YET')],
+      ];
+    };
+    const timing = () => {
+      const lock = v.tLock, now = lock === 'locked' ? own : lock === 'none' ? 'absent' : 'stale', none = why(lock === 'none' ? 'NO PULSE YET' : 'TOO FEW PULSES');
+      return [
+        ['Phase jitter', v.tJitter, v.tJitterU, '1σ AT THE PULSE', now, none],
+        ['Peak to peak', v.tP2p, v.tP2pU, 'WORST EXCURSION', now, none],
+        ['Osc drift', v.tDrift, 'ppm', '32 kHz CRYSTAL', now, why('NOT MEASURED YET')],
+        ['Holdover', v.tHold, v.tHoldU, v.tHoldSub, now, none],
+        ['Die temp', v.tTemp, '°C', 'SENSOR IN THE CHIP', now, why('NOT REPORTED')],
+        ['PPS edges', v.tSeq, '', this.withAge('DROPPED ' + v.tDrop), now, none],
+      ];
+    };
+    const device = () => {
+      const via = real && !rv && this.realdev && this.realdev.transport ? this.realdev.transport() : null, bi = st.bridgeInfo, rec = this.recorderState(), days = rec.kind === 'pccd' && bi.history;
+      const keys = real && st.cfgName ? this.cfgKeyCount(this.cfgEd.text) : 0, age = this.rackFresh();
+      return [
+        ['Link', rv ? 'RECORDING' : via === 'bridge' ? 'BRIDGE' : via ? 'SERIAL' : 'EMULATOR', '', rv ? 'NO LINK IN USE' : via === 'bridge' ? 'pccd ' + String((bi && bi.version) || '').split('+')[0] : via ? 'WEB SERIAL' : 'IN THIS BROWSER', conn ? own : 'absent', 'NOT CONNECTED'],
+        ['Stream', String(this.linesPerSecond()), 'lines/s', age.rkAge || 'VIRTUAL GPS', !conn ? 'absent' : age.rkFresh === 'live' ? own : age.rkFresh === 'stale' ? 'stale' : 'alert', 'NO CLOCK'],
+        ['Fix', conn && S.fix.valid ? fixKind(S.fix) : '—', '', (num(S && S.fix.sats) + ' OF ' + num(S && S.viewed)).replace(/^— OF —$/, 'SATS NOT GIVEN') + (S && S.viewed != null ? ' SATS' : ''), conn ? own : 'absent', why('NO FIX')],
+        ['Session', v.cSession, '', real ? 'MK IV' : 'SIMULATED', conn ? own : 'absent', why('NOT RECORDED')],
+        ['Recorder', rec.on ? 'ON' : 'OFF', '', days ? 'pccd · ' + (days.stream || days).retain + ' DAYS' : 'BROWSER · 24 H', rec.on ? 'live' : 'stale'],
+        ['Config', keys ? String(keys) : '—', 'keys', { bridge: 'READ VIA pccd', remembered: 'REMEMBERED DRIVE' }[this._cfgVia] || 'READ FROM DRIVE', 'live', why('NOT READ')],
+      ];
+    };
+    const cells = { display: () => this.faceRack(), sky, timing, device }[room];
+    return cells ? cells().map(([k, val, u, s, state, reason]) => {
+      const none = state === 'absent' || /^[—\s/]*$/.test(val);
+      return none ? { k, v: '—', u: '', s: reason || s, state: 'absent', size: false } : { k, v: val, u, s, state, size: this.fit(val) };
+    }) : [];
+  }
+  // How large a readout is written: a number large, a word smaller, so that it fits its cell in every window.
+  fit(v) { const n = [...String(v)].length; return /[A-Za-z]{2}/.test(v) ? (n > 11 ? 'long' : 'word') : n > 8 ? 'word' : false; }
+  // The place on FACE and on SKY.
+  gridCell() {
+    const p = this.placeShown(), real = this._reviewing || this.appMode() === 'connected';
+    return ['Grid', p.lat == null ? '—' : ASTRO.maidenhead(p.lat, p.lon), '', p.name, p.name === 'LAST FIX' ? 'stale' : real ? 'live' : this.appMode() === 'simulation' ? 'sim' : 'stale'];
   }
 
   rvShell() {
@@ -2772,9 +2805,9 @@ class Component extends DcLite {
       // mistaken for live data. Carries the playhead time + a one-click exit back to live.
       reviewBannerOn: !!this._reviewing,
       reviewBannerTime: this._reviewing && this._review ? new Date(this._review.playT * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' UTC' : '',
-      reviewBannerSrc: this._reviewing && this._review ? (this._review.source === 'pccd' ? 'pccd STREAM' : 'BROWSER LOG') : '',
+      reviewBannerSrc: this._reviewing && this._review ? (this._review.source === 'pccd' ? 'the recordings of pccd' : 'the log of this browser') : '',
       // REC lamp: who keeps the clock's record right now. Opens the RECORDER panel.
-      ...(() => { const r = this.recorderState(); return { recLamp: r.lamp, recLampState: r.on ? 'live' : 'absent', onRecLamp: () => this.openRecorder() }; })(),
+      ...(() => { const r = this.recorderState(); return { recLamp: r.lamp, recLampState: r.on && 'rec', onRecLamp: () => this.openRecorder() }; })(),
       onExitReview: () => this.exitReview(),
       entryVisible: st.entryVisible, docked: st.docked,
       // One clock, one home: it lives in the Display panel while you're on Display, and
@@ -2783,6 +2816,7 @@ class Component extends DcLite {
       // half-width, single-row clock, still ticking (the real Mk IV keeps showing time when folded;
       // the firmware has no fold sensor). hdrAutoHide remains the last resort for headers too
       // narrow even for the closed pose.
+      hdrDocked: st.docked && st.section !== 'display',                // on a phone the clock takes the place of the name
       hdrBarOn: st.docked && st.section !== 'display' && !st.hdrAutoHide,
       hdrFoldTitle: st.hdrPose === 'closed' ? 'Unfold the clock' : 'Fold the clock shut',
       // The glyph (a hinged pair of leaves) is static SVG markup: dc-lite bindings must stay on
@@ -2793,36 +2827,23 @@ class Component extends DcLite {
       onHdrFold: () => this.foldHdrClock(st.hdrPose !== 'closed'),
       onHdrDockClick: () => { if (this.state.hdrPose === 'closed') this.foldHdrClock(false); },
       onEntryClick: () => this.beginFold(),
-      // …ElementChild, not …Child: whitespace between the markup's children parses to text nodes,
-      // and a text node has no .style — the old .lastChild threw on every hover (Safari console).
-      onEntryOver: () => { const h = this.els.hint; if (h && h.firstElementChild && h.lastElementChild) { h.lastElementChild.style.color = 'var(--txt2)'; h.firstElementChild.style.background = 'var(--txt3)'; } },
-      onEntryOut: () => { const h = this.els.hint; if (h && h.firstElementChild && h.lastElementChild) { h.lastElementChild.style.color = 'var(--txt3)'; h.firstElementChild.style.background = 'var(--line2)'; } },
-      connLed: ci.led, connGlow: ci.glow || 'transparent', connState: ci.state, connSub: ci.sub,
-      // H2 — the status pill is now a disclosure: click to open a popover that holds the
-      // connection readouts (PORT / FRAMING / FIX·SATS / FIX AGE) and the SIM fix toggles,
-      // instead of spraying four dense columns across the menu bar. The primary connect/
-      // open-room action lives inside the popover.
-      onHdrStatus: () => this.setState({ hdrPop: !st.hdrPop }),
+      connSt: ci.st, connState: ci.state, connSub: ci.sub,
+      // The status in the header opens a menu with the details of the connection and the way to connect.
+      onHdrStatus: () => this.setState({ hdrPop: !this.state.hdrPop }),
       hdrPopOn: !!st.hdrPop,
-      hdrStatusHint: 'Connection status & controls',
-      hdrStatusBg: (S && S.connected) ? '' : 'background:var(--beta-fill)',
       onHdrConnect: () => { this.setState({ hdrPop: false }); if (S && S.real) this.goRoom('device'); else this.connectRealDevice(); },
-      hdrConnectLabel: (S && S.real) ? 'DEVICE ROOM →' : 'CONNECT MK IV',
-      portLabel: this.portName(S),
+      hdrConnectLabel: (S && S.real) ? 'Open DEVICE' : 'Connect Mk IV',
+      portLabel: this.portName(S).split('/').pop(),        // the path of the port is in DEVICE
       fixTypeLabel: S ? (S.fix.valid ? fixKind(S.fix) : 'NONE') : '—',
-      satsLabel: S ? this.satCount().join('/') : '—',
-      ageLabel: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
-      ssThemeDark: this.seg(st.theme === 'dark', true), ssThemeLight: this.seg(st.theme === 'light', false),
+      themeDark: st.theme === 'dark', themeLight: st.theme === 'light',
       onThemeDark: () => this.setTheme('dark'), onThemeLight: () => this.setTheme('light'),
       appStaleOn: st.appStale, onAppReload: () => { try { location.reload(); } catch (e) {} },
       // The hosted page's hand-off band (localHandoff). A title, one line, three answers.
       localBandOn: !!st.localBand,
-      localBandTitle: st.localBand === 'detected' ? 'pccd RUNNING ON THIS MACHINE'
-        : st.localBand === 'blocked' ? 'BROWSER BLOCKS LOCAL BRIDGE FROM https'
-        : 'NO CLOCK CONNECTION FROM THIS PAGE',
-      localBandMsg: st.localBand === 'detected' ? 'LOCAL APP ADDS THE ARCHIVE AND CLOCK DRIVE.'
-        : st.localBand === 'blocked' ? 'IF pccd RUNS HERE, USE THE LOCAL APP.'
-        : 'NO WEB SERIAL. NO pccd. INSTALL pccd: DEVICE › CONNECTION.',
+      localBandTitle: st.localBand === 'detected' ? 'Local app ready' : st.localBand === 'blocked' ? 'Local bridge blocked' : 'No way to the clock',
+      localBandMsg: st.localBand === 'detected' ? 'pccd runs on this computer. Its app has the recordings and the clock\'s drive too.'
+        : st.localBand === 'blocked' ? 'This browser keeps a web page from pccd. If pccd runs on this computer, use the local app.'
+        : 'This browser has no Web Serial, and pccd does not answer. DEVICE, CONNECTION shows how to install it.',
       // config.txt nag: a real clock is connected and its config.txt is not read, so the face runs on app
       // defaults. Waits 5 s after connect so a pccd 0.8 auto-read lands first. Offers the fix that applies.
       ...(() => {
@@ -2832,8 +2853,8 @@ class Component extends DcLite {
         const unmounted = viaBr && !!bi && ('drive' in bi) && !bi.drive;
         return {
           cfgNagOn: !!(S2 && S2.connected && S2.real && !st.cfgName && !this._cfgNagOff && !this._cfgReading && Date.now() / 1000 - S2.t0 > 5),
-          cfgNagMsg: 'FACE USES APP DEFAULTS.' + (old ? ' pccd ' + String(bi.version || '').split('+')[0] + ' CANNOT READ THE DRIVE. UPDATE TO 0.8.'
-            : unmounted ? ' CLOCK DRIVE NOT MOUNTED.' : ''),
+          cfgNagMsg: 'The face uses the settings of the app.' + (old ? ' pccd ' + String(bi.version || '').split('+')[0] + ' cannot read the drive. Update it.'
+            : unmounted ? ' The clock\'s drive is not mounted.' : ''),
           cfgNagUpd: old && !!(bi.updatable && this._pccdNewerTag && !this._pccdUpdating),
           cfgNagRead: typeof window !== 'undefined' && !!window.showDirectoryPicker,
           onCfgNagOff: () => { this._cfgNagOff = true; this.setState({}); },
@@ -2844,43 +2865,32 @@ class Component extends DcLite {
       onLocalAlways: () => { this.setLocalPref('always'); this.openLocalApp(); },
       onLocalNotNow: () => { this._localDismissed = true; try { sessionStorage.setItem('pcc.localDismissed', '1'); } catch (e) {} this.setState({ localBand: null }); },
     };
-    // Four-room rail (the redesign IA). Each room row: active bg/text + LED left-edge + a
-    // live status dot on the right that gives an at-a-glance health readout per room.
-    const curRoom = this.roomOf(st.section);
-    const realDev = !!(S && S.connected && S.real);
-    const dots = {
-      display: (S && S.connected) ? 'var(--led)' : 'var(--line2)',                          // segments lit
-      sky: (S && S.connected) ? ci.led : 'var(--line2)',                                     // fix health; ci, S from rvShell() top
-      timing: ci.state === 'LOCKED' ? 'var(--lock)' : 'var(--line2)',                         // PPS stream live
-      device: realDev ? (ci.state === 'LOCKED' ? 'var(--lock)' : 'var(--acq)') : 'var(--line2)', // real hardware
-      datalink: 'var(--line2)',   // watch-programming surface; no live status source
+    // The rail: which room is open, and what its lamp says.
+    const curRoom = this.roomOf(st.section), mode = this.appMode(), lock = this._timing ? this._timing.lock : 'none', own = { connected: 'live', simulation: 'sim' }[mode] || false;
+    const lamps = {
+      display: [own, { connected: 'Shows your clock', simulation: 'Shows the simulation', standby: 'Shows the time of this computer' }[mode]],
+      sky: [ci.st, ci.state + ', ' + ci.sub],
+      timing: own && lock === 'locked' ? [own, 'Pulses come'] : own && lock === 'holdover' ? ['warn', 'No pulse for ' + lasted(this._timing.age).join(' ')] : [false, own ? 'No pulse yet' : 'No clock'],
+      device: mode === 'connected' ? ['live', 'Connected'] : [false, 'Not connected'],
+      datalink: [false, ''],                // programs a watch: it has no state of its own
     };
-    for (const room of ['display', 'sky', 'timing', 'device', 'datalink']) {
-      const on = curRoom === room;
-      out['goRoom_' + room] = () => this.goRoom(room);
-      out['roomBg_' + room] = on ? 'var(--strip)' : 'transparent';
-      out['roomC_' + room] = on ? 'var(--txt-hi)' : 'var(--txt2)';
-      out['roomE_' + room] = on ? 'var(--led)' : 'transparent';
-      out['roomDot_' + room] = dots[room];
-    }
-    out.roomSky = curRoom === 'sky';
-    out.roomDevice = curRoom === 'device';
-    // Monitor drawer (slides up over the workspace from the top-bar toggle)
-    out.onToggleDrawer = () => { this.setState({ drawerOpen: !this.state.drawerOpen }, () => this.scrollLog(true)); };
-    out.drawerXform = st.drawerOpen ? 'translateY(0)' : 'translateY(calc(100% + 2px))';
-    out.drawerBtnStyle = 'display:flex;align-items:center;gap:8px;padding:0 15px;background:' + (st.drawerOpen ? 'var(--strip)' : 'transparent') + ';border:0;border-left:1px solid var(--line);cursor:pointer;font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:' + (st.drawerOpen ? 'var(--txt)' : 'var(--txt3)');
-    // Sections keep driving their content (sec_X) and act as sub-tabs (go_X + a segmented style).
-    out.dlShow = this.DATALINK_SHOW;   // Datalink room hidden while the feature matures
+    for (const [room, [lamp, says]] of Object.entries(lamps)) Object.assign(out, {
+      ['goRoom_' + room]: () => this.goRoom(room), ['roomIs_' + room]: curRoom === room && 'page', ['roomSt_' + room]: lamp, ['roomSays_' + room]: says,
+    });
+    // The tabs of the open room.
+    out.roomName = { display: 'FACE', sky: 'SKY', timing: 'TIMING', device: 'DEVICE', datalink: 'DATALINK' }[curRoom];
+    const tabs = this.ROOMS[curRoom], names = { satellites: 'Satellites', signal: 'Signal', position: 'Position', ground: 'Ground track', archive: 'Archive', export: 'Export',
+      connect: 'Connection', devmodes: 'Display modes', devbright: 'Brightness', devconfig: 'Config file', devadvanced: 'Advanced', devupdates: 'Updates' };
+    out.tabsOn = tabs.length > 1;
+    out.tabs = out.tabsOn ? tabs.map((sec) => ({ k: names[sec], open: st.section === sec && 'page', go: () => this.go(sec) })) : [];
+    out.pageName = out.roomName + (out.tabsOn ? ', ' + names[st.section] : '');
+    // MONITOR stands under the rooms, whichever is open.
+    out.onToggleDrawer = () => this.setState({ drawerOpen: !this.state.drawerOpen, hdrPop: false }, () => this.scrollLog(true));
+    out.drawerOpen = !!st.drawerOpen; out.drawerShut = !st.drawerOpen;
+    out.dlShow = this.DATALINK_SHOW;        // hidden while the feature is young
     if (!this.DATALINK_SHOW) out.sec_datalink = false;
-    for (const sec of this.SECTIONS) {
-      const on = st.section === sec;
-      out['go_' + sec] = () => this.go(sec);
-      out['sec_' + sec] = on;
-      out['subStyle_' + sec] = 'flex:none;font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.12em;padding:7px 13px 8px;background:transparent'
-        + ';border:0;box-shadow:' + (on ? 'inset 0 -2px 0 var(--led)' : 'none')
-        + ';color:' + (on ? 'var(--txt-hi)' : 'var(--txt2)') + ';cursor:pointer;white-space:nowrap';
-    }
-    for (const r of ['EntryBg', 'FoldStage', 'TimeHalf', 'DateHalf', 'LinkWrap', 'LinkPlate', 'PinTop', 'PinBot', 'EntryTime', 'EntryDate', 'Hint', 'EntryCap', 'FloorShadow', 'DockSlot', 'HdrDate', 'HdrTime', 'Main', 'Drawer', 'DispWrap', 'DispBar', 'DispDateHalf', 'DispTimeHalf', 'DispDate', 'DispTime', 'DispLink', 'DispPinA', 'DispPinB', 'GammaCurve', 'TextInput', 'CdInput', 'LatIn', 'LonIn', 'EmuLat', 'EmuLon', 'CfgFile', 'Sky', 'Cn0elev', 'Cn0time', 'PosScatter', 'Dop', 'Cont', 'Phase', 'Stair', 'Ppmtemp', 'Adev', 'Globe', 'Map', 'MonLog', 'MonFilter', 'Cmd', 'ReviewCanvas', 'Datalink', 'Tol1In', 'Tol10In', 'Tol100In', 'DacPresetName']) {
+    for (const sec of this.SECTIONS) { out['go_' + sec] = () => this.go(sec); out['sec_' + sec] = st.section === sec; }
+    for (const r of ['Tabs', 'StatusMenu', 'StatusBtn', 'MonitorBtn', 'EntryBg', 'FoldStage', 'TimeHalf', 'DateHalf', 'LinkWrap', 'LinkPlate', 'PinTop', 'PinBot', 'EntryTime', 'EntryDate', 'Hint', 'EntryCap', 'FloorShadow', 'DockSlot', 'HdrDate', 'HdrTime', 'Main', 'Drawer', 'DispWrap', 'DispBar', 'DispDateHalf', 'DispTimeHalf', 'DispDate', 'DispTime', 'DispLink', 'DispPinA', 'DispPinB', 'GammaCurve', 'TextInput', 'CdInput', 'LatIn', 'LonIn', 'EmuLat', 'EmuLon', 'CfgFile', 'Sky', 'Cn0elev', 'Cn0time', 'PosScatter', 'Dop', 'Cont', 'Phase', 'Stair', 'Ppmtemp', 'Adev', 'Globe', 'Map', 'MonLog', 'MonFilter', 'Cmd', 'ReviewCanvas', 'Datalink', 'Tol1In', 'Tol10In', 'Tol100In', 'DacPresetName']) {
       out['ref' + r] = this.ref(r[0].toLowerCase() + r.slice(1));
     }
     return out;
@@ -2900,10 +2910,8 @@ class Component extends DcLite {
   }
 
   // ---- FACE's readouts ----
-  // White: the clock says so, or this app has just told it. Amber: the simulation. Grey: from this computer, or how
-  // the clock should be by its settings. What nobody knows is a dash, with the reason under it.
-  faceRack(mode) {
-    const S = this.session && this.session.S, rv = this._reviewing, real = rv || mode === 'connected', sim = !rv && mode === 'simulation';
+  faceRack() {
+    const mode = this.appMode(), S = this.session && this.session.S, rv = this._reviewing, real = rv || mode === 'connected', sim = !rv && mode === 'simulation';
     const own = real ? 'live' : sim ? 'sim' : 'stale', none = (why) => ['—', '', why, 'absent'], pct = (v) => Math.round(v * 100);
     const emu = rv ? (this._rvEmuShown ? this._rvEmu : null) : mode === 'standby' ? null : this.emu;     // what draws the face
     const known = (key) => (mode === 'connected' ? this.cfgEd.known(key) : undefined);
@@ -2914,59 +2922,47 @@ class Component extends DcLite {
       const [v, unit] = { P3: ['1', 'ms'], P2: ['10', 'ms'], P1: ['0.1', 's'], P0: ['1', 's'] }[pr.level];
       if (sim) return [v, unit, !pr.hadPps ? 'NO PULSE YET' : Number.isFinite(pr.uUs) ? '±' + (pr.uUs < 1 ? '<1' : pr.uUs) + ' µs' : 'HOLDOVER', own];
       const { lock, age } = this._timing || { lock: 'none' };
-      if (lock === 'locked') return [v, unit, 'LOCKED TO THE PULSE', own];
-      if (lock === 'holdover') return [v, unit, 'NO PULSE FOR ' + lasted(age).join(' '), 'stale'];
+      if (lock === 'locked') return [v, unit, 'PULSE LOCK', own];
+      if (lock === 'holdover') return [v, unit, 'NO PULSE · ' + lasted(age).join(' '), 'stale'];
       return S.fix.valid ? [v, unit, 'GPS FIX', own] : pr.hadPps ? [v, unit, 'NO FIX', 'stale'] : none('NO FIX');
     };
     const dateRow = () => {
       const now = this.state.standby && !rv ? { kind: 'blank', label: SPECIAL.blank.label } : emu ? this.shownBy(emu) : { label: 'ISO 8601' };
       if (rv || !emu) return [now.label, '', rv ? 'RECORDED TIME' : 'SYSTEM TIME', 'stale'];
       if (sim) return [now.label, '', 'EMULATOR', own];
-      if (this._modeSent) return [now.label, '', ['vbat', 'ttff', 'tempcomp', 'adev'].includes(now.key || now.kind) ? 'READ IT ON THE CLOCK' : 'AS SENT', own];
+      if (this._modeSent) return [now.label, '', ['vbat', 'ttff', 'tempcomp', 'adev'].includes(now.key || now.kind) ? 'SEE THE CLOCK' : 'AS SENT', own];
       return this.cfgEd.runs ? [now.label, '', 'AT POWER-ON', 'stale'] : none('SETTINGS NOT READ');
     };
     const brightness = () => {
       const b = this.brightLive();
-      if (b) return [pct(b.dac / 4095), '%', b.src === 'A' ? 'AUTO · AMBIENT ' + b.adc : b.src === 'S' ? 'DISPLAY OFF' : 'FIXED', own];
+      if (b) return [pct(b.dac / 4095), '%', b.src === 'A' ? 'AUTO · LIGHT ' + b.adc : b.src === 'S' ? 'DISPLAY OFF' : 'FIXED', own];
       if (rv) return none('NOT RECORDED');
       if (real) {
         const set = known('brightness'), v = brightnessOf(set);
-        return v != null ? [pct(v), '%', 'FIXED', own] : none(set === undefined ? 'NOT REPORTED' : 'AUTO · NOT REPORTED');
+        return v != null ? [pct(v), '%', 'FIXED', own] : none(set === undefined ? 'NOT REPORTED' : 'AUTO · NOT SENT');
       }
       if (!sim || !emu) return [pct(this.state.brightness), '%', 'THIS SCREEN', own];
       const at = this.dacLive();
-      return at ? [pct(at.dac / 4095), '%', 'AUTO · AMBIENT ' + at.adc, own] : [pct(emu.brightnessOverride()), '%', 'FIXED', own];
+      return at ? [pct(at.dac / 4095), '%', 'AUTO · LIGHT ' + at.adc, own] : [pct(emu.brightnessOverride()), '%', 'FIXED', own];
     };
     const zone = () => {
       const set = known('zone_override');
       if (real && !rv && set === undefined) return none('SETTINGS NOT READ');
       const z = this.zoneNow(this.viewNowMs()), utc = /^(etc\/)?utc$/i.test(z.name), min = Math.abs(z.offset) / 60, two = (n) => String(n).padStart(2, '0');
       const v = 'UTC' + (utc ? '' : (z.offset < 0 ? '−' : '+') + two(Math.floor(min / 60)) + (min % 60 ? ':' + two(min % 60) : ''));
+      const city = z.name.split('/').pop().replace(/_/g, ' ').toUpperCase();
       // Without a zone in its settings the clock finds it from its position, and does not report it.
-      if (real && !rv && set !== z.name) return [v, '', z.name.toUpperCase() + ' · ASSUMED', 'stale'];
-      return [v, '', utc ? 'COORDINATED UNIVERSAL' : z.name.toUpperCase() + (z.summer ? ' · DST' : ''), rv ? 'stale' : own];
+      if (real && !rv && set !== z.name) return [v, '', city + ' · ASSUMED', 'stale'];
+      return [v, '', utc ? 'UNIVERSAL TIME' : city + (z.summer ? ' · DST' : ''), rv ? 'stale' : own];
     };
-    const grid = () => {
-      const p = this.placeShown();
-      return p.lat == null ? none(p.name) : [ASTRO.maidenhead(p.lat, p.lon), '', p.name, p.name === 'LAST FIX' ? 'stale' : own];
-    };
-    const source = () => (rv ? ['RECORDING', '', this.withAge(this._review && this._review.source === 'pccd' ? 'pccd' : 'BROWSER LOG'), own]
-      : real ? ['DEVICE', '', this.withAge(this.portName(S) || 'USB SERIAL'), own]
-      : sim ? ['SIM', '', 'VIRTUAL GPS', own] : ['SYSTEM', '', 'HOST CLOCK · NO DEVICE', own]);
-
-    const out = {};
-    for (const [k, [v, unit, sub, state]] of Object.entries({ Sig: significant(), Row: dateRow(), Brt: brightness(), Zone: zone(), Grid: grid(), Src: source() }))
-      Object.assign(out, { [`rk${k}V`]: v, [`rk${k}U`]: unit, [`rk${k}S`]: sub, [`rk${k}St`]: state });
-    return out;
+    const source = () => (rv ? ['RECORDING', '', this._review && this._review.source === 'pccd' ? 'BY pccd' : 'BROWSER LOG', own]
+      : real ? ['DEVICE', '', this.withAge(this.realdev && this.realdev.transport && this.realdev.transport() === 'bridge' ? 'PCC BRIDGE' : 'WEB SERIAL'), own]
+      : sim ? ['SIM', '', 'VIRTUAL GPS', own] : ['SYSTEM', '', 'THIS COMPUTER', own]);
+    return [['Significant to', ...significant()], ['Date row', ...dateRow()], ['Brightness', ...brightness()], ['Zone', ...zone()], this.gridCell(), ['Source', ...source()]];
   }
 
-  // ---- RACK FRESHNESS (direction D's graft) ----------------------------------------------------
-  // A rack claims "this is true right now". The claim expires, and the failure mode is silent: a
-  // connected clock stops sending and every value sits there looking exactly as confident as it did
-  // a second earlier. The one thing an instrument must not do.
-  // The honest clock is S.lastRxT — the last line actually received — not a render tick, which would
-  // keep counting happily while the link is dead. A simulation is not called LIVE; standby has no
-  // stream to be stale about and says so by saying nothing.
+  // How old the readouts are, by the last line that came in. A clock that stops sending would else look as current as
+  // before. Standby has no stream, so nothing there can be old.
   rackFresh() {
     const mode = this.appMode();
     if (mode === 'standby' && !this._reviewing) return { rkFresh: 'na', rkAge: '' };
@@ -2982,11 +2978,10 @@ class Component extends DcLite {
         : 'LINK LOST',
     };
   }
-  // The provenance sub-line (cell 6 in every room) is where the age belongs — it already says where
-  // the value came from, so it is the natural place to say when.
   // How a readout of SKY and TIMING is marked while its value is of now: a simulation's are amber, as on FACE.
   get ofNow() { return this.appMode() === 'simulation' && !this._reviewing ? 'sim' : 'live'; }
-  withAge(sub) { const a = this.rackFresh().rkAge; return a ? (sub + ' · ' + a) : sub; }
+  // The line under a readout, or how old it is once it is old.
+  withAge(sub) { const { rkAge, rkFresh } = this.rackFresh(); return rkAge && rkFresh !== 'live' ? rkAge : sub; }
 
   rvDisplay() {
     const st = this.state;
@@ -3002,7 +2997,6 @@ class Component extends DcLite {
       accTogDs: () => this.toggleAccessory('datasources'), accOpenDs: acc.datasources ? 'true' : 'false', accChevDs: acc.datasources ? '▾' : '▸',
       accStatDs: (st.dataSources && st.dataSources.length) ? (st.dataSources.length + ' SOURCE' + (st.dataSources.length === 1 ? '' : 'S')) : 'NONE',
       accTogWx: () => this.toggleAccessory('weather'), accOpenWx: acc.weather ? 'true' : 'false', accChevWx: acc.weather ? '▾' : '▸',
-      ...this.faceRack(_mode),
       ...this.rackFresh(),
       faceRoomCap: _mode === 'connected' ? 'MK IV FACE — LIVE HARDWARE' : _mode === 'simulation' ? 'MK IV FACE — SIMULATION' : 'MK IV FACE — SYSTEM TIME',
       // POSE (flat line / stacked desk pose) + FULL FACE — Act III of the presentation grammar.
@@ -3376,32 +3370,11 @@ class Component extends DcLite {
       cFix: S && S.fix.valid ? fixKind(S.fix) + (S.fix.hdop == null ? '' : ' · HDOP ' + S.fix.hdop.toFixed(2)) : (conn ? 'NO FIX' : '—'),
       cSats: S && conn ? this.satCount().join(' / ') : '—',
       cAge: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
-      // ---- THE RACK (Law 1) for DEVICE. What am I connected to, and is it healthy — stated before
-      // the setup procedure rather than after it. Disconnected is the honest default: cells dash and
-      // say what is missing, which is also the room's call to action.
       ...(() => {
         const real = !!(S && S.real);
         // Which transport carries the real clock: 'bridge' (pccd) or 'serial' (Web Serial); null when none.
         const via = (conn && real && this.realdev && this.realdev.transport) ? this.realdev.transport() : null;
-        // config.txt as adoptClockVolume left it (any route: pccd, a remembered drive, the picker).
-        const cfg = (conn && real && st.cfgName) ? this.cfgKeyCount(this.cfgEd.text) : 0;
         return {
-          vLinkSt: conn ? (real ? 'live' : 'sim') : 'absent',
-          vLinkV: conn ? '115200' : '—',
-          vDeviceS: conn ? (real ? 'MK IV · STM32 CDC' : 'EMULATED · NO HARDWARE') : 'NOT CONNECTED',
-          vSatsS: !conn ? 'NO RECEIVER' : S.fix.sats == null && S.viewed == null ? 'NOT KNOWN' : this.satCount().join(' USED / ') + ' IN VIEW',
-          ...(() => {
-            const r = this.recorderState(), h = r.kind === 'pccd' && st.bridgeInfo.history;
-            return { vRecSt: r.on ? 'live' : 'absent', vRecV: r.on ? 'ON' : 'OFF', vRecS: h ? 'pccd · ' + (h.stream || h).retain + ' DAYS' : 'THIS BROWSER · 24 H' };
-          })(),
-          vCfgSt: cfg ? 'live' : 'absent',
-          vCfgV: cfg || '—', vCfgU: cfg ? 'keys' : '',
-          vCfgS: cfg ? st.cfgName + ' · ' + (this._cfgVia === 'bridge' ? 'READ VIA pccd' : this._cfgVia === 'remembered' ? 'READ · REMEMBERED DRIVE' : 'READ')
-            : 'NOT READ',
-          vTransSt: conn ? 'live' : 'absent',
-          vTransV: conn ? (real ? (via === 'bridge' ? 'BRIDGE' : 'SERIAL') : 'EMU') : '—',
-          vTransS: conn ? (real ? this.withAge(via === 'bridge' ? 'PCC BRIDGE · pccd' : 'WEB SERIAL · USB CDC') : 'IN-BROWSER FIRMWARE') : (chrom ? 'WEB SERIAL AVAILABLE' : 'NEEDS A CHROMIUM BROWSER'),
-
           // ---- CONNECTING A REAL CLOCK: each transport reports its READINESS AS A VALUE, so the
           // room answers "can I use this, here, now?" instead of making you read a walkthrough and
           // work it out. live = this one is carrying the clock; ready = usable now; warn = usable
@@ -3530,10 +3503,7 @@ class Component extends DcLite {
     };
     if (!S) {
       Object.assign(out, { fLat: '—', fLon: '—', fAlt: '—', fHdop: '—', fFix: '—', fSatsUV: '—', fGrid: '—', cSunAlt: '—', cSunAz: '—', cMoonAlt: '—', cMoonAz: '—', cMoonPhase: '—', cMoonIllum: '—', cRise: '—', cSet: '—', sStarted: '—', sPasses: '—', sObs: '—', sPeak: '—', sCover: '—', nGps: '·', nGlo: '·', nGal: '·', nBds: '·', starShow: false, starSrc: '', starRows: [], gSrc: '',
-        // Rack, with no session at all: every cell absent and saying why, never a fabricated zero.
-        kRackSt: 'absent', kRackPps: 'off', kConst: 'NO SESSION', kDopNote: 'NO FIX',
-        kLatLon: 'NO POSITION', kFixNote: 'NO FIX', kAgeSt: 'absent', kPeak: '—',
-        kRecSt: 'absent', kRecSub: 'NOTHING RECORDED YET' });
+      });
       return out;
     }
     const at = this.viewNowMs();   // the playhead while REVIEWING
@@ -3561,28 +3531,6 @@ class Component extends DcLite {
       sPeak: S.passes ? num(S.peakEl, 0, '°') : '—',
       sCover: Math.round(S.bins.size / (36 * 9) * 100) + '%',
       nGps: String(cnt('G')), nGlo: String(cnt('R')), nGal: String(cnt('E')), nBds: String(cnt('C')),
-      // ---- THE RACK (Law 1) for SKY. All six values were already in the right-hand rail; the rack
-      // promotes the six the ROOM is accountable for so the answer precedes the plot. FIX AGE is the
-      // honesty cell — it steps to acq then alert as the fix goes stale, because a plot drawn from a
-      // minutes-old fix looks exactly as confident as one drawn from a fresh one.
-      ...(() => {
-        const valid = !!(S.fix && S.fix.valid);
-        const ageS = (S.fix && S.fix.valid && S.fixAgeT) ? (this.viewNowMs() - S.fixAgeT) / 1000 : null;
-        const hd = valid ? S.fix.hdop : null;
-        return {
-          kRackSt: valid ? this.ofNow : 'absent',
-          kConst: valid ? inViewBySystem(S.sats, ' ') : 'NO FIX',
-          kDopNote: !valid ? 'NO FIX' : hd == null ? 'NOT GIVEN' : hd < 1 ? 'IDEAL GEOMETRY' : hd < 2 ? 'GOOD GEOMETRY' : hd < 5 ? 'MODERATE' : 'POOR GEOMETRY',
-          kLatLon: valid ? (S.obs.lat.toFixed(4) + ', ' + S.obs.lon.toFixed(4)) : place.name,
-          kFixNote: ageS == null ? 'NO FIX' : 'RMC 1 Hz',
-          kAgeSt: ageS == null ? 'absent' : ageS < 5 ? this.ofNow : ageS < 30 ? 'stale' : 'alert',
-          kPeak: S.passes ? 'PEAK EL ' + num(S.peakEl, 0, '°') : '',
-          kRecSt: S.passes > 0 ? this.ofNow : 'absent',
-          kRecSub: S.passes > 0
-            ? this.withAge((S.obsCount > 1000 ? (S.obsCount / 1000).toFixed(1) + 'k' : String(S.obsCount)) + ' OBS')
-            : 'NOTHING RECORDED YET',
-        };
-      })(),
     });
     // NEXT TRANSITS: the firmware's own list ($PMSTAR), and whose it is: a clock's, a recording's or the simulated clock's.
     const star = S.star, gSrc = this._reviewing ? 'RECORDED' : S.real ? 'DEVICE' : this.appMode() === 'simulation' ? 'SIMULATED' : '', starSrc = S.real || star ? gSrc : '';
@@ -3667,12 +3615,11 @@ class Component extends DcLite {
         : !none ? 'NO PULSE FOR ' + age
         : device && S.fix.valid && !early ? 'NO $PMTXTS · NEEDS THE EXTENDED FIRMWARE' : (S.fix.valid ? '' : 'NO FIX · ') + 'NO PULSE YET',
       ppsBannerC: off ? 'var(--txt3)' : device && locked && !out ? 'var(--lock)' : 'var(--acq)',
-      tRackSt: locked ? this.ofNow : none ? 'absent' : 'stale',
-      tRackProv: off ? 'NO CLOCK' : none ? 'NO PULSE YET' : this.withAge('DROPPED ' + T.drop),
+      tLock: T.lock, tDrop: T.drop,
       tJitter: jitter, tJitterU: jitterU, tP2p: span, tP2pU: spanU,
       tDrift: num(T.ppm, 1), tTemp: num(T.temp), tSeq: num(T.seq),
       tHold: none ? '—' : locked ? '0' : lasted(T.age)[0], tHoldU: none || locked ? 's' : lasted(T.age)[1],
-      tHoldSub: off ? 'NO CLOCK' : none ? 'NO PULSE YET' : locked ? 'GPS DISCIPLINED' : 'NO PULSE · FREE-RUNNING',
+      tHoldSub: off ? 'NO CLOCK' : none ? 'NO PULSE YET' : locked ? 'GPS DISCIPLINED' : 'RUNS FREE',
       fitK0: num(fit.k0, 4), fitK1: num(fit.k1, 5), fitK2: fit.lineOnly ? '—' : num(fit.k2, 6), fitRms: num(fit.rms, 2, ' ppm'),
       fitN: String(fit.n), fitSpread: fit.n ? num(fit.spread, 1, ' °C') : '—',
       fitStatus: fit.ready ? (fit.lineOnly ? 'READY · LINE' : 'READY · PARABOLA') : 'NEEDS 30 SAMPLES OVER 8 °C',
@@ -3769,21 +3716,19 @@ class Component extends DcLite {
           k: l._id,
           ts: new Date(l.t).toISOString().slice(11, 22),
           tag: l.dir === 'tx' ? 'TX' : 'RX',
-          tagStyle: 'font-weight:700;color:' + (l.dir === 'tx' ? 'var(--led)' : 'var(--txt3)'),
-          txtStyle: 'color:' + (l.err ? 'var(--none)' : l.dir === 'tx' ? 'var(--led)' : 'var(--txt)'),
+          state: l.err ? 'alert' : l.dir === 'tx' && 'tx',
           text: l.text,
         };
       }),
-      monRate: this.linesPerSecond() + ' LINES/S',
-      cbPaused: this.cb(st.monPaused),
+      monRate: this.linesPerSecond() + ' lines/s',
+      monPaused: !!st.monPaused, monAuto: !!st.monAutoscroll,
       oPaused: () => { if (!st.monPaused && S) this._monFrozen = S.nmeaLog.slice(); this.setState({ monPaused: !st.monPaused }); },
-      cbAuto: this.cb(st.monAutoscroll), oAuto: () => this.setState({ monAutoscroll: !st.monAutoscroll }),
+      oAuto: () => this.setState({ monAutoscroll: !st.monAutoscroll }),
       // FILTER: uncontrolled input (like the command line) — read on input, re-render the rows. The
       // count shows "shown / total" only while a filter is active, so it's clear it's doing something.
       refMonFilter: this.ref('monFilter'),
       onMonFilterInput: () => this.setState({ monFilter: this.els.monFilter ? this.els.monFilter.value : '' }, () => this.scrollLog(true)),
-      monFilterActive: !!(pred),
-      monShown: pred ? (src.length + ' / ' + full.length + ' SHOWN') : '',
+      monShown: pred ? src.length + ' of ' + full.length : '',
       onClear: () => { if (S) { S.nmeaLog.length = 0; this._monFrozen = []; this.setState({}); } },
       onSendCmd: () => this.sendCmd(),
       onCmdKey: (e) => { if (e.key === 'Enter') { e.preventDefault(); this.sendCmd(); } },

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { second, setTime, startApp } from './app.mjs';
+import { readout, second, setTime, startApp } from './app.mjs';
 import { gpsOrbits, tick } from './fakes.mjs';
 import { oadev } from '../emu/phase1/adev_ref.mjs';
 
@@ -27,15 +27,15 @@ const heardIn = (lines) => new Set(lines.flatMap((l) => l.split('*')[0].split(',
 test('it starts like a clock that was switched on: searching first, then locked, and everything says the same', async (t) => {
     t.after(() => setTime(null));
     const { app, go, S } = await simulation();
-    const shown = () => { const rv = app.rv(); return [rv.connState, rv.cFix, rv.fFix, rv.tRackSt, rv.tHoldSub, app.emu.precision().hadPps]; };
+    const shown = () => { const rv = app.rv(); return [rv.connState, rv.cFix, rv.fFix, ...readout(app, 'Holdover').slice(1), app.emu.precision().hadPps]; };
     go(3);
-    assert.deepEqual(shown(), ['NO FIX', 'NO FIX', 'NO FIX', 'absent', 'NO PULSE YET', false]);
+    assert.deepEqual(shown(), ['NO FIX', 'NO FIX', 'NO FIX', 'NO PULSE YET', 'absent', false]);
     assert.match(app.rv().connSub, /^SIMULATION/);
     assert.equal(app.rv().ttffLabel, '—');
     go(3);
     const few = S.sats.length;
     go(6);
-    assert.deepEqual(shown(), ['LOCKED', '3D · HDOP ' + S.fix.hdop.toFixed(2), '3D FIX', 'sim', 'GPS DISCIPLINED', true]);
+    assert.deepEqual(shown(), ['LOCKED', '3D · HDOP ' + S.fix.hdop.toFixed(2), '3D FIX', 'GPS DISCIPLINED', 'sim', true]);
     assert.ok(few > 0 && few < S.sats.length, `the satellites come one after the other: ${few}, then ${S.sats.length}`);
     assert.match(app.rv().ttffLabel, /^[678] s$/, 'the time to the first fix is measured');
     assert.equal(app.rv().rkFresh, 'live');
@@ -63,7 +63,7 @@ test('each room marks a simulation as one', async (t) => {
     const { app, go } = await simulation();
     go(12);
     const rv = app.rv();
-    assert.deepEqual([rv.kRackSt, rv.kAgeSt, rv.kRecSt, rv.tRackSt, rv.rkSigSt], Array(5).fill('sim'), 'amber readouts on SKY, TIMING and FACE');
+    assert.deepEqual(['Satellites', 'Fix age', 'PPS edges', 'Significant to', 'Stream'].map((k) => readout(app, k)[2]), Array(5).fill('sim'), 'amber readouts in every room');
     assert.deepEqual([rv.gSrc, rv.starSrc, rv.ppsBanner], ['SIMULATED', 'SIMULATED', 'SIMULATED PULSES']);
     assert.ok(Object.entries(rv).every(([k, v]) => typeof v !== 'string' || !/\bLIVE\b/.test(v) || k === 'hwJsonStatus'), 'nothing is called live');
     assert.doesNotMatch(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), />LIVE</);
@@ -87,7 +87,7 @@ test('without orbits there are no satellites, and their number is a dash', async
     const { app, go, S } = await simulation({ orbits: false });
     go(12);
     const rv = app.rv();
-    assert.deepEqual([rv.connState, rv.cSats, rv.satsLabel, rv.fSatsUV, rv.vSatsS, S.sats.length], ['LOCKED', '— / —', '—/—', '— / —', 'NOT KNOWN', 0]);
+    assert.deepEqual([rv.connState, rv.cSats, rv.fSatsUV, ...readout(app, 'Satellites'), readout(app, 'Fix')[1], S.sats.length], ['LOCKED', '— / —', '— / —', '—', 'NOT GIVEN', 'absent', 'SATS NOT GIVEN', 0]);
     assert.match(rv.emuObserverTag, /NO SAT DATA$/);
     assert.equal(rv.fHdop, '—');
     assert.ok(S.fixHist.at(-1).sats === null && S.fixHist.at(-1).type === 3);
@@ -99,12 +99,12 @@ test('GPS SIGNAL off takes the fix, the satellites and the pulses away everywher
     go(12);
     app.rv().onGpsSignal(); go(8);
     let rv = app.rv();
-    assert.deepEqual([rv.connState, rv.fFix, S.sats.length, rv.tRackSt, rv.tHoldSub, app.emu.state().signal], ['NO FIX', 'NO FIX', 0, 'stale', 'NO PULSE · FREE-RUNNING', false]);
+    assert.deepEqual([rv.connState, rv.fFix, S.sats.length, ...readout(app, 'Holdover').slice(1), app.emu.state().signal], ['NO FIX', 'NO FIX', 0, 'RUNS FREE', 'stale', false]);
     assert.ok(sentences(S, 'RMC').at(-1).split(',')[2] === 'V' && sentences(S, 'RMC').at(-1).split(',')[3] === '', 'the receiver knows the time and no position');
     const dropped = S.pps.dropped;
     app.rv().onGpsSignal(); go(8);
     rv = app.rv();
-    assert.deepEqual([rv.connState, rv.tRackSt], ['LOCKED', 'sim']);
+    assert.deepEqual([rv.connState, readout(app, 'Holdover')[2]], ['LOCKED', 'sim']);
     assert.equal(S.pps.dropped, dropped, 'the clock counts pulses: those that did not come are not lost ones');
 });
 
