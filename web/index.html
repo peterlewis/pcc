@@ -257,11 +257,11 @@
                     <span class="lbl">HOLDOVER TOLERANCES</span>
                     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;{{tolRowStyle}}">
                       <label style="display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt3)">1 ms
-                        <input ref="{{refTol1In}}" type="number" min="1" max="4000000" defaultValue="{{tol1Val}}" disabled="{{tolDisabled}}" style="width:86px;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px"></label>
+                        <input ref="{{refTol1In}}" type="number" min="0" max="4000000" defaultValue="{{tol1Val}}" disabled="{{tolDisabled}}" style="width:86px;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px"></label>
                       <label style="display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt3)">10 ms
-                        <input ref="{{refTol10In}}" type="number" min="1" max="4000000" defaultValue="{{tol10Val}}" disabled="{{tolDisabled}}" style="width:86px;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px"></label>
+                        <input ref="{{refTol10In}}" type="number" min="0" max="4000000" defaultValue="{{tol10Val}}" disabled="{{tolDisabled}}" style="width:86px;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px"></label>
                       <label style="display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:var(--fs-nano);color:var(--txt3)">100 ms
-                        <input ref="{{refTol100In}}" type="number" min="1" max="4000000" defaultValue="{{tol100Val}}" disabled="{{tolDisabled}}" style="width:86px;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px"></label>
+                        <input ref="{{refTol100In}}" type="number" min="0" max="4000000" defaultValue="{{tol100Val}}" disabled="{{tolDisabled}}" style="width:86px;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 8px"></label>
                       <button onClick="{{onTolApply}}" disabled="{{tolDisabled}}" style="{{tolApplyStyle}}" style-hover="background:var(--led-fill)">APPLY</button>
                     </div>
                     <span style="font-family:var(--sans);font-size:var(--fs-label);color:var(--txt3);line-height:1.5;max-width:56ch">{{tolNote}}</span>
@@ -854,7 +854,7 @@
                 </button>
                 <div class="pcc-acc-body" data-open="{{accOpenText}}" style="padding:2px var(--pad-panel-x) var(--pad-panel-x);display:flex;flex-direction:column;gap:11px"><div style="display:flex;flex-direction:column;gap:9px">
                       <div style="display:flex;gap:8px">
-                        <input ref="{{refTextInput}}" defaultValue="HELLO" maxLength="48" spellCheck="false" style="flex:1;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:6px 8px">
+                        <input ref="{{refTextInput}}" defaultValue="{{textVal}}" maxLength="48" spellCheck="false" style="flex:1;min-width:0;font-family:var(--mono);font-size:var(--fs-data-sm);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:6px 8px">
                         <button onClick="{{onSendText}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 14px;background:transparent;border:1px solid var(--led);color:var(--txt);cursor:pointer" style-hover="background:var(--led-fill)">SEND</button>
                         <button onClick="{{onClearText}}" style="font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 12px;background:transparent;border:1px solid var(--line2);color:var(--txt2);cursor:pointer" style-hover="border-color:var(--txt3);color:var(--txt)">CLEAR</button>
                       </div>
@@ -907,7 +907,7 @@
                       <button onClick="{{oDsText}}" style="display:flex;align-items:center;gap:6px;background:transparent;border:0;padding:0;cursor:pointer;font-family:var(--sans);font-size:var(--fs-label);color:var(--txt)"><span style="{{rbDsText}}"></span>TEXT</button>
                     </div>
                     <input ref="{{refDsPath}}" placeholder="{{dsPathPlaceholder}}" style="font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 7px">
-                    <div style="display:flex;gap:6px"><input ref="{{refDsFormat}}" defaultValue="{v}" style="width:40%;min-width:0;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 7px" title="Display format — {v} is the value"><input ref="{{refDsInterval}}" type="number" min="5" defaultValue="60" style="width:64px;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 7px" title="Poll interval (s)"><button onClick="{{onDsAdd}}" style="flex:1;font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 0;background:transparent;border:1px solid var(--led);color:var(--txt);cursor:pointer" style-hover="background:var(--led-fill)">ADD</button></div>
+                    <div style="display:flex;gap:6px"><input ref="{{refDsFormat}}" value="{v}" style="width:40%;min-width:0;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 7px" title="Display format — {v} is the value"><input ref="{{refDsInterval}}" type="number" min="5" defaultValue="60" style="width:64px;font-family:var(--mono);font-size:var(--fs-label);background:var(--well);border:1px solid var(--line2);color:var(--txt);padding:5px 7px" title="Poll interval (s)"><button onClick="{{onDsAdd}}" style="flex:1;font-family:var(--sans);font-size:var(--fs-data-sm);padding:5px 0;background:transparent;border:1px solid var(--led);color:var(--txt);cursor:pointer" style-hover="background:var(--led-fill)">ADD</button></div>
                   </div>
                   <sc-if value="{{dsEmpty}}" hint-placeholder-val="{{false}}"><div style="font-family:var(--sans);font-size:var(--fs-body);color:var(--txt2);line-height:1.7;padding:4px 0">No sources. Add a REST feed. PUSH sends its value to the date row.</div></sc-if>
                   <sc-for list="{{dsList}}" as="d">
@@ -1942,6 +1942,6 @@
   </div>
 </div>
 </div>
-<script type="module" src="js/app-controller.js?v=304"></script>
+<script type="module" src="js/app-controller.js?v=305"></script>
 </body>
 </html>

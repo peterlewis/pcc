@@ -1,6 +1,6 @@
 // config_template_check.mjs — one config.txt template, in three places, and it is true.
 // The firmware ships a sample config.txt (firmware/qspi/config.txt, and a copy beside the release
-// files in qspi/output). PCC has a template its Export writes and its defaults come from
+// files in qspi/output). PCC has a template that its editor starts with and its defaults come from
 // (js/default-config.js). They used to be two different texts. They are now one, and this fails if:
 //   - the three copies differ by a byte;
 //   - the firmware's parser knows a key the template has no line for, or the template has a line for
@@ -8,18 +8,12 @@
 //   - loading the template sets anything a clock with no config.txt would not have, beyond the
 //     choices a sample has to make (one mode on, the colon, the matrix rate, the page time);
 //   - a switched-off line that states a default states the wrong one;
-//   - PCC's Export of its own defaults is not the template (but for the text line it switches on);
 //   - retemplate(), which lays any config.txt onto the template, loses or changes a setting.
 // Run: node config_template_check.mjs
 process.env.TZ = 'UTC';
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { DEFAULT_CONFIG, retemplate } from '../../js/default-config.js';
 const { default: factory } = await import('../clock-fw.mjs');
-const tmp = mkdtempSync(join(tmpdir(), 'cfgtmpl-'));
-writeFileSync(join(tmp, 'default-config.mjs'), readFileSync(new URL('../../js/default-config.js', import.meta.url)));
-const { DEFAULT_CONFIG, configToState, stateToConfig, retemplate } = await import(pathToFileURL(join(tmp, 'default-config.mjs')).href);
 
 const results = [];
 const check = (n, pass) => results.push({ n, pass: !!pass });
@@ -81,9 +75,6 @@ d = differ(await load(on), fromSample);
 check(`the switched-off lines that state a default state the firmware's (${DEFAULTS_SHOWN.join(', ')}): switching them on changes nothing (${d.join(', ') || 'nothing'})`, on !== sample && d.length === 0);
 
 // ---- PCC ----------------------------------------------------------------------------------------
-const exported = stateToConfig(configToState(DEFAULT_CONFIG), DEFAULT_CONFIG).split('\n');
-const changed = exported.map((l, i) => (l === lines[i] ? null : `${JSON.stringify(lines[i])} -> ${JSON.stringify(l)}`)).filter(Boolean);
-check(`PCC's Export of its own defaults is the template, but for the text line it switches on (${changed.join('; ')})`, exported.length === lines.length && changed.length === 1 && /^"#text = HELLO" -> "text = HELLO"$/.test(changed[0]));
 const self = retemplate(sample);
 check('laying the template onto itself gives the template', self.text === sample && self.unknown.length === 0);
 

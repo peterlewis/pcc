@@ -1,6 +1,6 @@
 // Stand-ins for the two ways to a clock: a Web Serial port and pccd's WebSocket. Each keeps the commands
 // the app sent and lets a test play the clock's side. Nothing here opens a port or a socket.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { MODE_NAMES } from '../js/settings-bin.js';
 
 /// `body` as the firmware sends it: `$body*HH`, with the real checksum.
@@ -117,4 +117,14 @@ export async function firmware() {
     };
     clock.load('MODE_ISO8601_STD = on');         // it booted without a file and switched this on: now a file owns it, and the next one can drop it
     return clock;
+}
+
+/// The app's emulator (js/emu-driver.js) in Node, with the files that the page would fetch. No satellites.
+export async function nodeEmu(config) {
+    const web = new URL('../', import.meta.url);
+    globalThis.document ??= { baseURI: web.href };
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (url) => { const bytes = readFileSync(new URL(url)); return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) }; };
+    try { return await (await import('../js/emu-driver.js')).createEmuDriver({ config, sats: false }); }
+    finally { globalThis.fetch = fetch; }
 }

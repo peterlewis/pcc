@@ -48,7 +48,7 @@ export class SettingsEditor {
     get edited() { return this.text !== (this._file ?? this._start); }
 
     /// The settings that run (as far as they are known), as plain lines.
-    get runningText() { return [...(this._runs || readSettings(this.text)).values()].map((s) => `${s.key} = ${s.value}`).join('\n'); }
+    get runningText() { return [...(this._runs || readSettings(running(this._start, this._menu))).values()].map((s) => `${s.key} = ${s.value}`).join('\n'); }
 
     /// What SEND changes on the clock: [{ key, from, to, fileOnly }]. null is "not set". `from` is undefined
     /// when the clock's settings are not known. fileOnly: a serial line cannot make this change.

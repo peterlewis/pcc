@@ -9,6 +9,7 @@
 import factory from '../emu/clock-fw.mjs?v=12';
 import { VirtualGPS } from '../emu/sim-gps.mjs?v=3';
 import { createSatTracker } from './sat-tracker.js?v=4';
+import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=1';
 
 const SEG = [0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f]; // 0-9 seven-seg
 const DASH = 0x40;
@@ -55,7 +56,10 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     setAdc: w('emu_set_adc','void',['number']),
     setVbus: w('emu_set_vbus','void',['number']),
     configLine: w('emu_config_line','void',['string']),
+    readConfig: w('emu_read_config'), _fileStamp: w('emu_file_mtime','void',['number','number']),   // the firmware's own config.txt loader
+    _removeFile: w('emu_file_remove','void',['string']), clearMenu: w('emu_ee_reset'),              // the choices made on the emulator's menu
     configDone: w('emu_config_done','void',[]),          // post-config hook (fires the tempcomp warm-start seed)
+    peek: w('emu_cfg_peek','number',['string']),         // one setting, as the firmware has it now
     tcProbe: w('emu_tc_probe','number',['number']),      // tempcomp model read-back (see main_wrap emu_tc_probe)
     setTzOffset: w('emu_set_tz_offset','void',['number']),
     tzOffset: w('emu_tz_offset','number'),
@@ -90,12 +94,13 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     forceHoldover: w('emu_force_holdover','void',['number']),   // pin the holdover age (s) → recompute fade
   };
 
-  let state = { lat, lon, configText: config, signal: true, vbus: true, adc: 2600, geo: 'default',
-    tol: { t1: 1000, t10: 10000, t100: 100000 },   // precision-ladder thresholds (s since PPS)
-    baseTol: { t1: 1000, t10: 10000, t100: 100000 },   // user-configured values (time-lapse restores these)
-    holdoverFade: false, fadeAge: 0,   // significance_fade demo: enabled? + swept holdover age (s) under time-lapse
-    utc: false, tzZone: 'UTC', tzSec: 0, tzAge: 0,   // timezone: local (browser IANA) unless forced UTC
-    locZone: null,   // zone resolved from a manually-observed position (ZoneDetect); overrides browser zone
+  let state = { lat, lon, signal: true, vbus: true, adc: 2600, geo: 'default',
+    tol: { t1: 1000, t10: 10000, t100: 100000 },   // precision-ladder thresholds (s since PPS; Infinity = never)
+    lapse: false,                      // time-lapse: the thresholds are seconds, not hours
+    holdoverFade: false, fadeAge: 0,   // significance_fade: on? + swept holdover age (s) under time-lapse
+    zone: null,                        // zone_override: wins over every other zone, as on the clock
+    locZone: null,                     // the zone at a position set by hand (ZoneDetect); wins over the browser's
+    tzZone: 'UTC', tzAge: 0,
     live: false };   // LIVE = fed by a real device's NMEA (not the virtual GPS)
 
   // The observer's current UTC offset, DST-aware, from the browser's IANA zone. The real device
@@ -158,17 +163,15 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     return zone || null;                                  // so the caller can mirror it to a connected clock
   }
   // Set the observer's timezone. Prefers the firmware's real rules[] engine (loadZone -> DST handled
-  // automatically by setNextTimestamp each second); forced-UTC and the no-rules case use the single
-  // -offset shim. Called on boot / setUtc / setLoc, and cheaply refreshed each minute for the label.
+  // automatically by setNextTimestamp each second); without the rules file it is the browser's offset.
+  // Called whenever a zone changes, and cheaply each minute for the label.
   function applyTz() {
-    if (state.utc) { state.tzZone = 'UTC'; state.tzSec = 0; state.tzAge = 0; tzZoneLoaded = null; E.setTzOffset(0); return; }
-    const zone = state.locZone || browserTz().zone;   // an observed-position zone wins over the browser's
-    if (tzZoneLoaded === zone) { state.tzZone = zone; state.tzSec = E.tzOffset(); state.tzAge = 0; return; }  // loaded; refresh label
-    if (tzBytes && E.loadZone(zone) === 0) {                    // firmware DST engine now authoritative
-      tzZoneLoaded = zone; state.tzZone = zone; state.tzSec = E.tzOffset(); state.tzAge = 0; return;
-    }
-    const t = browserTz();                                      // fallback: single browser offset
-    tzZoneLoaded = null; state.tzZone = t.zone; state.tzSec = t.offsetSec; state.tzAge = 0; E.setTzOffset(t.offsetSec);
+    const zone = state.zone || state.locZone || browserTz().zone;
+    state.tzAge = 0;
+    if (tzZoneLoaded === zone) { state.tzZone = zone; return; }
+    if (tzBytes && E.loadZone(zone) === 0) { tzZoneLoaded = state.tzZone = zone; return; }   // firmware DST engine now authoritative
+    const t = /^(etc\/)?utc$/i.test(zone) ? { zone: 'UTC', offsetSec: 0 } : browserTz();
+    tzZoneLoaded = null; state.tzZone = t.zone; E.setTzOffset(t.offsetSec);
   }
   let gps;
   let bootMs = 1e9;   // ms since (re)boot; huge => already revealed (first paint isn't a "reboot")
@@ -187,19 +190,50 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   const configLines = (txt) => txt.split('\n').map(s=>s.trim())
     .filter(s => s && !s.startsWith('#') && !/^reboot\b/i.test(s));
 
-  // Cold power-on: apply the config through the REAL parser, seed position + power, start the GPS.
+  // One config.txt, read by the firmware's own loader.
+  let fileNo = 0;
+  function readFile(text) {
+    const bytes = new TextEncoder().encode(text), ptr = M._malloc(bytes.length || 1);
+    M.HEAPU8.set(bytes, ptr);
+    E._registerFile('/CONFIG.TXT', ptr, bytes.length);
+    fileNo++; E._fileStamp(fileNo, fileNo);        // a new date: the firmware does not read the same file twice
+    E.readConfig();
+    E._removeFile('/CONFIG.TXT'); M._free(ptr);
+  }
+  // The file on the drive is now this one. A setting that a serial line has changed stays when the file has no line
+  // for it, and the display stays on its mode if that is on.
+  let runs = new Map();                            // the settings that run, for what the driver does itself
+  function loadConfig(text) {
+    readFile(text);
+    E.configDone();   // warm-start the tempco model if the config carried a seed
+    runs = readSettings(text); state.lapse = false;
+    follow();
+  }
+  // The driver applies the zone (emu_poll holds zone_override back), and it needs the limits and the fade switch
+  // to say what the digits do.
+  function follow() {
+    const limit = (k) => effective(runs, 'Tolerance_time_' + k);
+    state.tol = state.lapse ? { t1: 6, t10: 12, t100: 18 } : { t1: limit('1ms'), t10: limit('10ms'), t100: limit('100ms') };
+    const fade = E.peek('significance_fade') === 1;
+    if (fade !== state.holdoverFade) { state.holdoverFade = fade; state.fadeAge = 0; }
+    state.zone = effective(runs, 'zone_override') || null;
+    applyTz();
+  }
+  const setLimits = () => { for (const [k, v] of [['1ms', state.tol.t1], ['10ms', state.tol.t10], ['100ms', state.tol.t100]]) E.configLine(`Tolerance_time_${k} = ${Number.isFinite(v) ? v : 0}`); };
+
+  // Cold power-on with a config.txt: the settings are those of the file alone, then position, power and the GPS.
   // atSec: the RTC's time at power-on (default now; REVIEW boots at a recorded moment).
-  function boot(atSec) {
+  function applyConfig(text, atSec) {
     E.bootCold(Math.floor(atSec != null ? atSec : Date.now()/1000));
-    for (const line of configLines(state.configText)) E.configLine(line);
-    E.configDone();   // post-config hook: warm-start the tempco model if the config carried a seed
+    tzZoneLoaded = null;
+    // Memory is not cleared here as at a real power-on: the choices of the menu go, and a file with every setting at
+    // its power-on value comes first.
+    E.clearMenu();
+    readFile(Object.entries(POWER_ON).filter(([, v]) => v != null).map(([k, v]) => `${k} = ${v}`).join('\n'));
+    loadConfig(text);
     E.setPos(state.lat, state.lon);
     E.setAdc(state.adc);
     E.setVbus(state.vbus ? 1 : 0);
-    applyTz();   // seed the observer's local offset (else the firmware, filesystem-less, shows UTC)
-    // enabling modes via config makes the firmware jump to the last-enabled one; start on the
-    // standard ISO clock if it's enabled (falls through harmlessly if it isn't).
-    let guard = 0; while (E.mode() !== 0 && guard++ < 40) { E.button1(); drain(); }
     E.poll();
     // satProvider feeds the REAL constellation (if loaded) into $GxGSV; else the GPS falls back
     // to its plausible synthetic count.
@@ -208,8 +242,17 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     gps.setSignal(state.signal);
     bootMs = 0;   // blank -> fade-in reveal, like the real board coming up on power/reboot
   }
-  await initTzEngine();   // register /TZRULES.BIN before the first boot()->applyTz (best-effort)
-  boot();
+  await initTzEngine();   // register /TZRULES.BIN before the first applyTz (best-effort)
+  applyConfig(config);
+
+  // One line over serial. What the driver keeps of the settings follows.
+  function serial(line) {
+    E.configLine(line);
+    const m = /^(\w+) *= *(.*)$/.exec(line);
+    if (m && meaning(m[1], m[2]) !== undefined) runs.set(m[1].toLowerCase(), { key: m[1], value: m[2] });
+    follow();
+    if (state.lapse && /^tolerance_time_/i.test(line)) setLimits();      // the drill keeps its short limits
+  }
 
   function setLoc(la, lo, src) {
     state.lat = la; state.lon = lo; state.geo = src || state.geo;
@@ -241,7 +284,8 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     const smallFade = state.holdoverFade ? [E.digitFade(0) / 255, E.digitFade(1) / 255, E.digitFade(2) / 255] : [1, 1, 1];
     const dpFade = state.holdoverFade ? E.digitFade(3) / 255 : 1;
     const p = E.daterow(); let dateRow = '';
-    for (let i=1;i<=10;i++){ const c=M.HEAPU8[p+i]; if(c===0x0a||c===0) break; dateRow += (c>=32&&c<127)?String.fromCharCode(c):' '; }
+    // A row ends with a line feed or with a command byte (0x92: show it now). What follows is an older row.
+    for (let i=1;i<=10;i++){ const c=M.HEAPU8[p+i]; if(c===0x0a||c===0||c>=0x80) break; dateRow += (c>=32&&c<127)?String.fromCharCode(c):' '; }
     // colonStep = the firmware's REAL colon-DMA phase, so the face animates the colon in lock
     // with the PPS-disciplined second instead of free-running on wall-clock ms.
     return { dateRow: dateRow.replace(/\s+$/,''), time: { mode:'cells', big, small, dp, smallFade, dpFade, colonsOn:true, colonStep: E.colonStep() } };
@@ -266,7 +310,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
       // setPrecision's fade overrides the dash ladder either way.
       if (state.holdoverFade && !state.signal && !state.live) {
         let age;
-        if (state.tol.t1 < 100) {
+        if (state.lapse) {
           state.fadeAge = Math.min(3000, (state.fadeAge < 1.2 ? 1.2 : state.fadeAge) * Math.exp(0.33 * dtMs / 1000));
           age = Math.round(state.fadeAge);
         } else {
@@ -354,15 +398,13 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
       if (state.signal) { state.fadeAge = 0; if (state.holdoverFade) E.forceHoldover(0); }
     },
     setVbus(on) { state.vbus = !!on; E.setVbus(state.vbus ? 1 : 0); E.poll(); },
-    // --- timezone: local (browser IANA, DST-aware) vs forced UTC. Faithful — drives the
-    // firmware's rules[] offset so its own setNextTimestamp does the conversion. ---
-    setUtc(on) { state.utc = !!on; applyTz(); },
+    // --- timezone. Faithful: drives the firmware's rules[] so its own setNextTimestamp does the conversion. ---
     tz() {
       const sec = E.tzOffset() | 0;   // what the firmware is actually applying, right now
       const sign = sec < 0 ? '-' : '+', a = Math.abs(sec);
       const label = sec === 0 ? 'UTC'
         : 'UTC' + sign + String(Math.floor(a / 3600)).padStart(2, '0') + ':' + String(Math.floor((a % 3600) / 60)).padStart(2, '0');
-      return { zone: state.tzZone, offsetSec: sec, label, utc: state.utc };
+      return { zone: state.tzZone, offsetSec: sec, label };
     },
     // --- HONEST DIGITS: the precision ladder made legible -------------------------------------
     // The firmware blanks sub-second digits as GPS holdover degrades. Surface WHY: which level,
@@ -392,65 +434,23 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
       else if (since < t10) { level = 'P2'; digitsTo = 'centiseconds'; }
       else if (since < t100) { level = 'P1'; digitsTo = 'deciseconds'; }
       else { level = 'P0'; digitsTo = 'whole seconds'; }
-      const uUs = hadPps ? Math.round(1000 * since / t1) : null;  // µs; = 1 ms at the P3->P2 boundary
+      const uUs = hadPps && Number.isFinite(t1) ? Math.round(1000 * since / t1) : null;  // µs; = 1 ms at the P3->P2 boundary
       return { level, since, hadPps, uUs, digitsTo, t1, t100, signal: state.signal };
     },
     // Compress the ladder thresholds so holdover degradation is watchable in seconds (a labelled
     // time-lapse — the same firmware path, just faster to reveal the honesty). Off restores real.
-    setTimelapse(on) {
-      state.tol = on ? { t1: 6, t10: 12, t100: 18 } : { ...state.baseTol };   // off restores the CONFIGURED values
-      E.configLine('Tolerance_time_1ms = ' + state.tol.t1);
-      E.configLine('Tolerance_time_10ms = ' + state.tol.t10);
-      E.configLine('Tolerance_time_100ms = ' + state.tol.t100);
-    },
-    timelapseOn() { return state.tol.t1 < 100; },
-    // Set the real dash-ladder thresholds (config.txt Tolerance_time_*): update the firmware AND the
-    // driver's cached copy so precision() reports against the values actually in force. Under an
-    // active time-lapse only the base is updated; the drill keeps its compressed ladder until off.
-    setTolerances(t1, t10, t100) {
-      state.baseTol = { t1, t10, t100 };
-      if (state.tol.t1 >= 100) {
-        state.tol = { ...state.baseTol };
-        E.configLine('Tolerance_time_1ms = ' + t1);
-        E.configLine('Tolerance_time_10ms = ' + t10);
-        E.configLine('Tolerance_time_100ms = ' + t100);
-      }
-    },
+    setTimelapse(on) { state.lapse = !!on; follow(); setLimits(); },
+    timelapseOn() { return state.lapse; },
     // --- SIGNIFICANCE FADE (significance_fade): the firmware computes a live time-interval-error bound
     // from the disciplining residual + temperature model, and fades each sub-second digit out as it
     // stops being significant — a continuous replacement for the fixed dash ladder. Enabling it here
     // flips the real firmware key; the age-sweep above then makes it watchable. ---
-    setHoldoverFade(on) {
-      state.holdoverFade = !!on;
-      state.fadeAge = 0;
-      E.configLine('significance_fade = ' + (on ? 'on' : 'off'));
-    },
+    setHoldoverFade(on) { serial('significance_fade = ' + (on ? 'on' : 'off')); },
     holdoverFadeOn() { return state.holdoverFade; },
-    // --- config: twiddle / export / import (all via the real firmware parser) ---
-    applyConfig(txt) {
-      state.configText = txt; boot();
-      // Reconcile the driver's cached demo overlays with what the config actually applied —
-      // otherwise the panel keeps showing the pre-reboot time-lapse ladder / significance-fade
-      // state while the rebooted firmware is on the config's values. A reboot cancels the
-      // time-lapse demo (tol returns to the configured tolerances) and fade follows the config.
-      let t1 = 1000, t10 = 10000, t100 = 100000, fade = false;
-      for (const l of configLines(txt)) {
-        const m = l.match(/^\s*(Tolerance_time_1ms|Tolerance_time_10ms|Tolerance_time_100ms|significance_fade)\s*=\s*(.+?)\s*$/i);
-        if (!m) continue;
-        const k = m[1].toLowerCase(), v = m[2];
-        if (k === 'tolerance_time_1ms') t1 = +v || t1;
-        else if (k === 'tolerance_time_10ms') t10 = +v || t10;
-        else if (k === 'tolerance_time_100ms') t100 = +v || t100;
-        else fade = /^(on|1|true|enabled|yes)$/i.test(v);
-      }
-      state.baseTol = { t1, t10, t100 };
-      state.tol = { t1, t10, t100 };
-      state.holdoverFade = fade;
-      state.fadeAge = 0;
-    },      // reboot with new config.txt
-    configLine(line) { for (const l of configLines(line)) E.configLine(l); },  // live single line
-    getConfig() { return state.configText; },
-    reboot(atSec) { boot(atSec); },
+    // --- config: the text on the emulator's drive, and lines over its serial port ---
+    applyConfig,                                               // power-on with this text
+    loadConfig,                                                // it changed on the drive: read without a restart
+    configLine(text) { for (const l of configLines(text)) serial(l); },
     // --- colon animation name for the face (honesty: LST/SOLAR read as 'not civil') ---
     colonName() { return COLON_NAME[E.colonMode()] || 'heartbeat'; },
     // --- state read-out for the UI ---

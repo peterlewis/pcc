@@ -246,10 +246,18 @@ function forKey(it) {
 }
 
 // set an attribute/property the way the DOM expects (booleans, form values, style)
-function applyAttr(el, attr, v) {
+export function applyAttr(el, attr, v) {
   if (attr === 'disabled' || attr === 'checked' || attr === 'hidden' || attr === 'selected') {
     if (v) el.setAttribute(attr, ''); else el.removeAttribute(attr);
     el[attr] = !!v;
+    return;
+  }
+  // defaultValue: what a field starts with. It follows a new default until the user has typed something else.
+  if (attr === 'defaultvalue') {
+    if (el.ownerDocument && el.ownerDocument.activeElement === el) return;
+    const s = v == null ? '' : String(v);
+    if (el.value === (el._default ?? '')) el.value = s;
+    el._default = s;
     return;
   }
   if (attr === 'value' && ('value' in el)) { if (el.value !== v) el.value = v == null ? '' : v; return; }

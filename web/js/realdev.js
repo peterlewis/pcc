@@ -34,11 +34,6 @@ const CONST_MAP = {
     C: { constId: 'C', tok: 'bds', talker: 'GB', sysId: 4 }, // BeiDou
 };
 
-// Parse a Mk IV config.txt (read from the device's mass-storage drive) into the
-// fields the emulator mirrors. Firmware grammar (main.c parseConfigString / the
-// config.txt loader): `key = value`, `#`/`;` line comments, keys case-insensitive,
-// MODE_* take enabled/disabled. This is the ONLY way to learn the device's real
-// state — the serial channel is write-only (no read-back). Pure + testable.
 // A tiny IndexedDB cell for the picked CLOCK-drive handle (FileSystemHandle objects survive a reload only
 // in IndexedDB — localStorage can't hold them). One store, one key; resolves null where IndexedDB is absent.
 function handleCell(mode, fn) {
@@ -59,27 +54,6 @@ function handleCell(mode, fn) {
             } catch (e) { db.close(); reject(e); }
         };
     });
-}
-
-export function parseDeviceConfig(text) {
-    const cfg = { modes: {} };
-    for (const raw of String(text).split(/\r?\n/)) {
-        const line = raw.trim();
-        if (!line || line[0] === '#' || line[0] === ';') continue;
-        const eq = line.indexOf('=');
-        if (eq < 0) continue;
-        const key = line.slice(0, eq).trim();
-        const val = line.slice(eq + 1).trim();
-        const k = key.toLowerCase();
-        if (k === 'colon_mode') cfg.colon = val.toLowerCase();
-        else if (k === 'brightness') { const b = parseFloat(val); if (Number.isFinite(b)) cfg.brightness = b; }
-        else if (k === 'zone_override') cfg.zone = val;
-        else if (k === 'matrix_frequency') { const n = parseInt(val, 10); if (Number.isFinite(n)) cfg.matrixHz = n; }
-        else if (k === 'astro_page_ms') { const n = parseInt(val, 10); if (Number.isFinite(n)) cfg.astroPageMs = n; }
-        else if (/^bs[1-5]$/.test(k)) { const a = val.split(','); const adc = parseInt(a[0], 10), dac = parseInt(a[1], 10); if (Number.isFinite(adc) && Number.isFinite(dac)) (cfg.bs = cfg.bs || {})[k] = { adc, dac }; }
-        else if (k.startsWith('mode_')) cfg.modes[key.toUpperCase()] = /^(enabled|on|1|true|yes)$/i.test(val);
-    }
-    return cfg;
 }
 
 export function createRealDevice(session, opts = {}) {
@@ -595,6 +569,8 @@ export function createRealDevice(session, opts = {}) {
         // or null. The app polls this for the Connection room's live BRIDGE row.
         detectBridge() { return BridgeClock.detect(); },
         bridgeHasClock(health) { return BridgeClock.hasClock(health); },
+        /// The clock's own settings are known (clock-settings.js readSettings), so leaving puts back what they say.
+        settingsRead(settings) { if (visit) visit.startsWith(settings); },
         /// Is a clock that this visit used before plugged in again (Web Serial)?
         async knownPortReady() { return !!(await Clock.knownPort(usbIds)); },
         updateBridge(onLine) { return BridgeClock.selfUpdate(onLine); },   // pccd self-update (tarball installs)
@@ -763,7 +739,7 @@ export function createRealDevice(session, opts = {}) {
 
         /// Read the device's config.txt via the File System Access API (the Mk IV
         /// mounts its QSPI flash as a drive; serial can't read config back). Must be
-        /// called from a user gesture. Returns { name, cfg, text } or throws/cancels.
+        /// called from a user gesture. Returns { name, text, fh } or throws/cancels.
         async readConfigFile() {
             if (typeof window === 'undefined' || !window.showOpenFilePicker) {
                 throw new Error('File System Access API unavailable (Chromium + https/localhost only)');
@@ -775,7 +751,7 @@ export function createRealDevice(session, opts = {}) {
             const file = await fh.getFile();
             const text = await file.text();
             // Return the handle too so the editor can write back to the same file (write-gated).
-            return { name: file.name, cfg: parseDeviceConfig(text), text, fh };
+            return { name: file.name, text, fh };
         },
 
         /// Read the WHOLE CLOCK volume in one gesture: pick the drive root, get config.txt (text +
@@ -812,7 +788,7 @@ export function createRealDevice(session, opts = {}) {
                     }
                 }
             } catch (e) { /* stock firmware / older image: no SETTINGS.BIN — baseline only */ }
-            return { name: file.name, cfg: parseDeviceConfig(text), text, fh, mtime: file.lastModified, settings, via: 'picker' };
+            return { name: file.name, text, fh, mtime: file.lastModified, settings, via: 'picker' };
         },
         /// Remember / recall the picked CLOCK-drive handle across reloads.
         rememberClockVolume(dir) { return handleCell('readwrite', (st) => st.put(dir, 'clock')); },
@@ -845,12 +821,12 @@ export function createRealDevice(session, opts = {}) {
         /// there is no picker, no gesture, and it works in every browser. Same shape as readClockVolume
         /// with fh null — writes go back through the bridge (writeConfigBridge).
         async readClockVolumeBridge() {
-            const cfg = await BridgeClock.driveRead('config.txt');
-            if (!cfg) throw new Error('pccd sees the clock drive, but there is no config.txt on it');
-            const text = new TextDecoder().decode(cfg.bytes);
+            const file = await BridgeClock.driveRead('config.txt');
+            if (!file) throw new Error('pccd sees the clock drive, but there is no config.txt on it');
+            const text = new TextDecoder().decode(file.bytes);
             let settings = null;
             try { const sb = await BridgeClock.driveRead('SETTINGS.BIN'); if (sb) settings = sb.bytes; } catch (e) { /* stock firmware: none */ }
-            return { name: 'config.txt', cfg: parseDeviceConfig(text), text, fh: null, mtime: cfg.mtime, version: cfg.version, settings, via: 'bridge' };
+            return { name: 'config.txt', text, fh: null, mtime: file.mtime, version: file.version, settings, via: 'bridge' };
         },
         /// Rewrite config.txt on the clock's drive through pccd (origin-gated there; temp file + rename on disk).
         /// `was` is what was read: { text, version }. Rejects with `.changed` when the file is not that any more

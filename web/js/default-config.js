@@ -3,16 +3,15 @@
 // DEFAULT_CONFIG is the canonical, annotated "golden" config.txt: every option the clock4 firmware
 // understands, curated in the device's own house style. It does three jobs:
 //   1. Seeds the app's boot defaults (configToState) — so the UI and the clock start from ONE place.
-//   2. Is what Export writes out (stateToConfig) — a file you can drop straight on the CLOCK drive.
+//   2. Is the text in the app's editor until a clock's own file is read (settings-editor.js).
 //   3. Is the sample config.txt the firmware ships: emu/firmware/qspi/config.txt is this text, byte
 //      for byte. emu/phase1/config_template_check.mjs fails if the two differ, if the firmware's
 //      parser knows a key this does not list, or if a switched-off line shows a value that is not
 //      the firmware's default. Change the file there and paste it here, or the other way round.
 // retemplate() lays any config.txt onto it: that file's settings, this file's layout and comments.
-// The same CONFIG_FIELDS table drives both directions, so the UI and the clock can never diverge.
 //
-// Keys use the CURRENT firmware spellings (e.g. MODE_SOLAR, not the older MODE_SUNDIAL). Parsing is
-// case-insensitive; firmware `enabled/on/1/yes` are truthy. See the conformance notes in main.c.
+// Keys use the CURRENT firmware spellings (e.g. MODE_SOLAR, not the older MODE_SUNDIAL).
+import { POWER_ON, brightnessOf, meaning, readSettings } from './clock-settings.js?v=1';
 
 export const DEFAULT_CONFIG = `# =============================================================================
 # Precision Clock Mk IV: config.txt
@@ -318,9 +317,7 @@ export function retemplate(text, template = DEFAULT_CONFIG, aliases = { mode_sun
 
 const truthy = (v) => /^(enabled|on|1|true|yes)$/i.test(String(v || '').trim());
 
-// The ONE bidirectional table. Each firmware MODE_* key maps to the app's mode `key` and its group,
-// so config<->state stays symmetric. (Non-mode keys — colon, astro dwell, tz, text, countdown — are
-// handled explicitly below since they don't fit the enable/disable shape.)
+// Each firmware MODE_* key with the app's mode `key` and its group.
 export const MODE_FIELDS = [
   { cfg: 'mode_iso8601_std', key: 'iso8601', group: 'date' },
   { cfg: 'mode_iso_ordinal', key: 'ordinal', group: 'date' },
@@ -347,77 +344,34 @@ export const MODE_FIELDS = [
   { cfg: 'mode_zone2', key: 'zone2', group: 'timerow' },
 ];
 
-// Derive the config-DRIVEN slice of app state from a config.txt (defaults to the golden config).
-// UI-only fields (theme, panels, sim, gamma, marquee…) are NOT set here — they stay app-owned.
+/// The part of the app's state that a config.txt decides, read as the clock reads the file
+/// (clock-settings.js). A key that is not in it has the clock's power-on value. With automatic
+/// brightness there is no `brightness` in the answer: the app's own number stays.
+/// What only the app has (theme, panels, sim, gamma, marquee) is not in here.
 export function configToState(text = DEFAULT_CONFIG) {
-  const c = parseConfigText(text);
-  const on = (f) => truthy(c[f.cfg]) || (f.alias || []).some((a) => truthy(c[a]));
-
-  const modesEnabled = {};
-  for (const f of MODE_FIELDS) if (on(f)) modesEnabled[f.key] = true;
-
-  // Derive the singular "which is showing" fields the UI tracks, first-enabled-wins per group.
+  const c = readSettings(text), own = Object.fromEntries(Object.entries(POWER_ON).map(([k, v]) => [k.toLowerCase(), v]));
+  const val = (k) => (c.has(k) ? c.get(k).value : own[k]), is = (k) => meaning(k, val(k));
+  const on = (f) => [f.cfg, ...(f.alias || [])].some((k) => /^(enabled|on|1)$/i.test(val(k) || ''));
+  // The first mode of a group that is on.
   const first = (group) => { const f = MODE_FIELDS.find((x) => x.group === group && on(x)); return f && f.key; };
-  const st = {
-    modesEnabled,
+  const seconds = (k) => parseInt(val(k), 10) || 0;                       // 0 is never
+  const zone = val('zone_override') || '', bright = brightnessOf(val('brightness'));
+  return {
+    modesEnabled: Object.fromEntries(MODE_FIELDS.filter(on).map((f) => [f.key, true])),
     dateFormat: first('date') || 'iso8601',
     weekdayFmt: first('weekday') || 'off',
-    timeRow: truthy(c.mode_show_offset) ? 'offset' : truthy(c.mode_show_tz_name) ? 'tz' : 'std',
+    timeRow: is('mode_show_offset') ? 'offset' : is('mode_show_tz_name') ? 'tz' : 'std',
     astroFmt: first('astro') || 'off',
-    colon: (c.colon_mode || 'heartbeat').toLowerCase(),
+    colon: is('colon_mode'),
+    astroDwell: meaning('page_ms', c.has('page_ms') ? val('page_ms') : val('astro_page_ms')),   // the old name of the key
+    tol1: seconds('tolerance_time_1ms'), tol10: seconds('tolerance_time_10ms'), tol100: seconds('tolerance_time_100ms'),
+    utc: /^etc\/utc$/i.test(zone),
+    tzOverride: zone || 'auto',                                           // auto: from the position
+    text: c.has('text') ? val('text') : 'HELLO',
+    countdownTo: c.has('countdown_to') ? is('countdown_to') : 0,
+    // The brightness curve: light sensor in, display out, both 0 to 4095.
+    dacCurve: [1, 2, 3, 4, 5].map((i) => { const [adc, dac] = is('bs' + i).split(',').map(Number); return { adc, dac }; }),
+    brightLock: bright != null, ...(bright == null ? {} : { brightness: bright }),
+    matrixFreq: val('matrix_frequency') || '',                            // Hz
   };
-  const dwell = c.page_ms != null ? c.page_ms : c.astro_page_ms;   // current key, old-firmware fallback
-  if (dwell != null) { const n = parseInt(dwell, 10); if (Number.isFinite(n) && n > 0) st.astroDwell = n; }
-  else st.astroDwell = 5500;
-  // Holdover dash-ladder thresholds (seconds) — seed the DEVICE panel's editable values.
-  const tolN = (k, d) => { const n = parseInt(c[k], 10); return Number.isFinite(n) && n > 0 ? n : d; };
-  st.tol1 = tolN('tolerance_time_1ms', 1000); st.tol10 = tolN('tolerance_time_10ms', 10000); st.tol100 = tolN('tolerance_time_100ms', 100000);
-  // timezone: blank/commented => auto (local); Etc/UTC => the UTC toggle; else a specific IANA zone.
-  const zone = (c.zone_override || '').trim();
-  st.utc = /^etc\/utc$/i.test(zone);
-  st.tzOverride = zone || 'auto';
-  // custom text + countdown target (both commented-out in the golden default = the app defaults)
-  st.text = c.text != null ? c.text : 'HELLO';
-  st.countdownTo = 0;
-  if (c.countdown_to != null) { const t = Date.parse(c.countdown_to); if (Number.isFinite(t)) st.countdownTo = t; }
-  // ambient-light DAC curve: BS1..BS5 = "input,output" (0..4095) -> [{adc,dac} x5]
-  const bs = [];
-  for (let i = 1; i <= 5; i++) {
-    const v = c['bs' + i]; if (v == null) continue;
-    const p = String(v).split(','); const a = parseInt(p[0], 10), d = parseInt(p[1], 10);
-    if (Number.isFinite(a) && Number.isFinite(d)) bs.push({ adc: a, dac: d });
-  }
-  if (bs.length === 5) st.dacCurve = bs;
-  return st;
-}
-
-// Serialize the live app state back into config.txt — the golden template with the current values
-// substituted, so comments/sections/ordering are preserved and it drops straight onto the clock.
-export function stateToConfig(state, text = DEFAULT_CONFIG) {
-  const me = state.modesEnabled || {};
-  const onFor = (cfgKey) => { const f = MODE_FIELDS.find((x) => x.cfg === cfgKey); return f ? !!me[f.key] : null; };
-  const setVal = (line, key, value) => line.replace(new RegExp('^(#?\\s*' + key + '\\s*=\\s*).*$', 'i'), (m, p1) => p1.replace(/^#\s*/, '') + value);
-
-  return String(text).split('\n').map((line) => {
-    const m = line.match(/^#?\s*([A-Za-z0-9_]+)\s*=/);
-    if (!m) return line;
-    const key = m[1], kl = key.toLowerCase();
-    // MODE_* → enabled/disabled from the enabled set
-    const modeOn = onFor(kl);
-    if (modeOn !== null) return setVal(line, key, modeOn ? 'enabled' : 'disabled');
-    if (kl === 'colon_mode') return setVal(line, key, state.colon || 'heartbeat');
-    if (kl === 'page_ms' || kl === 'astro_page_ms') return setVal(line, key, state.astroDwell || 5500);
-    if (kl === 'text') return state.text ? setVal(line, key, state.text) : line;
-    if (kl === 'countdown_to' && state.countdownTo > 0)
-      return setVal(line, key, new Date(state.countdownTo).toISOString().replace(/\.\d{3}Z$/, 'Z'));
-    if (/^bs[1-5]$/.test(kl) && Array.isArray(state.dacCurve)) {
-      const p = state.dacCurve[parseInt(kl.slice(2), 10) - 1];
-      if (p) return setVal(line, key, p.adc + ',' + p.dac);
-    }
-    if (kl === 'zone_override') {
-      const z = state.utc ? 'Etc/UTC' : (state.tzOverride && state.tzOverride !== 'auto' ? state.tzOverride : null);
-      return z ? setVal(line, key, z) : line;   // leave commented for GPS-auto
-    }
-    return line;
-  }).join('\n');
 }
