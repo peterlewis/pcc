@@ -26,9 +26,9 @@ with Pccd("-F", "1", hist=before) as d:                  # one day of the stream
     old, new = [hour(NOW - 3600 * k) for k in (5, 4)], [hour(NOW - 3600 * k) for k in (3, 2, 1)]
     check("the stream record is over its size: the oldest hours go", wait_for(lambda: not any(n in files(d) for n in old), 20), sorted(f for f in files(d) if f.startswith("stream/")))
     check("...and no more than that", all(n in files(d) for n in new), sorted(f for f in files(d) if f.startswith("stream/")))
+    thinned = wait_for(lambda: len([f for f in files(d) if f.startswith("config-backups/")]) <= 200 + len(MINE), 20)   # the stream goes first: wait for this one too
     left = sorted(f for f in files(d) if f.startswith("config-backups/") and f not in MINE)
-    check("config-backups keeps the newest 200 copies", wait_for(lambda: len([f for f in files(d) if f.startswith("config-backups/")]) == 200 + len(MINE), 20)
-          and left == sorted(copy(k) for k in range(COPIES - 200, COPIES)), (len(left), left[:2]))
+    check("config-backups keeps the newest 200 copies", thinned and left == sorted(copy(k) for k in range(COPIES - 200, COPIES)), (len(left), left[:2]))
     check("a file there that pccd did not name stays", all(n in files(d) for n in MINE), [n for n in MINE if n not in files(d)])
-    check("the log says what went", "stream record" in d.log() and "config-backups" in d.log(), d.log()[-400:])
+    check("the log says what went", wait_for(lambda: "stream record" in d.log() and "config-backups" in d.log(), 20), d.log()[-400:])
 finish()
