@@ -26,6 +26,7 @@
   --gps:#0a63c2; --glo:#c22a1f; --gal:#a86400; --bds:#0f7ea8;
 }
 html, body { margin:0; padding:0; background:var(--bg); overflow:hidden; }
+.nojs { margin:34px; font:14px/1.618 var(--sans); color:var(--txt); }
 * { box-sizing:border-box; }
 body { font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased; }
 ::selection { background:rgba(255,59,46,.28); }

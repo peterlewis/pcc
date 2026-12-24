@@ -21,7 +21,9 @@ let n = 0;
 export async function startApp({ files = {}, clock = true, pccd = true, local = {}, left = false, health = {}, web: pages = {} } = {}) {
     const listeners = () => ({ addEventListener() {}, removeEventListener() {} });
     const page = { protocol: 'http:', hostname: 'localhost', host: 'localhost:4192', port: '4192', pathname: '/', search: '', hash: '', origin: 'http://localhost:4192', href: 'http://localhost:4192/', reload() {}, replace() {}, assign() {} };
-    set('document', { baseURI: web.href, getElementById: () => ({ nodeType: 9 }), documentElement: { dataset: {} }, visibilityState: 'visible', ...listeners() });
+    const bar = { content: '' };                     // <meta name="theme-color">
+    set('document', { baseURI: web.href, getElementById: () => ({ nodeType: 9 }), querySelector: (q) => (q.startsWith('meta') ? bar : null), documentElement: { dataset: {} }, visibilityState: 'visible', ...listeners() });
+    set('getComputedStyle', () => ({ getPropertyValue: (name) => document.documentElement.dataset.theme + ' ' + name }));
     set('window', { ...listeners(), matchMedia: () => ({ matches: true, ...listeners() }), location: page, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1 });
     set('location', page);
     const geo = { asked: [], answer: (lat, lon) => geo.asked.splice(0).forEach((q) => q.yes({ coords: { latitude: lat, longitude: lon } })), refuse: () => geo.asked.splice(0).forEach((q) => q.no({ code: 1 })) };

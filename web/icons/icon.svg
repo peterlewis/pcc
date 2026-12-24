@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 55 55">
+  <!-- The clock's colon, with the 10 degree lean of its digits. 55, 34, 21, 13, 8: the kit's steps. -->
+  <defs><radialGradient id="glow"><stop offset="0" stop-color="#ff3b2e" stop-opacity=".55"/><stop offset="1" stop-color="#ff3b2e" stop-opacity="0"/></radialGradient></defs>
+  <rect width="55" height="55" rx="8" fill="#08090b"/>
+  <g fill="url(#glow)"><circle cx="29.35" cy="17" r="13"/><circle cx="25.65" cy="38" r="13"/></g>
+  <g fill="#ff3b2e"><circle cx="29.35" cy="17" r="6.5"/><circle cx="25.65" cy="38" r="6.5"/></g>
+</svg>

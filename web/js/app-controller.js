@@ -134,7 +134,7 @@ class Component extends DcLite {
       theme: savedTheme,
       section: savedSec && this.SECTIONS.includes(savedSec) ? savedSec : 'display',
       hdrBar: localStorage.getItem('pccweb.hdrbar') === '1',
-    });
+    }, () => this.paintBar());
     this.reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // Build provenance for the FIRMWARE & DATA panel — written by build.mjs (deploy AND local
     // builds). Absent (fresh clone, dev server, no build yet) → the panel says so honestly.
@@ -2357,10 +2357,13 @@ class Component extends DcLite {
     document.documentElement.dataset.theme = t;
     localStorage.setItem('pccweb.theme', t);
     this.setState({ theme: t }, () => {
+      this.paintBar();
       this.allFaces((f) => f.setTokens(this.faceTokens()));
       this.drawCharts();
     });
   }
+  /// The browser's own bar takes the page's colour.
+  paintBar() { const bar = document.querySelector('meta[name="theme-color"]'); if (bar) bar.content = this.tok().bg; }
   dl(name, mime, str) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([str], { type: mime }));

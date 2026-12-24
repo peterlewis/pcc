@@ -1858,6 +1858,7 @@ static const char *mime_of(const char *path){
   if (!strcmp(d,".js")||!strcmp(d,".mjs")) return "text/javascript";
   if (!strcmp(d,".css"))  return "text/css";
   if (!strcmp(d,".json")||!strcmp(d,".map")) return "application/json";
+  if (!strcmp(d,".webmanifest")) return "application/manifest+json";
   if (!strcmp(d,".wasm")) return "application/wasm";       // must be exact for streaming compile
   if (!strcmp(d,".woff2"))return "font/woff2";
   if (!strcmp(d,".woff")) return "font/woff";

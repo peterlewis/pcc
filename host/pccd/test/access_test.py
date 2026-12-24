@@ -7,6 +7,7 @@ APP, OLD, DEV, OTHER = "https://pcc.ptrl.ws", "https://peterlewis.github.io", "h
 web = tempfile.mkdtemp(prefix="pccd-web-")
 with open(os.path.join(web, "index.html"), "w") as f: f.write("<title>app</title>")
 with open(os.path.join(web, "a.js"), "w") as f: f.write("1")
+with open(os.path.join(web, "manifest.webmanifest"), "w") as f: f.write("{}")
 
 with Pccd("-w", web) as d:
     wait_for(lambda: b'"mounted":"' in d.get("/drive").body, 7)
@@ -22,6 +23,9 @@ with Pccd("-w", web) as d:
         check("refused: Host %r" % h, got == [403] * len(got), got)
     r = d.request("GET /health HTTP/1.1\r\nHost: localhost\r\nHost: other.example\r\n\r\n")
     check("refused: two Host lines", r.status == 403, r.status)
+
+    r = d.get("/manifest.webmanifest")
+    check("the app's manifest has its own type", r.status == 200 and r.headers.get("content-type") == "application/manifest+json", r.headers)
 
     # ---- the page that asks ----
     for o in (None, APP, OLD, DEV, "http://127.0.0.1:%d" % d.port, "http://[::1]:4192"):

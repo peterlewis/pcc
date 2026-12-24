@@ -6,7 +6,7 @@
 // in the firmware's own H-units, the browser rasterizes at native resolution: always crisp,
 // no dpr / backing-store bookkeeping.
 
-import { CLOCKFACE_CORE } from './clockface.js';
+import { CLOCKFACE_CORE } from './clockface.js?v=91';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs) => {
