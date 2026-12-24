@@ -25,7 +25,7 @@
 // Build:  make            (clang/gcc; IOKit + CoreFoundation on macOS, no dependencies on Linux)
 // Run:    ./pccd [-d /dev/...] [-p 4192] [-s /var/run/chrony.pcc.sock] [-o secs] [-n] [-v]
 //           -d  serial device (default: the clock's own port, found by its USB IDs)
-//           -p  HTTP/WebSocket port on 127.0.0.1 (default 4192)
+//           -p  HTTP/WebSocket port on 127.0.0.1 and [::1] (default 4192)
 //           -s  chrony SOCK path (default /var/run/chrony.pcc.sock; skipped if absent)
 //           -w  serve the PCC web app from this dir at http://localhost:<port> (same-origin bridge;
 //               fixes Safari/strict-browser mixed-content block against the deployed https:// site)
@@ -1744,7 +1744,7 @@ static void cors_allow(const Client *c, char *out, size_t cap);   // defined wit
 static int req_header(const char *buf, const char *name, char *out, size_t cap);
 static int host_ok(const char *h);
 static int hist_export(Client *c, const char *series, const char *format, double from, double to);   // ditto
-static int g_listen = -1;
+static int g_listen = -1, g_listen6 = -1;                        // at 127.0.0.1, and at [::1]
 typedef struct { unsigned long seq, epoch, subms, systick, load; long flags; long calerr; double temp; uint32_t dwt_pps,dwt_sof; unsigned sof_frame; int ext; } Pmtxts;
 static int parse_pmtxts(const char *line, Pmtxts *o);          // with the pulse message, below; self-tested
 
@@ -2161,27 +2161,47 @@ static void broadcast_line(const char *line){
   char msg[600]; int n=snprintf(msg,sizeof msg,"%s",line); if (n<=0) return;
   for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0 && g_cli[i].ws) ws_send_text(&g_cli[i],msg,n);
 }
-static int listen_open(int port){
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
+// This computer has two addresses for itself, and "localhost" is both: 127.0.0.1 and [::1]. A browser may ask at
+// [::1] first. If pccd did not listen there, any program of any account could, and answer http://localhost:<port>
+// in pccd's place: with a page that the browser then takes for the app's, and that pccd would trust by its origin.
+// So pccd listens at both (six: at [::1]), and every rule on Host and Origin is the same for both.
+static int listen_open(int port, int six){
+  int fd = socket(six?AF_INET6:AF_INET, SOCK_STREAM, 0);
+  if (fd<0) return -1;                                  // a computer without IPv6 has no [::1]
   fcntl(fd, F_SETFD, FD_CLOEXEC);                       // don't leak the listener to subprocesses or across execv
   int one=1; setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&one,sizeof one);
   struct sockaddr_in a; memset(&a,0,sizeof a);
   a.sin_family=AF_INET; a.sin_port=htons((uint16_t)port);
   a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);             // localhost ONLY — never exposed to the LAN
-  if (bind(fd,(struct sockaddr*)&a,sizeof a)<0 || listen(fd,128)<0){ int e=errno; close(fd); errno=e; return -1; }
+  struct sockaddr_in6 b; memset(&b,0,sizeof b);
+  b.sin6_family=AF_INET6; b.sin6_port=htons((uint16_t)port); b.sin6_addr=in6addr_loopback;
+  if (six) setsockopt(fd,IPPROTO_IPV6,IPV6_V6ONLY,&one,sizeof one);
+  if (bind(fd, six?(struct sockaddr*)&b:(struct sockaddr*)&a, six?sizeof b:sizeof a)<0 || listen(fd,128)<0){ int e=errno; close(fd); errno=e; return -1; }
   fcntl(fd,F_SETFL,O_NONBLOCK);                         // a caller that gives up before accept() must not hold the loop
   return fd;
 }
+// [::1] is tried at the start and then every 5 s until pccd has it: just after an update a child of the old
+// program can hold it for a moment, and another program that has taken it may end. The log says once why not.
+static void listen6_try(void){
+  static double next=0; static int said=0;
+  if (g_listen6>=0 || now_mono_ns()<next) return;
+  next=now_mono_ns()+5e9;
+  if ((g_listen6=listen_open(opt_port,1))>=0){ if (said) fprintf(stderr,"[pccd] listening on [::1]:%d now\n",opt_port); return; }
+  if (said) return;
+  said=1;
+  if (errno==EADDRINUSE) fprintf(stderr,"[pccd] cannot listen on [::1]:%d: %s. A browser that asks for http://localhost:%d there gets the answer of that other program\n",opt_port,strerror(errno),opt_port);
+  else fprintf(stderr,"[pccd] no [::1] on this computer (%s): listening on 127.0.0.1 only\n",strerror(errno));
+}
 // Take the connections that are waiting. When every place is in use, the ones that have sent no whole
 // request in 250 ms make room; if there is none, the new ones wait in the queue.
-static void accept_clients(void){
+static void accept_clients(int lfd){
   double now=now_mono_ns();
   for (int round=0; round<MAXCLI; round++){
     Client *c=NULL;
     for (int i=0;i<MAXCLI && !c;i++) if (g_cli[i].fd<0) c=&g_cli[i];
     if (!c && round==0) for (int i=0;i<MAXCLI;i++) if (!g_cli[i].ws && now-g_cli[i].t0>250e6){ cli_close(&g_cli[i]); c=&g_cli[i]; }
     if (!c) return;
-    int fd=accept(g_listen,NULL,NULL);
+    int fd=accept(lfd,NULL,NULL);
     if (fd<0) return;
     int one=1; setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&one,sizeof one);   // a line reaches the tab when it is sent
     fcntl(fd,F_SETFD,FD_CLOEXEC); fcntl(fd,F_SETFL,O_NONBLOCK);
@@ -3191,8 +3211,9 @@ int main(int argc, char **argv){
 
   { char t[]="/tmp/pccd-lock-XXXXXX"; g_lock=mkstemp(t); if (g_lock>=0){ unlink(t); fcntl(g_lock,F_SETFD,FD_CLOEXEC); } }   // drive_lock()
   // Just after an update, a child of the old program can hold the port for some milliseconds more: try for 3 s.
-  for (double end=now_mono_ns()+3e9; (g_listen=listen_open(opt_port))<0 && errno==EADDRINUSE && now_mono_ns()<end && !g_stop;) usleep(20000);
+  for (double end=now_mono_ns()+3e9; (g_listen=listen_open(opt_port,0))<0 && errno==EADDRINUSE && now_mono_ns()<end && !g_stop;) usleep(20000);
   if (g_listen<0){ fprintf(stderr,"[pccd] cannot listen on 127.0.0.1:%d: %s\n",opt_port,strerror(errno)); return 1; }
+  listen6_try();
   if (bakpath[0]) bak_reap_at = now_mono_ns() + 15e9;   // port bound → arm the rollback-copy reap
   fprintf(stderr,"[pccd] v" PCCD_VERSTR " — http/ws on http://127.0.0.1:%d  (health: /health)%s\n",opt_port,opt_dry?"  [DRY RUN]":"");
   if (opt_webroot) fprintf(stderr,"[pccd] serving the PCC app from %s\n[pccd]   -> open http://localhost:%d in ANY browser, then CONNECT DEVICE\n",opt_webroot,opt_port);
@@ -3272,17 +3293,20 @@ int main(int argc, char **argv){
     }
     chrony_try_connect();
 
-    struct pollfd pf[2+MAXCLI]; int np=0, iSer=-1, iLis;
+    listen6_try();
+    struct pollfd pf[3+MAXCLI]; int np=0, iSer=-1, iLis, iLis6=-1, iCli;
     if (sfd>=0){ pf[np].fd=sfd; pf[np].events=POLLIN; iSer=np++; }
     pf[np].fd=g_listen; pf[np].events=POLLIN; iLis=np++;
+    if (g_listen6>=0){ pf[np].fd=g_listen6; pf[np].events=POLLIN; iLis6=np++; }
+    iCli=np;                                              // the clients follow the listeners
     int cmap[MAXCLI];
-    for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0){ cmap[np-(iLis+1)]=i; pf[np].fd=g_cli[i].fd; pf[np].events=POLLIN; np++; }
+    for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0){ cmap[np-iCli]=i; pf[np].fd=g_cli[i].fd; pf[np].events=POLLIN; np++; }
     if (poll(pf,np,500)<0){ if (errno==EINTR) continue; break; }   // interrupted: pf still holds what the last wait found
 
     // client traffic
-    for (int p=iLis+1;p<np;p++){
+    for (int p=iCli;p<np;p++){
       if (!(pf[p].revents & (POLLIN|POLLHUP|POLLERR))) continue;
-      Client *c=&g_cli[cmap[p-(iLis+1)]];
+      Client *c=&g_cli[cmap[p-iCli]];
       int r=(int)read(c->fd,c->buf+c->len,sizeof c->buf-1-c->len);
       if (r<0 && (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)) continue;
       if (r<=0){ cli_close(c); continue; }
@@ -3294,7 +3318,8 @@ int main(int argc, char **argv){
     // 8 s is generous for a loopback request. The 500 ms poll timeout guarantees this sweep runs even with
     // no traffic.
     { double nn=now_mono_ns(); for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0 && !g_cli[i].ws && nn-g_cli[i].t0>REQUEST_S*1e9) cli_close(&g_cli[i]); }
-    if (pf[iLis].revents & POLLIN) accept_clients();        // after the traffic above, whose places these may take
+    if (pf[iLis].revents & POLLIN) accept_clients(g_listen);   // after the traffic above, whose places these may take
+    if (iLis6>=0 && (pf[iLis6].revents & POLLIN)) accept_clients(g_listen6);
     // serial — POLLNVAL matters: a USB-serial node that vanishes oddly on re-enumeration (a flash /
     // replug, routine here) can leave an fd that poll() reports as INVALID rather than HUP. Without
     // POLLNVAL in the mask that fd is never drained or closed, so poll returns it ready every
@@ -3408,5 +3433,6 @@ int main(int argc, char **argv){
   usb_close();
   if (g_chrony>=0) close(g_chrony);
   if (g_listen>=0) close(g_listen);
+  if (g_listen6>=0) close(g_listen6);
   return 0;
 }

@@ -29,3 +29,11 @@
   `config.txt`. What is over goes, the oldest first, and the log says so. Before, a clock that sent
   far more lines than usual could fill the disk, and no copy of `config.txt` was ever removed. A
   file of your own in `config-backups` is left alone.
+
+## Security
+
+- **`localhost` is pccd at both of its addresses.** pccd now listens on `[::1]` as well as on
+  `127.0.0.1`, with the same rules for both. Before, another program on this computer could listen
+  on `[::1]` at pccd's port and answer a browser that asked for `http://localhost:4192` there. If
+  another program has that place when pccd starts, the log says so, and pccd takes the place when
+  it is free.

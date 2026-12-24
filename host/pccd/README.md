@@ -186,7 +186,8 @@ retention (default 365), `-F <days>` full-stream retention (default 30, `0` off)
 (macOS), `-h` help. `PCCD_DRIVE=<dir>` in the environment points the drive endpoint
 at any directory holding a `config.txt` (development without a clock).
 
-The daemon listens on 127.0.0.1 only. It reconnects automatically when the
+The daemon listens on this computer's own addresses only, 127.0.0.1 and `[::1]`, so `localhost`
+is pccd whichever of the two a browser asks. It reconnects automatically when the
 clock re-enumerates (unplug, reboot, firmware flash). It takes 128 connections at one
 time, tabs and requests together. A tab that stops reading is dropped when half a
 megabyte waits for it; it can connect again.
@@ -460,7 +461,7 @@ time and the POSITION scatter/DOP/continuity from `sats` and `pos` — so a 6 H 
 window reaches back through the night, tab or no tab. Where the record is younger than
 the window the chart says so (`RECORDED: 3.2 H OF 6 H`).
 
-## HTTP endpoints (127.0.0.1:<port>)
+## HTTP endpoints (127.0.0.1:<port> and [::1]:<port>)
 
 Browsers may read these cross-origin only from the app's own origins — the same list the
 WebSocket accepts (`https://pcc.ptrl.ws`, `https://peterlewis.github.io`, any loopback
