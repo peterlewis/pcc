@@ -63,6 +63,18 @@ test('the hinge lies over both boards, so no half of its link is hidden', () => 
     for (const [, before] of views) assert.match(before, /<div class="board"/);
 });
 
+// Six screws hold the hinge. Four are drawn on the boards (clockface-svg.js). The two in the link are its pins.
+test('a pin of the link is drawn as the screws beside it: a black head with a hex socket', () => {
+    const pin = kit.match(/\.pin\s*\{([^}]*)\}/)[1], socket = kit.match(/\.pin::after\s*\{([^}]*)\}/);
+    assert.match(pin, /background:\s*var\(--clock-cap\)/);
+    assert.match(pin, /border:\s*1px solid var\(--clock-bezel\)/);
+    assert.ok(socket, 'the socket');
+    assert.match(socket[1], /background:\s*var\(--inset\)/);
+    assert.equal(socket[1].match(/clip-path:\s*polygon\(([^)]*)\)/)[1].split(',').length, 6);
+    const face = read('js/clockface-svg.js');
+    for (const token of ['--clock-cap', '--clock-bezel', '--inset']) assert.ok(face.includes(`var(${token},`), token);
+});
+
 test('a link has the colours of the kit, not those of the browser', () => {
     assert.match(kit, /^a \{ color:inherit; text-decoration:underline 1px var\(--led\);/m);
     assert.match(page, /<a href=/, 'and the reference page shows one');

@@ -18,6 +18,7 @@ import { SettingsEditor, valueText } from './settings-editor.js?v=6';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 import { horizon } from './horizon.js?v=1';
+import { HEAD, PANE, PIVOT, partList } from './clock-parts.js?v=1';
 import * as DL from './datalink/transmission.js?v=1';
 import { decodeWatch } from './datalink/datalink-decode.mjs?v=1';
 
@@ -128,7 +129,7 @@ class Component extends DcLite {
     // isn't orphaned (an un-stamped session never prunes and stretches the scrub timeline).
     window.addEventListener('pagehide', () => { try { this.endScroll(); } catch (e) {} try { this.telemetryLog && this.telemetryLog.endSession(); } catch (e) {} });
     this.hwConfig = this.loadHwConfig();   // editable board-furniture positions (calibration overlay)
-    this.MM = { W: 264, H: 34.56, PIN: 6 }; // rendered board (mm): 12mm nubbin + 240mm digits + 12mm nubbin, symmetric; pins ±6mm about the seam
+    this.MM = { W: PANE.x1 - PANE.x0, H: PANE.h, PIN: PIVOT.fromSeam }; // one board in mm (clock-parts.js): 265.365 by 34.56, its pin 6 mm from the seam
     this.globeRot = { lon: -0.0015, lat: 51.4779 };   // Royal Observatory Greenwich — matches the emulator's default observer
     const savedTheme = localStorage.getItem('pccweb.theme') === 'light' ? 'light' : 'dark';
     document.documentElement.dataset.theme = savedTheme;
@@ -143,7 +144,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=112'), import('./charts.js?v=117'), import('./realdev.js?v=136'), import('./emu-driver.js?v=56'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=92'), import('./clockface-svg.js?v=115'), import('./sim.js?v=112'), import('./charts.js?v=117'), import('./realdev.js?v=136'), import('./emu-driver.js?v=56'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -955,7 +956,7 @@ class Component extends DcLite {
       E.linkPlate.style.width = pw + 'px';
       E.linkPlate.style.height = ph + 'px';
       E.linkPlate.style.borderRadius = (pw / 2) + 'px';
-      const pd = 3.2 * k;
+      const pd = 2 * HEAD.r * k;   // each pin of the link is the head of a screw
       // linkPlate has a 1px border; its pins anchor to the content box (inside it), which
       // shoves them 1px off centre — the SAME bug fixed on the disp hinge. Compensate so the
       // fold's hinge matches the docked/display hinge exactly and doesn't jump 1px at the swap.
@@ -964,8 +965,8 @@ class Component extends DcLite {
       pinEl(E.pinTop, ph / 2 - pin);
       pinEl(E.pinBot, ph / 2 + pin);
     }
-    if (E.entryDate) this.sizeFaceCanvas('entryDate', E.entryDate, E.dateHalf, k, 7.0175);
-    if (E.entryTime) this.sizeFaceCanvas('entryTime', E.entryTime, E.timeHalf, k, 7.0175);
+    if (E.entryDate) this.sizeFaceCanvas('entryDate', E.entryDate, E.dateHalf, k);
+    if (E.entryTime) this.sizeFaceCanvas('entryTime', E.entryTime, E.timeHalf, k);
     if (E.hint) { E.hint.style.top = (seamY + Hk + 42) + 'px'; E.hint.style.left = (originX + Wk / 2) + 'px'; }
     if (E.floorShadow) {
       E.floorShadow.style.left = (originX - 8) + 'px';
@@ -977,10 +978,8 @@ class Component extends DcLite {
     this.entryGeom = { originX, seamY, Wk, Hk, k };
   }
 
-  sizeFaceCanvas(key, canvas, holder, k, layoutW) {
+  sizeFaceCanvas(key, canvas, holder) {
     if (!canvas || !holder) return;
-    const u = 34.2 * k; // exact CAD scale — one px-per-mm number drives the whole face
-    const wc = Math.round(u * layoutW / 0.92), hc = Math.round(u / 0.88);
     const hw = parseFloat(holder.style.width) || holder.clientWidth;
     const hh = parseFloat(holder.style.height) || holder.clientHeight;
     canvas.style.position = 'absolute';
@@ -1149,8 +1148,8 @@ class Component extends DcLite {
         dock.style.width = Wc + 'px'; dock.style.height = parseFloat(dh.style.height) * 2 + 'px';
         dh.style.left = '0px'; dh.style.top = '0px'; dh.style.width = Wk + 'px'; dh.style.height = Hk + 'px'; dh.style.transform = 'rotate(180deg)';
         th.style.left = Wk + 'px'; th.style.top = '0px'; th.style.width = Wk + 'px'; th.style.height = Hk + 'px';
-        if (E.hdrDate) this.sizeFaceCanvas('hdrDate', E.hdrDate, dh, kOpen, 7.0175);
-        if (E.hdrTime) this.sizeFaceCanvas('hdrTime', E.hdrTime, th, kOpen, 7.0175);
+        if (E.hdrDate) this.sizeFaceCanvas('hdrDate', E.hdrDate, dh, kOpen);
+        if (E.hdrTime) this.sizeFaceCanvas('hdrTime', E.hdrTime, th, kOpen);
         if (link) { link.style.left = (Wk - 12 * kOpen) + 'px'; link.style.top = '0px';
           link.style.width = (24 * kOpen) + 'px'; link.style.height = (12 * kOpen) + 'px'; link.style.borderRadius = (6 * kOpen) + 'px'; }
         wrap.style.transformOrigin = (Wk + pin) + 'px ' + pin + 'px'; wrap.style.transform = 'rotate(90deg)';
@@ -1268,8 +1267,8 @@ class Component extends DcLite {
       th.style.left = Wk + 'px'; th.style.top = '0px';
       if (!forcePose && this.faces.dispDate) this.faces.dispDate.setInverted(true);
     }
-    if (E.dispDate) this.sizeFaceCanvas('dispDate', E.dispDate, dh, k, 7.0175);
-    if (E.dispTime) this.sizeFaceCanvas('dispTime', E.dispTime, th, k, 7.0175);
+    if (E.dispDate) this.sizeFaceCanvas('dispDate', E.dispDate, dh, k);
+    if (E.dispTime) this.sizeFaceCanvas('dispTime', E.dispTime, th, k);
     if (E.dispShadow) {
       // The contact pool under the object, whatever its pose — the entry's floorShadow, kept.
       const pw = (stacked ? Wk : 2 * Wk) + 16;
@@ -1279,7 +1278,7 @@ class Component extends DcLite {
     if (bar) bar.dataset.pose = stacked ? 'stacked' : 'flat';     // it can be seen from here on, not before it has its size
     if (E.dispLink) {
       const L = E.dispLink;
-      const pd = 3.2 * k;   // pins scale with the bar (no px floor) — a min clamp made them chunky when small
+      const pd = 2 * HEAD.r * k;   // each pin of the link is the head of a screw; it scales with the clock
       // dispLink has a 1px border; its abs-positioned pins anchor to the CONTENT box
       // (inside that border), which shoves the pair 1px off the seam — the left dot ends
       // up closer to the hinge than the right. Subtract the border so the two dots sit
@@ -1471,11 +1470,11 @@ class Component extends DcLite {
       th.style.left = Wk + 'px'; th.style.top = '0px';
       if (this.faces.hdrDate) this.faces.hdrDate.setInverted(true);                    // flat LUT
     }
-    if (E.hdrDate) this.sizeFaceCanvas('hdrDate', E.hdrDate, dh, k, 7.0175);
-    if (E.hdrTime) this.sizeFaceCanvas('hdrTime', E.hdrTime, th, k, 7.0175);
+    if (E.hdrDate) this.sizeFaceCanvas('hdrDate', E.hdrDate, dh, k);
+    if (E.hdrTime) this.sizeFaceCanvas('hdrTime', E.hdrTime, th, k);
     if (E.hdrLink) {
       const L = E.hdrLink;
-      const pd = 3.2 * k, bw = 1;   // pins scale with the bar (no px floor) — matches the display face
+      const pd = 2 * HEAD.r * k, bw = 1;   // each pin of the link is the head of a screw, as on FACE
       const pinEl = (el, cx, cy) => { if (!el) return; el.style.left = (cx - bw - pd / 2) + 'px'; el.style.top = (cy - bw - pd / 2) + 'px'; el.style.width = pd + 'px'; el.style.height = pd + 'px'; };
       if (closed) {
         // Vertical plate straddling the row seam at the shared left edge — exactly the entry's.
@@ -2553,46 +2552,22 @@ class Component extends DcLite {
   // the render loop is only ~1 Hz — the menu must feel responsive).
   repaintFace() { try { this.driveEmu(); } catch (e) {} }
 
-  // ---- hardware calibration: drag the on-screen buttons/screws/sensor, read the mm back --------
-  defaultHwConfig() {
-    // GOSPEL positions — 100% measured by hand against the corrected board geometry. Right-side
-    // furniture (buttons / brightness sensor / body screws) at x=266; hinge mounting bolts at x=9.5,
-    // all three on their own board's row. Radii are in MILLIMETRES (r = radius): screws/sensor r=2,
-    // buttons r=1.5. Do not "tidy" these numbers — they are measured, not derived.
-    return [
-      { id: 'd-btn-1', row: 'date', kind: 'button', x: 266, y: 0.375, r: 1.5 },
-      { id: 'd-btn-2', row: 'date', kind: 'button', x: 266, y: 0.625, r: 1.5 },
-      { id: 'd-scr-1', row: 'date', kind: 'screw', x: 266, y: 0.16, r: 2 },
-      { id: 'd-scr-2', row: 'date', kind: 'screw', x: 266, y: 0.84, r: 2 },
-      { id: 'd-hng-0', row: 'date', kind: 'screw', x: 9.5, y: 0.84, r: 2 },
-      { id: 'd-hng-1', row: 'date', kind: 'screw', x: 9.5, y: 0.16, r: 2 },
-      { id: 'd-hng-2', row: 'date', kind: 'screw', x: 9.5, y: 0.5, r: 2 },
-      { id: 't-sensor', row: 'time', kind: 'sensor', x: 266, y: 0.5, r: 2 },
-      { id: 't-scr-1', row: 'time', kind: 'screw', x: 266, y: 0.16, r: 2 },
-      { id: 't-scr-2', row: 'time', kind: 'screw', x: 266, y: 0.84, r: 2 },
-      { id: 't-hng-0', row: 'time', kind: 'screw', x: 9.5, y: 0.16, r: 2 },
-      { id: 't-hng-1', row: 'time', kind: 'screw', x: 9.5, y: 0.5, r: 2 },
-      { id: 't-hng-2', row: 'time', kind: 'screw', x: 9.5, y: 0.84, r: 2 },
-      // Signature right-edge fittings the face was missing: the gold GPS SMA jack and the USB port.
-      // PLACEHOLDER positions (drag-to-calibrate); the loadHwConfig merge folds these into an existing
-      // saved config as new items WITHOUT a VER bump, so the hand-measured furniture above is untouched.
-      { id: 't-ant', row: 'time', kind: 'antenna', x: 266, y: 0.33, r: 2.6 },
-      { id: 't-usb', row: 'time', kind: 'usb', x: 266, y: 0.67, r: 2.4 },
-    ];
-  }
+  // ---- the parts on the boards: screws, buttons, light sensor ------------------------------------------------
+  // Their places are those of mitxela's drawings (clock-parts.js, in mm). The tool PARTS ON THE BOARDS can move them.
+  defaultHwConfig() { return partList(); }
   loadHwConfig() {
-    const VER = 6;   // bump whenever the GOSPEL defaults change → a pre-gospel saved config re-adopts them ONCE
+    const VER = 7;   // a saved list from before this number is dropped once. 7: places from the drawings, y in mm
     let saved = null;
     try { const s = localStorage.getItem('pccweb.hwConfig'); const p = s && JSON.parse(s); if (Array.isArray(p) && p.length) saved = p; } catch (e) {}
     let ver = 0; try { ver = +(localStorage.getItem('pccweb.hwConfigVer') || 0); } catch (e) {}
     if (!saved || ver < VER) {
-      // Fresh install, or a saved config predating the current gospel positions → adopt the gospel and
-      // stamp the version so we don't clobber it again (subsequent drags/edits persist normally).
+      // Nothing saved, or a list from before the present places: take the present ones and note the number,
+      // so that what a person moves from here on is kept.
       const def = this.defaultHwConfig();
       try { localStorage.setItem('pccweb.hwConfig', JSON.stringify(def)); localStorage.setItem('pccweb.hwConfigVer', String(VER)); } catch (e) {}
       return def;
     }
-    // Same gospel version: respect the user's own calibration; fold in any new default items only.
+    // A list of the present number: keep what the person moved, and add any part it does not have yet.
     const have = new Set(saved.map((f) => f.id));
     for (const d of this.defaultHwConfig()) if (!have.has(d.id)) saved.push(d);
     return saved;

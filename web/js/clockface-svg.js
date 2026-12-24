@@ -6,7 +6,8 @@
 // in the firmware's own H-units, the browser rasterizes at native resolution: always crisp,
 // no dpr / backing-store bookkeeping.
 
-import { CLOCKFACE_CORE } from './clockface.js?v=91';
+import { CLOCKFACE_CORE } from './clockface.js?v=92';
+import { DIGITS_X0, HEAD, HOLE, PANE, RECTS, partList } from './clock-parts.js?v=1';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs) => {
@@ -27,63 +28,19 @@ const GLOW_R = 0.04;
 // glow too strong" bug.)
 const DIM_ALPHA = 0.5;
 
-// ---- physical board furniture (buttons / edge screws / light sensor) --------------------------
-// The digit cells put physical x=18 mm at viewBox 0, and 34.2 mm = 1 viewBox unit, so any feature
-// from precision-clock.scad maps straight in. Features live in the letterbox gaps the board panel
-// already leaves either side of the digits — no board resize. y is a fraction of the 34.56 mm pane.
-const HW_VBX = (mm) => (mm - 18) / 34.2;      // board-frame mm → viewBox x
-const HW_VBR = (mm) => mm / 34.2;             // mm radius → viewBox
-const HW_SCREW_R = HW_VBR(3.0);               // 6 mm across — Torx heads, one size everywhere
-// SYMMETRIC board: each half draws a 12 mm nubbin + 240 mm of digits (x 18→258) + 12 mm nubbin,
-// i.e. x=6→270 (264 mm). Digits are already centred (30…246 = 24 mm from each board edge), so both
-// end nubbins are a clean 12 mm — no "extra bit". The two 12 mm inner nubbins meet at the centre as a
-// 24 mm strip that the 24 mm hinge link-plate covers exactly, so the seam still reads tight (no gap).
-const HW_BOARD_L = HW_VBX(6), HW_BOARD_R = HW_VBX(270);
-const HW_BOARD_ASPECT = 264 / 34.56;          // = M.W / M.H of the rendered 264 mm board (no letterbox)
-// Data-driven furniture — a flat, editable list (x in board mm, y as 0..1 of the 34.56 mm pane).
-// The calibration overlay drags these and reports mm back so the positions can be dialled in.
-const DEFAULT_HW = [
-  { id: 'd-btn-1', row: 'date', kind: 'button', x: 268, y: 0.4, r: 1.5 },
-  { id: 'd-btn-2', row: 'date', kind: 'button', x: 268, y: 0.6, r: 1.5 },
-  { id: 'd-scr-1', row: 'date', kind: 'screw', x: 268, y: 0.189 },
-  { id: 'd-scr-2', row: 'date', kind: 'screw', x: 268, y: 0.812 },
-  { id: 'd-hng-0', row: 'date', kind: 'screw', x: 8, y: 0.812 },  // hinge mounting bolts (beneath the pins)
-  { id: 'd-hng-1', row: 'date', kind: 'screw', x: 8, y: 0.174 },
-  { id: 'd-hng-2', row: 'date', kind: 'screw', x: 8, y: 0.5 },
-  { id: 't-sensor', row: 'time', kind: 'sensor', x: 268, y: 0.5, r: 2 },
-  { id: 't-scr-1', row: 'time', kind: 'screw', x: 268, y: 0.189 },
-  { id: 't-scr-2', row: 'time', kind: 'screw', x: 268, y: 0.812 },
-  { id: 't-hng-0', row: 'date', kind: 'screw', x: 9, y: 0.812 },
-  { id: 't-hng-1', row: 'time', kind: 'screw', x: 9, y: 0.5 },
-  { id: 't-hng-2', row: 'time', kind: 'screw', x: 9, y: 0.826 },
-  // GPS SMA jack + USB port — the two signature right-edge fittings the face was missing. Positions
-  // are PLACEHOLDERS (drag-to-calibrate via the overlay); they fold into a saved config as new items.
-  { id: 't-ant', row: 'time', kind: 'antenna', x: 268, y: 0.33, r: 2.6 },
-  { id: 't-usb', row: 'time', kind: 'usb', x: 268, y: 0.67, r: 2.4 },
-];
-// (Removed HW_SPEC — a never-read structured constant that disagreed with DEFAULT_HW on button
-// positions and screw radii, so editing it changed nothing on screen. DEFAULT_HW, consumed by
-// buildHardware, is the single source of truth for board-furniture geometry.)
+// ---- the parts on a board: hinge block, screws, cover, buttons, light sensor --------------------------------------
+// clock-parts.js has every measure, in millimetres, from mitxela's drawings. The digits put 18 mm (the end of the
+// hinge column) at viewBox x = 0, and 34.2 mm is one viewBox unit, so a measure maps straight in.
+const HW_VBX = (mm) => (mm - DIGITS_X0) / 34.2;   // mm along the board → viewBox x
+const HW_VBR = (mm) => mm / 34.2;                 // a length in mm → viewBox
+// The view is the whole board: 12 mm hinge column, ten digits of 24.13 mm, 12 mm cover. 265.365 by 34.56 mm.
+const HW_BOARD_L = HW_VBX(PANE.x0), HW_BOARD_R = HW_VBX(PANE.x1);
+const HW_BOARD_ASPECT = (PANE.x1 - PANE.x0) / PANE.h;
+const HW_HIT = 4.4;                               // mm: what a finger gets of a 3.5 mm button. The two are 9 mm apart.
 // Lit-only glow layer. The bloom is a GPU-composited CSS drop-shadow on the GLOW group (whose
 // polys are shown only where a segment is lit), NOT an feGaussianBlur (which re-rasterises
 // every frame and tanks paint) and NOT on the crisp layer (which would halo off-segments too).
 const GLOW = true;
-
-// Furniture layer switch. When false the board furniture (edge screws, light sensor, switch-cover
-// buttons, GPS/USB fittings — everything buildHardware() draws from DEFAULT_HW) is NOT rendered, so
-// the face reads clean for demonstrating the on-device menu via the external button strip. The
-// DEFAULT_HW data and all plumbing are RETAINED — flip this to true to restore the full furniture.
-// The calibration overlay (hwCalibrate) still forces the whole layer on so that dev tool keeps working.
-const FURNITURE_LAYER = false;
-// The two screws ON the hinge piece the user wants kept are NOT drawn here: as SVG they live inside a
-// board half (z-index:1 stacking context) and are trapped BEHIND the opaque DOM link-plate that
-// bridges the seam — no z-index on the transparent holder can clear it. They are instead rendered as
-// children of the link-plate itself (index.html: the two hinge pins, styled as fastener screws), so
-// they are guaranteed to paint ON the opaque hinge. See refDispPinA/B, refPinTop/Bot, refHdrPinA/B.
-// The two switch-cover BUTTONS stay on: they are the on-device menu's real controls at their
-// CAD-true 268 mm board position, and their chord-aware wiring drives the WASM firmware menu
-// exactly as the hardware's buttons drive the real one. The rest of the furniture stays off.
-const FURNITURE_KEEP = ['d-btn-1', 'd-btn-2'];
 
 export function createClockFaceSVG(container, opts = {}) {
   const {
@@ -104,10 +61,12 @@ export function createClockFaceSVG(container, opts = {}) {
     utc: !!opts.utc,
     deviceFrame: null,
     hardware: !!opts.hardware,   // render the physical board furniture (buttons / screws / light sensor)
-    onButton: opts.onButton || null,
-    hwSpec: opts.hwSpec || null,        // flat list [{id,row,kind,x(mm),y(0..1 of pane),r?}] — data-driven
+    onButton: opts.onButton || null,            // a click on a drawn button, when press and release are not asked for
+    onButtonDown: opts.onButtonDown || null,    // press and release of a drawn button, as they happen
+    onButtonUp: opts.onButtonUp || null,
+    hwSpec: opts.hwSpec || null,        // the parts, as clock-parts.js lists them: [{id,row,kind,x,y}] in mm
     hwCalibrate: !!opts.hwCalibrate,    // calibration overlay: mm grid + draggable handles + readout
-    onHwMove: opts.onHwMove || null,    // (id, {x_mm, y_frac}) as a feature is dragged
+    onHwMove: opts.onHwMove || null,    // (id, {x, y}) in mm, as a part is dragged
   };
   let vbParams = null;   // last viewBox {x,y,w,h} — for pointer→mm mapping while calibrating
   let layout = buildLayout(state.rows);
@@ -175,9 +134,8 @@ export function createClockFaceSVG(container, opts = {}) {
     cellEls = [];
 
     let vbX = -PAD, vbW = layout.W + 2 * PAD, vbY = -PAD, vbH = layout.H + 2 * PAD;
-    // Hardware faces render the symmetric board (x 6..270 = 12mm nubbin + digits + 12mm nubbin) at
-    // exactly the half-div aspect, so the SVG fills the div with no letterbox and the digits stay where
-    // they physically sit — the furniture lands in the 12mm end nubbins, single width, no doubling.
+    // A board with its parts is drawn whole, at the shape of the real one, so the SVG fills its half of the
+    // clock and each digit is where it is on the board.
     if (state.hardware) {
       vbX = HW_BOARD_L; vbW = HW_BOARD_R - HW_BOARD_L;
       vbH = vbW / HW_BOARD_ASPECT;
@@ -233,7 +191,7 @@ export function createClockFaceSVG(container, opts = {}) {
       cellEls.push(rowCells);
     }
 
-    if (state.hardware) buildHardware();   // buildHardware self-gates on FURNITURE_LAYER / FURNITURE_KEEP / hwCalibrate
+    if (state.hardware) buildHardware();
 
     container.appendChild(svg);
     // refs are wired; caller renders next.
@@ -242,125 +200,106 @@ export function createClockFaceSVG(container, opts = {}) {
 
   const refs = { bg: null };
 
-  // Physical board furniture, drawn into the letterbox gaps (no glow — it isn't an LED).
+  // The parts of a board, in the plain line drawing of the rest of the clock: no gloss, one hairline. A board is
+  // drawn in its own frame (clock-parts.js), so its parts turn with it when the clock opens.
+  const rowMid = () => (layout.rows[0] ? layout.rows[0].top : 0) + GEO.cellH / 2;
+  const HW_VBY = (mm) => rowMid() + (mm - PANE.h / 2) / 34.2;   // mm down from the top edge of the board → viewBox y
   function buildHardware() {
     const g = el('g', { class: 'cf-hw' });
-    const uw = 0.014;   // viewBox stroke width (~0.5 mm)
-    // Bauhaus / Jony-Ive furniture: flat, matte, monochrome. Pure geometric circles, a single hairline
-    // outline, no bevels, gloss or catch-lights — the parts read as precise dark forms, not shiny props.
-    const HW_MATTE = '#17191d';   // screw / sensor body — a flat step above the near-black board
-    const HW_CAP   = '#202329';   // button cap — a hair lighter so it reads as pressable
-    const HW_LINE  = '#2b2f38';   // single hairline outline (matches the clock bezel)
-    const HW_EYE   = '#0b0c0f';   // recessed sensor aperture (darker than the board)
-    const screw = (x, y, r) => {
-      g.appendChild(el('circle', { cx: x, cy: y, r, fill: HW_MATTE, stroke: HW_LINE, 'stroke-width': uw }));
-      g.appendChild(el('circle', { cx: x, cy: y, r: r * 0.5, fill: 'none', stroke: HW_LINE, 'stroke-width': uw * 0.85 }));  // one concentric fastener ring
-    };
-    const sensor = (x, y, r) => {
-      g.appendChild(el('circle', { cx: x, cy: y, r, fill: HW_MATTE, stroke: HW_LINE, 'stroke-width': uw }));   // flat holder
-      g.appendChild(el('circle', { cx: x, cy: y, r: r * 0.42, fill: HW_EYE }));                                 // flat aperture — no lens dome
-    };
-    // Gold SMA jack — the GPS antenna connector, the clock's most functionally-signature edge
-    // fitting: a warm hex nut ring around a bright centre pin, distinct from the grey furniture.
-    const HW_GOLD = '#b9975a';
-    const antenna = (x, y, r) => {
+    const uw = HW_VBR(0.5);   // the hairline
+    const paint = (node, fill, line) => { node.style.fill = fill; node.style.stroke = line || 'none'; if (line) node.setAttribute('stroke-width', uw); return g.appendChild(node); };
+    const LINE = 'var(--clock-bezel, #2b2f38)', CAP = 'var(--clock-cap, #14161a)', EYE = 'var(--inset, #040506)', LENS = 'var(--clock-pin, #3e434d)';
+    const rowType = layout.rows[0] && layout.rows[0].type;
+    // The block of the hinge and the cover at the far end. Only the edges inside the board are drawn: the others
+    // are the edge of the board itself.
+    for (const p of RECTS) {
+      if (p.row !== rowType) continue;
+      const x0 = HW_VBX(p.x), x1 = HW_VBX(p.x + p.w), y0 = HW_VBY(p.y), y1 = HW_VBY(p.y + p.h), d = [];
+      if (p.x > PANE.x0) d.push(`M${x0} ${y0}L${x0} ${y1}`);
+      if (p.x + p.w < PANE.x1) d.push(`M${x1} ${y0}L${x1} ${y1}`);
+      if (p.y > 0) d.push(`M${x0} ${y0}L${x1} ${y0}`);
+      if (p.y + p.h < PANE.h) d.push(`M${x0} ${y1}L${x1} ${y1}`);
+      paint(el('path', { d: d.join(''), class: 'cf-' + p.kind, 'stroke-linecap': 'square' }), 'none', LINE);
+    }
+    // A black M3 button head with its hex socket.
+    const screw = (x, y) => {
+      paint(el('circle', { cx: x, cy: y, r: HW_VBR(HEAD.r) }), CAP, LINE);
       const pts = [];
-      for (let i = 0; i < 6; i++) { const a = (Math.PI / 3) * i - Math.PI / 6; pts.push(`${(x + r * Math.cos(a)).toFixed(2)},${(y + r * Math.sin(a)).toFixed(2)}`); }
-      g.appendChild(el('polygon', { points: pts.join(' '), fill: HW_MATTE, stroke: HW_GOLD, 'stroke-width': uw }));  // hex nut
-      g.appendChild(el('circle', { cx: x, cy: y, r: r * 0.34, fill: HW_GOLD }));                                     // centre pin
+      for (let i = 0; i < 6; i++) pts.push((x + HW_VBR(HEAD.hex) * Math.cos(i * Math.PI / 3)) + ',' + (y + HW_VBR(HEAD.hex) * Math.sin(i * Math.PI / 3)));
+      paint(el('polygon', { points: pts.join(' ') }), EYE);
     };
-    // USB port — a small rounded rectangle (the Type-C receptacle mouth).
-    const usb = (x, y, r) => {
-      const wdt = r * 2.0, hgt = r * 0.95;
-      g.appendChild(el('rect', { x: x - wdt / 2, y: y - hgt / 2, width: wdt, height: hgt, rx: hgt * 0.5, fill: HW_EYE, stroke: HW_LINE, 'stroke-width': uw }));
+    // The light sensor: a 5 mm window in the 7 mm boss of its cover.
+    const sensor = (x, y) => {
+      paint(el('circle', { cx: x, cy: y, r: HW_VBR(HOLE.boss) }), 'none', LINE);
+      paint(el('circle', { cx: x, cy: y, r: HW_VBR(HOLE.sensor) }), LENS, LINE);
     };
-    const button = (x, y, r, idx) => {
-      const ring = el('circle', { cx: x, cy: y, r: r * 1.15, fill: 'none', stroke: HW_LINE, 'stroke-width': uw });  // recess outline
-      const cap = el('circle', { cx: x, cy: y, r, fill: HW_CAP, stroke: HW_LINE, 'stroke-width': uw });              // flat tactile cap
-      g.appendChild(ring); g.appendChild(cap);
-      if (state.onButton || state.onButtonDown) {
-        const hit = el('circle', { cx: x, cy: y, r: r * 1.5, fill: 'transparent' });   // generous tap target
-        hit.style.cursor = 'pointer';
-        // Chord-aware wiring: press/release drive the date-board chord protocol (hold BOTH to enter
-        // the menu). When the controller supplies onButtonDown/Up we use those and DON'T also fire
-        // the click (the release IS the tap); a bare onButton falls back to the old click behaviour.
-        if (state.onButtonDown) {
-          hit.addEventListener('pointerdown', (e) => { e.stopPropagation(); cap.setAttribute('fill', HW_MATTE); state.onButtonDown(idx); });
-          const up = (e) => { cap.setAttribute('fill', HW_CAP); if (state.onButtonUp) state.onButtonUp(idx); };
-          hit.addEventListener('pointerup', up); hit.addEventListener('pointerleave', up); hit.addEventListener('pointercancel', up);
-        } else {
-          hit.addEventListener('click', (e) => { e.stopPropagation(); state.onButton(idx); });
-          hit.addEventListener('pointerdown', () => cap.setAttribute('fill', HW_MATTE));
-          const up = () => cap.setAttribute('fill', HW_CAP);
-          hit.addEventListener('pointerup', up); hit.addEventListener('pointerleave', up);
-        }
-        g.appendChild(hit);
+    // A button: the cap of the switch in its 3.5 mm hole.
+    const button = (x, y, idx) => {
+      const cap = paint(el('circle', { cx: x, cy: y, r: HW_VBR(HOLE.button) }), CAP, LINE);
+      if (!(state.onButton || state.onButtonDown)) return;
+      const hit = paint(el('circle', { cx: x, cy: y, r: HW_VBR(HW_HIT) }), 'transparent');
+      hit.style.cursor = 'pointer';
+      const down = () => { cap.style.fill = LENS; }, up = () => { cap.style.fill = CAP; };
+      // Press and release go to the date board as they happen, so holding both opens the menu. With only
+      // onButton, a click is a press.
+      if (state.onButtonDown) {
+        hit.addEventListener('pointerdown', (e) => { e.stopPropagation(); down(); state.onButtonDown(idx); });
+        const release = () => { up(); if (state.onButtonUp) state.onButtonUp(idx); };
+        hit.addEventListener('pointerup', release); hit.addEventListener('pointerleave', release); hit.addEventListener('pointercancel', release);
+      } else {
+        hit.addEventListener('click', (e) => { e.stopPropagation(); state.onButton(idx); });
+        hit.addEventListener('pointerdown', down);
+        hit.addEventListener('pointerup', up); hit.addEventListener('pointerleave', up);
       }
     };
-    const rowType = layout.rows[0] && layout.rows[0].type;
-    const rowTop = layout.rows[0] ? layout.rows[0].top : 0;
-    const cy = (frac) => rowTop + frac * GEO.cellH;
-    if (state.hwCalibrate) drawCalibGrid(g, uw, rowTop);
-    const items = (state.hwSpec && state.hwSpec.length) ? state.hwSpec : DEFAULT_HW;
-    const layerOn = FURNITURE_LAYER || state.hwCalibrate;
+    if (state.hwCalibrate) drawCalibGrid(g, uw);
+    const items = (state.hwSpec && state.hwSpec.length) ? state.hwSpec : partList();
     for (const it of items) {
       if (it.row !== rowType) continue;
-      if (!layerOn && !FURNITURE_KEEP.includes(it.id)) continue;   // layer off → draw ONLY the kept hinge screws
-      const x = HW_VBX(it.x), y = cy(it.y);
-      if (it.kind === 'screw') screw(x, y, HW_VBR(it.r || 2.5));   // r in mm (radius); 2.5 = 5 mm heads
-      else if (it.kind === 'sensor') sensor(x, y, HW_VBR(it.r || 2.5));
-      else if (it.kind === 'button') button(x, y, HW_VBR(it.r || 2.7), it.id);
-      else if (it.kind === 'antenna') antenna(x, y, HW_VBR(it.r || 2.6));   // gold SMA jack
-      else if (it.kind === 'usb') usb(x, y, HW_VBR(it.r || 2.4));           // USB receptacle
-      if (state.hwCalibrate) addHandle(g, x, y, it, rowTop);
+      const x = HW_VBX(it.x), y = HW_VBY(it.y);
+      if (it.kind === 'screw') screw(x, y);
+      else if (it.kind === 'sensor') sensor(x, y);
+      else if (it.kind === 'button') button(x, y, it.id);
+      if (state.hwCalibrate) addHandle(g, x, y, it);
     }
     svg.appendChild(g);
   }
 
-  // pointer → board coords (mm x, 0..1 pane-frac y), undoing the date board's 180° container flip.
-  function pointerToBoard(clientX, clientY, rowTop) {
+  // A pointer → the board's own frame in mm. A date board that is turned (the clock is open) is turned back.
+  function pointerToBoard(clientX, clientY) {
     const rect = svg.getBoundingClientRect();
     let fx = (clientX - rect.left) / rect.width, fy = (clientY - rect.top) / rect.height;
     if (state.inverted) { fx = 1 - fx; fy = 1 - fy; }
-    const vx = vbParams.x + fx * vbParams.w, vy = vbParams.y + fy * vbParams.h;
-    return { x: Math.round((vx * 34.2 + 18) * 10) / 10, y: Math.round(((vy - rowTop) / GEO.cellH) * 1000) / 1000, vx, vy };
+    const vx = vbParams.x + fx * vbParams.w, vy = vbParams.y + fy * vbParams.h, mm = (v) => Math.round(v * 10) / 10;
+    return { x: mm(vx * 34.2 + DIGITS_X0), y: mm((vy - rowMid()) * 34.2 + PANE.h / 2), vx, vy };
   }
-  // Calibration mm grid: faint lines every 6 mm, board edges + hinge + digit-cell markers.
-  function drawCalibGrid(g, uw, rowTop) {
-    const gc = 'var(--beta,#f5b53d)';
-    // Faint, uniform measurement grid (6 mm ticks) — no digit-cell 'centre line' emphasis. The
-    // reference lines that matter are the per-component separators drawn in addHandle(), so the
-    // furniture aligns to the actual parts (and the hinge), not to cell centres.
-    for (let mm = 6; mm <= 271; mm += 6) {
-      const x = HW_VBX(mm);
-      g.appendChild(el('line', { x1: x, y1: rowTop - 0.02, x2: x, y2: rowTop + GEO.cellH + 0.02, stroke: gc, 'stroke-width': uw * 0.35, opacity: 0.14 }));
-    }
-    for (let f = 0; f <= 1.0001; f += 0.1) g.appendChild(el('line', { x1: HW_VBX(6), y1: rowTop + f * GEO.cellH, x2: HW_VBX(270), y2: rowTop + f * GEO.cellH, stroke: gc, 'stroke-width': uw * 0.35, opacity: 0.12 }));
-    // hinge line — the one physical reference kept (seam of the unfolded clock, x = 12 mm)
-    g.appendChild(el('line', { x1: HW_VBX(12), y1: rowTop, x2: HW_VBX(12), y2: rowTop + GEO.cellH, stroke: gc, 'stroke-width': uw * 1.0, opacity: 0.55 }));
+  // For the tool that moves parts: a line every 6 mm along the board and across it, and the line of the hinge screws.
+  function drawCalibGrid(g, uw) {
+    const gc = 'var(--beta,#f5b53d)', top = HW_VBY(0), bottom = HW_VBY(PANE.h);
+    for (let mm = PANE.x0; mm <= PANE.x1; mm += 6) g.appendChild(el('line', { x1: HW_VBX(mm), y1: top, x2: HW_VBX(mm), y2: bottom, stroke: gc, 'stroke-width': uw * 0.35, opacity: 0.14 }));
+    for (let mm = 0; mm <= PANE.h; mm += 6) g.appendChild(el('line', { x1: HW_BOARD_L, y1: HW_VBY(mm), x2: HW_BOARD_R, y2: HW_VBY(mm), stroke: gc, 'stroke-width': uw * 0.35, opacity: 0.12 }));
+    g.appendChild(el('line', { x1: HW_VBX(12), y1: top, x2: HW_VBX(12), y2: bottom, stroke: gc, 'stroke-width': uw, opacity: 0.55 }));
   }
-  // A draggable handle + live mm label on a feature (calibration only).
-  function addHandle(g, x, y, it, rowTop) {
+  // A handle to drag a part by, with its place in mm.
+  function addHandle(g, x, y, it) {
     const gc = 'var(--beta,#f5b53d)';
-    // Per-component separator: a full-height reference line through THIS part's centre, so every
-    // piece is aligned to the real components (and the hinge), not to abstract cell centres.
-    const refLine = el('line', { x1: x, y1: rowTop - 0.02, x2: x, y2: rowTop + GEO.cellH + 0.02, stroke: gc, 'stroke-width': 0.01, opacity: 0.55, 'stroke-dasharray': '0.055 0.045' });
+    const refLine = el('line', { x1: x, y1: HW_VBY(0), x2: x, y2: HW_VBY(PANE.h), stroke: gc, 'stroke-width': 0.01, opacity: 0.55, 'stroke-dasharray': '0.055 0.045' });
     const ring = el('circle', { cx: x, cy: y, r: HW_VBR(4.6), fill: 'rgba(245,181,61,.10)', stroke: gc, 'stroke-width': 0.02 });
     ring.style.cursor = 'move';
     const label = el('text', { x, y: y - HW_VBR(6.2), fill: gc, 'font-size': '0.085', 'text-anchor': 'middle', 'font-family': 'monospace', 'paint-order': 'stroke', stroke: '#000', 'stroke-width': 0.01 });
-    const setLabel = (mx, my) => { label.textContent = it.id + '  ' + mx.toFixed(0) + ',' + Math.round(my * 34.56); };
+    const setLabel = (mx, my) => { label.textContent = it.id + '  ' + mx.toFixed(1) + ', ' + my.toFixed(1); };
     setLabel(it.x, it.y);
     let dragging = false;
     ring.addEventListener('pointerdown', (e) => { dragging = true; e.stopPropagation(); try { ring.setPointerCapture(e.pointerId); } catch (x2) {} });
     ring.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const b = pointerToBoard(e.clientX, e.clientY, rowTop);
+      const b = pointerToBoard(e.clientX, e.clientY);
       ring.setAttribute('cx', b.vx); ring.setAttribute('cy', b.vy);
       refLine.setAttribute('x1', b.vx); refLine.setAttribute('x2', b.vx);
       label.setAttribute('x', b.vx); label.setAttribute('y', b.vy - HW_VBR(6.2)); setLabel(b.x, b.y);
       if (state.onHwMove) state.onHwMove(it.id, { x: b.x, y: b.y, final: false });
     });
-    const end = (e) => { if (!dragging) return; dragging = false; const b = pointerToBoard(e.clientX, e.clientY, rowTop); if (state.onHwMove) state.onHwMove(it.id, { x: b.x, y: b.y, final: true }); };
+    const end = (e) => { if (!dragging) return; dragging = false; const b = pointerToBoard(e.clientX, e.clientY); if (state.onHwMove) state.onHwMove(it.id, { x: b.x, y: b.y, final: true }); };
     ring.addEventListener('pointerup', end); ring.addEventListener('pointercancel', end);
     g.appendChild(refLine); g.appendChild(ring); g.appendChild(label);
   }
@@ -386,14 +325,17 @@ export function createClockFaceSVG(container, opts = {}) {
     glowGroup.appendChild(gGlow);
     crispGroup.appendChild(gCrisp);
 
-    // DP dot lives in the ROW frame (not glyph-scaled), positioned like the canvas.
-    const r = (DP_DIA / 2);
-    const dpGlow = el('circle', { r, fill: tokens.led, opacity: '0' });
-    const dpCrisp = el('circle', { r, fill: tokens.ledDim, opacity: '0' });
+    // The decimal point is a lamp of the digit's own package: bottom right of a digit that stands upright. The
+    // date board hangs upside down when the clock is folded, and a board is drawn in that frame, so there the lamp
+    // is top left. mitxela's photograph of the folded clock shows it. Unlit, it is a ghost like the segments.
+    const r = (DP_DIA / 2), hangs = row.type === 'date';
+    const dp = { x: hangs ? box.left - DP_OFF_X : box.left + box.gw + DP_OFF_X, y: hangs ? box.top + DP_OFF_Y : box.top + box.gh - DP_OFF_Y };
+    const dpGlow = el('circle', { cx: dp.x, cy: dp.y, r, fill: tokens.led, opacity: '0' });
+    const dpCrisp = el('circle', { cx: dp.x, cy: dp.y, r, fill: tokens.ledDim, opacity: String(DIM_ALPHA) });
     glowGroup.appendChild(dpGlow);
     crispGroup.appendChild(dpCrisp);
 
-    return { kind: 'digit', row, cell, box, glowSegs, crispSegs, dpGlow, dpCrisp };
+    return { kind: 'digit', row, cell, box, dp, glowSegs, crispSegs, dpGlow, dpCrisp };
   }
 
   // One colon cell → two dots (top + bottom), each with a crisp + glow circle. The dots ride the
@@ -402,7 +344,7 @@ export function createClockFaceSVG(container, opts = {}) {
   function buildColon(row, cell) {
     const cxBase = row.offX + cell.cx;
     const r = GEO.colonDotDia / 2;
-    const shear = (cy) => cxBase + (GEO.cellH / 2 - cy) * (GLYPH.slant || 0);
+    const shear = (cy) => cxBase + (GEO.cellH / 2 - cy) * GEO.colonLean;   // colons.scad: 1.85 mm across for 11.3 mm up
     const mk = (cx, cy) => {
       const glow = el('circle', { cx, cy, r, fill: tokens.led, opacity: '0' });
       const crisp = el('circle', { cx, cy, r, fill: tokens.ledDim, opacity: '1' });
@@ -529,19 +471,11 @@ export function createClockFaceSVG(container, opts = {}) {
     const row = layout.rows[0];
     if (!row) return out;
     if (row.type === 'date') {
-      const str = model.dateRow || '';
-      const cellByte = new Array(10).fill(0), cellDP = new Array(10).fill(false);
-      let ci = 0;
-      for (const ch of str) {
-        if (ch === '.') { if (ci > 0) cellDP[ci - 1] = true; continue; }
-        if (ci >= 10) break;
-        cellByte[ci] = dateGlyph(ch, state.inverted); ci++;
-      }
+      const { byte, dp } = dateCells(model.dateRow || '');
       for (let i = 0; i < 10; i++) {
-        const logical = state.inverted ? 9 - i : i;
         const segs = new Array(7).fill(0);
-        for (let s = 0; s < 7; s++) if (cellByte[i] >= 0 && segOn(cellByte[i], s)) segs[s] = 1;
-        out[logical] = { segs, dp: cellDP[i] ? 1 : 0 };
+        for (let s = 0; s < 7; s++) if (byte[i] >= 0 && segOn(byte[i], s)) segs[s] = 1;
+        out[i] = { segs, dp: dp[i] ? 1 : 0 };
       }
       return out;
     }
@@ -586,10 +520,7 @@ export function createClockFaceSVG(container, opts = {}) {
         for (const p of poly) { sx += p[0]; sy += p[1]; }
         return { x: box.left + (sx / poly.length) * box.sc, y: box.top + (sy / poly.length) * box.sc };
       });
-      const inv = state.inverted;
-      const dp = { x: inv ? box.left - DP_OFF_X : box.left + box.gw + DP_OFF_X,
-                   y: inv ? box.top + DP_OFF_Y : box.top + box.gh - DP_OFF_Y };
-      els.push({ cell: i, kind: 'digit', role: desc.cell.role || 'date', src: desc.cell.src, segs, dp });
+      els.push({ cell: i, kind: 'digit', role: desc.cell.role || 'date', src: desc.cell.src, segs, dp: { ...desc.dp } });
     }
     return { els, vb: { ...vbParams }, inverted: !!state.inverted };
   }
@@ -619,50 +550,42 @@ export function createClockFaceSVG(container, opts = {}) {
         if (GLOW) desc.glowSegs[s].setAttribute('opacity', '0');
       }
     }
-    paintDP(desc, dpOn, dpFade);
+    paintDP(desc, dpOn, dpFade, gh);
   }
 
-  // Position + light the DP dot for a digit cell. Point-reflected when the board is inverted,
-  // exactly as the canvas drawDateRow / drawTimeRow do.
-  function paintDP(desc, on, fade) {
+  // Light the decimal point of a digit, or leave its ghost (ghost: how bright an unlit lamp of this digit is).
+  function paintDP(desc, on, fade, ghost) {
     if (fade == null) fade = 1;
-    const box = desc.box;
-    const inv = state.inverted;
-    const ox = DP_OFF_X, oy = DP_OFF_Y; // row-frame units (DP dot is not glyph-scaled)
-    // canvas uses box.gwPx / box.ghPx (already scaled); here box.gw/box.gh are scaled too.
-    const dpX = inv ? box.left - ox : box.left + box.gw + ox;
-    const dpY = inv ? box.top + oy : box.top + box.gh - oy;
-    desc.dpCrisp.setAttribute('cx', dpX);
-    desc.dpCrisp.setAttribute('cy', dpY);
-    if (GLOW) { desc.dpGlow.setAttribute('cx', dpX); desc.dpGlow.setAttribute('cy', dpY); }
     if (on) {
       desc.dpCrisp.setAttribute('fill', tokens.led);
       desc.dpCrisp.setAttribute('opacity', String(state.brightness * fade));
       if (GLOW) { desc.dpGlow.setAttribute('fill', tokens.led); desc.dpGlow.setAttribute('opacity', String(state.brightness * fade)); }
     } else {
-      // DP fully hidden when off (the canvas draws no dim ghost for DPs).
-      desc.dpCrisp.setAttribute('opacity', '0');
+      desc.dpCrisp.setAttribute('fill', tokens.ledDim);
+      desc.dpCrisp.setAttribute('opacity', String(ghost == null ? DIM_ALPHA : ghost));
       if (GLOW) desc.dpGlow.setAttribute('opacity', '0');
     }
   }
 
-  function renderDateRow(ri, row, str) {
-    // Map the string onto 10 cells; '.' lights the previous cell's DP, consumes no cell.
-    const cellByte = new Array(10).fill(0);
-    const cellDP = new Array(10).fill(false);
-    let ci = 0;
+  // What the date board shows of a string, by place on the board. A '.' takes no place: it lights a decimal point.
+  // The board is drawn in the frame of the folded clock, where it hangs upside down. state.inverted says that it
+  // is turned (the clock is open), which stands its digits upright. As on the clock (mk4-date main.c): upright, a
+  // point is the lamp of the digit before it. Upside down it is the lamp of the digit after it, which is the same
+  // gap at the top of the row, and after the tenth digit there is no lamp.
+  function dateCells(str) {
+    const byte = new Array(10).fill(0), dp = new Array(10).fill(false), upright = state.inverted;
+    let n = 0;
     for (const ch of str) {
-      if (ch === '.') { if (ci > 0) cellDP[ci - 1] = true; continue; }
-      if (ci >= 10) break;
-      cellByte[ci] = dateGlyph(ch, state.inverted);
-      ci++;
+      if (ch === '.') { const digit = upright ? n - 1 : n; if (n > 0 && digit < 10) dp[upright ? 9 - digit : digit] = true; continue; }
+      if (n >= 10) break;
+      byte[upright ? 9 - n : n] = dateGlyph(ch, upright); n++;
     }
-    const rowCells = cellEls[ri];
-    for (let i = 0; i < 10; i++) {
-      const logical = state.inverted ? 9 - i : i;
-      const desc = rowCells[logical];
-      paintGlyph(desc, cellByte[i], cellDP[i]);
-    }
+    return { byte, dp };
+  }
+
+  function renderDateRow(ri, row, str) {
+    const { byte, dp } = dateCells(str), rowCells = cellEls[ri];
+    for (let i = 0; i < 10; i++) paintGlyph(rowCells[i], byte[i], dp[i]);
   }
 
   function renderTimeRow(ri, row, tm, step) {

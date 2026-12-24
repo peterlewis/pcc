@@ -10,6 +10,8 @@
 // Renders with no hardware attached (standalone precision-clock emulator) and mirrors a
 // live device via applyDeviceFrame().
 
+import { COLON, HOLE, PITCH } from './clock-parts.js?v=1';
+
 // ----------------------------------------------------------------------------------------
 // 1. FONTS  (generated directly from firmware; both boards decode as a..g = bit0..bit6)
 // ----------------------------------------------------------------------------------------
@@ -50,14 +52,16 @@ const dateGlyph = (ch, inv) => {
 // ----------------------------------------------------------------------------------------
 // 2. GEOMETRY  (normalised to digit-cell-height H = 1.0 = 34.2 mm, RevD; from colons.scad)
 // ----------------------------------------------------------------------------------------
+const MM = 1 / 34.2; // one millimetre, in units
 const GEO = {
   cellH: 1.0, // 34.2 mm  (the unit)
-  cellW: 0.7018, // 24.0 mm  digit cell — confirmed by the board layout (see below)
-  pitch: 0.7018, // 24.0 mm  cell centre-to-centre (cells abut; the glyph sits inside)
-  gap: 0.0, //  0 mm  the 24 mm cell already carries the spacing
-  colonDotDia: 0.0921, //  3.15 mm
-  colonTopY: 0.6652, // 22.75 mm from cell top
-  colonBotY: 0.3348, // 11.45 mm from cell top  (Δ = 11.3 mm)
+  cellW: PITCH * MM, // 24.13 mm  the step of the digits on the board (the package itself is 24.0 wide)
+  pitch: PITCH * MM, // 24.13 mm  cell centre-to-centre (cells abut; the glyph sits inside)
+  gap: 0.0, //  0 mm  the cell already carries the spacing
+  colonDotDia: 2 * HOLE.colon * MM, //  3.15 mm
+  colonTopY: (17.1 + COLON.dv / 2) * MM, // 22.75 mm from cell top
+  colonBotY: (17.1 - COLON.dv / 2) * MM, // 11.45 mm from cell top  (Δ = 11.3 mm)
+  colonLean: COLON.dh / COLON.dv, // the upper lamp stands 1.85 mm to the right of the lower one
 };
 
 // Within-digit 7-seg geometry from the LED part DATASHEET (KYX-1106AS/BS, 1"):
@@ -77,7 +81,7 @@ const ROW_GAP = 0.34; // gap between date row and time row (×H)
 const DP_DIA = 0.0824; // decimal-point dot diameter (×H) = 0.111 × GH
 const DP_OFF_X = 0.0579; // DP centre beyond the glyph's right edge (×H)
 const DP_OFF_Y = 0.0363; // DP centre above the glyph's bottom edge (×H)
-const COLON_W = 0.3509; // 12.0 mm  colon cell — half a digit cell (board layout)
+const COLON_W = (PITCH / 2) * MM; // 12.065 mm  colon cell: half a step (the cover in it is 12.0 wide)
 
 const DEFAULT_TOKENS = {
   led: '#ff3b2e',
@@ -534,7 +538,7 @@ export function createClockFace(canvas, opts = {}) {
         const cxPx = originX + (row.offX + cell.cx) * S;
         // the colon leans with the digits: same italic shear about cell mid-height
         // (GLYPH.slant, top toward +x), so the two dots sit on the digit's slant axis
-        const shear = (cy) => cxPx + (GEO.cellH / 2 - cy) * (GLYPH.slant || 0) * S;
+        const shear = (cy) => cxPx + (GEO.cellH / 2 - cy) * GEO.colonLean * S;
         drawDot(shear(GEO.colonTopY), originY + (row.top + GEO.colonTopY) * S, r, b);
         drawDot(shear(GEO.colonBotY), originY + (row.top + GEO.colonBotY) * S, r, b);
         continue;

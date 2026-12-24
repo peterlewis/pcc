@@ -54,6 +54,7 @@ web/
     │                       # The clock on the page
     ├── emu-driver.js       # wraps the WASM firmware + virtual GPS + input shims
     ├── clockface.js / clockface-svg.js  # the glyphs, and the face that draws the firmware's frames
+    ├── clock-parts.js      # the clock in millimetres, from the drawings in the firmware's cad folder
     ├── default-config.js   # the golden config.txt the app + emulator boot from
     │                       # A clock
     ├── serial.js           # the connection: Web Serial, or pccd's WebSocket
