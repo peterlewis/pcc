@@ -67,6 +67,21 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     return app;
 }
 
+const computer = Date.now.bind(Date);
+let shown = null;
+Date.now = () => shown ?? computer();
+/// The time the app reads: `ms` until the next call, or the computer's own again (null).
+export const setTime = (ms) => { shown = ms; };
+
+/// 120 pulses in a row of a real clock: how far each came from the start of its second, in ticks of 12.5 ns.
+export const TICKS = [
+    -242, -244, -251, -249, -246, -247, -246, -247, -246, -247, -245, -248, -241, -253, -239, -253, -247, -247, -241, -250, -247, -246, -246, -247,
+    -245, -248, -247, -246, -247, -247, -245, -247, -246, -245, -242, -251, -248, -246, -244, -240, -255, -247, -245, -247, -247, -246, -247, -246,
+    -247, -246, -247, -247, -245, -247, -247, -246, -246, -247, -246, -247, -248, -245, -248, -247, -243, -248, -247, -245, -244, -247, -242, -252,
+    -246, -247, -244, -244, -251, -239, -253, -246, -249, -245, -247, -246, -246, -246, -245, -246, -249, -246, -244, -247, -249, -244, -248, -243,
+    -249, -246, -242, -252, -244, -247, -247, -247, -239, -255, -245, -246, -247, -246, -246, -246, -248, -244, -248, -247, -246, -247, -247, -244,
+];
+
 /// What the clock sends in the second `t` (epoch, UTC), with a fix at `lat`, `lon`. `fix: false`: no satellites.
 /// The rest of $PMTXTS as a good clock has it: `ns` the phase, `flags` 7 = valid, pulse, good RTC.
 export function second(t, { lat = 51.4779, lon = -0.0015, fix = true, seq = t % 100000, ns = 0, calerr = -40, sincecal = t % 63, temp = 32, flags = fix ? 7 : 5, sats = 9 } = {}) {

@@ -35,6 +35,8 @@ const DEFAULT_RETENTION = 365 * 86400;
 // for the full retention.
 const RAW_RETENTION = 86400;
 
+import { lockState } from './readings.js?v=2';
+
 export class TelemetryLog extends EventTarget {
   constructor() {
     super();
@@ -170,14 +172,10 @@ export class TelemetryLog extends EventTarget {
       prn: s.prn, cn0: s.cn0 ?? null, el: s.el ?? null, az: s.az ?? null, used: s.used ?? null,
       key: s.key, constId: s.constId, tok: s.tok, talker: s.talker, sysId: s.sysId,
     })) : [];
-    // Only record timing once a real $PMTXTS has actually arrived — realdev initialises the pps
-    // scalars to 0 (not null), so gating on `temp != null` used to persist phantom 0 degC / 0 ppm
-    // rows for the seconds before the stream starts. p.list is populated only by a real PPS edge.
+    // Timing only while the pulses come: the last values stay in S.pps after they stop.
     const p = S.pps;
-    const pps = (p && p.list && p.list.length) ? {
+    const pps = (p && p.list && p.list.length && lockState({ lastEdge: p.lastEdge, now: t }) === 'locked') ? {
       temp: p.temp ?? null, ppm: p.ppm ?? null,
-      phaseUs: p.list[p.list.length - 1].us ?? null,
-      calerr: p.calerr ?? null,
     } : null;
     return { sessionId: this._sid, t, sim: false, sats, fix, pps };
   }

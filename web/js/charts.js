@@ -1,7 +1,7 @@
 // charts.js — flat instrument-grade canvas charts for PCC Web.
 // Discipline: hairline graticules, square markers, mono labels, no gradients, no glow.
 
-import { robustPhaseStats } from './ppsts.js?v=15';
+import { pulses } from './readings.js?v=2';
 
 const TAU = Math.PI * 2;
 
@@ -449,115 +449,93 @@ export function drawContinuity(canvas, tok, hist, spanSec, now, ttffSec, t0, not
 }
 
 // ---------------------------------------------------------------- PPS phase strip
+/// The largest of 1, 2 and 5 times a power of ten that is not above `half`: the mark on a scale of that half height.
+const roundMark = (half) => { const p = 10 ** Math.floor(Math.log10(half)); return [5, 2, 1].map((k) => k * p).find((v) => v <= half); };
+const inLast = (spanSec) => 'IN THE LAST ' + Math.round(spanSec / 60) + ' MIN';
+
+// How far each pulse came from the middle of them all. The scale fits the pulses; an outlier is cut off at its edge.
 export function drawPhase(canvas, tok, list, spanSec, now, holdSince) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
+  const shown = list.filter((p) => now - p.t <= spanSec), P = pulses(shown);
+  if (!P) { archAbsent(ctx, w, h, tok, shown.length ? 'ONE PULSE' : 'NO PULSE ' + inLast(spanSec)); return; }
   const fr = frame(ctx, w, h, tok, { ml: 40 });
-  const vals = list.filter((p) => now - p.t <= spanSec).map((p) => p.us);
-  // Plot jitter about the MEDIAN with a MAD-based σ: real hardware sits ~999 µs off the
-  // boundary (fixed ISR latency — not jitter), and shows occasional single-sample ~−1 ms
-  // capture artifacts (lost ms-tick under an IRQ-masked window). Mean/σ let a handful of
-  // those smear a ~10 ns clock into a ~77 µs band; robust stats keep the band honest and
-  // the artifacts are counted + labelled instead. Sim values are ~zero-mean: near no-op.
-  const { med: mean, sigma: sig, outliers } = vals.length ? robustPhaseStats(vals) : { med: 0, sigma: 30, outliers: 0 };
-  const lim = Math.max(80, sig * 3.4);
-  const Y = (us) => fr.Y((us + lim) / (2 * lim));
-  yTicks(ctx, tok, fr, [-lim * 0.75, 0, lim * 0.75].map((v) => ({ v, f: (v + lim) / (2 * lim) })), (v) => (v > 0 ? '+' : '') + Math.round(v));
+  const lim = P.limit, [scale, unit] = lim < 1 ? [1000, 'ns'] : [1, 'µs'], mark = roundMark(lim * scale);
+  const Y = (us) => fr.Y((us + lim) / (2 * lim)), X = (t) => fr.X(1 - (now - t) / spanSec);
+  yTicks(ctx, tok, fr, [-mark, 0, mark].map((v) => ({ v, f: (v / scale + lim) / (2 * lim) })), (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v));
   ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.fillText('µs', fr.m.l + 4, fr.m.t + 3);
-  // Capture artifacts are clipped to the frame (line 391) — say how many, so the flat robust
-  // band and the spikes read as "clock is fine, N captures glitched", not hidden data.
-  if (outliers) {
-    ctx.textAlign = 'right'; ctx.fillStyle = tok.acq;
-    ctx.fillText(outliers + ' ANOMALOUS EDGE' + (outliers > 1 ? 'S' : '') + ' · CLIPPED', fr.m.l + fr.iw - 4, fr.m.t + 3);
-    ctx.fillStyle = tok.txt3; ctx.textAlign = 'left';
-  }
+  ctx.fillText(unit, fr.m.l + 4, fr.m.t + 3);
   xTimeTicks(ctx, tok, fr, h, spanSec);
   // ±1σ band — soft red, the design's signature timing fill
   ctx.fillStyle = tok.led; ctx.globalAlpha = 0.08;
-  ctx.fillRect(fr.m.l + 1, Y(sig), fr.iw - 2, Y(-sig) - Y(sig));
+  ctx.fillRect(fr.m.l + 1, Y(P.sigma), fr.iw - 2, Y(-P.sigma) - Y(P.sigma));
   ctx.globalAlpha = 1;
   ctx.save(); ctx.beginPath(); ctx.rect(fr.m.l, fr.m.t, fr.iw, fr.ih); ctx.clip();
   ctx.strokeStyle = tok.led; ctx.lineWidth = 1.3; ctx.beginPath();
-  let started = false, lastT = 0; const gaps = [];
-  for (const p of list) {
-    const f = 1 - (now - p.t) / spanSec;
-    if (f < 0) continue;
-    const x = fr.X(f), y = Y(Math.max(-lim, Math.min(lim, p.us - mean)));
-    if (started && p.t - lastT > 4) { ctx.stroke(); ctx.beginPath(); started = false; gaps.push(x); }
-    started ? ctx.lineTo(x, y) : ctx.moveTo(x, y); started = true; lastT = p.t;
+  let last = null; const gaps = [];
+  for (const p of shown) {
+    const x = X(p.t), y = Y(Math.max(-lim, Math.min(lim, p.us - P.mid)));
+    if (last !== null && p.t - last > 4) { gaps.push(x); last = null; }
+    last === null ? ctx.moveTo(x, y) : ctx.lineTo(x, y); last = p.t;
   }
   ctx.stroke();
-  // dropped-edge markers — amber verticals where the PPS stream skipped an edge
+  // where pulses are missing: an amber line at the first one after the gap
   if (gaps.length) {
     ctx.strokeStyle = tok.acq; ctx.globalAlpha = 0.55; ctx.lineWidth = 1; ctx.beginPath();
-    for (const gx of gaps) { ctx.moveTo(gx + 0.5, fr.m.t + 1); ctx.lineTo(gx + 0.5, fr.m.t + fr.ih - 1); }
+    for (const x of gaps) { ctx.moveTo(x + 0.5, fr.m.t + 1); ctx.lineTo(x + 0.5, fr.m.t + fr.ih - 1); }
     ctx.stroke(); ctx.globalAlpha = 1;
   }
   ctx.restore();
-  // holdover shading at right edge
-  if (holdSince && now - holdSince < spanSec) {
-    const x = fr.X(1 - (now - holdSince) / spanSec);
-    ctx.fillStyle = tok.acq; ctx.globalAlpha = 0.08;
-    ctx.fillRect(x, fr.m.t + 1, fr.m.l + fr.iw - x - 1, fr.ih - 2);
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = tok.acq; ctx.font = F9; ctx.textAlign = 'right';
-    ctx.fillText('NO PPS — HOLDOVER', fr.m.l + fr.iw - 6, fr.m.t + 6);
+  ctx.font = F9; ctx.fillStyle = tok.acq; ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+  if (P.odd) ctx.fillText(P.odd + (P.odd > 1 ? ' OUTLIERS' : ' OUTLIER'), fr.m.l + fr.iw - 6, fr.m.t + 6);
+  if (holdSince) {
+    const x = X(holdSince);
+    ctx.globalAlpha = 0.08; ctx.fillRect(x, fr.m.t + 1, fr.m.l + fr.iw - x - 1, fr.ih - 2); ctx.globalAlpha = 1;
+    ctx.fillText('NO PULSE', fr.m.l + fr.iw - 6, fr.m.t + (P.odd ? 18 : 6));
   }
 }
 
-// ---------------------------------------------------------------- ppm staircase + temp
-export function drawStair(canvas, tok, samples, spanSec, now, tempNow, tempHist, liveT) {
+// ---------------------------------------------------------------- the crystal's error, and the die temperature
+// One step for each calibration. A value holds until the next one, so the last one before the frame comes in at its
+// left edge, and the line ends at the last pulse.
+export function drawStair(canvas, tok, samples, spanSec, now, tempHist, lastEdge) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  const fr = frame(ctx, w, h, tok, { ml: 40 });
-  const inWin = samples.filter((p) => now - p.t <= spanSec);
-  // Temp is a CONTINUOUS quantity with its own decimated record (tempHist); the drift samples
-  // land only per calibration. Falling back to the cal samples keeps old callers drawing.
-  const tWin = (tempHist && tempHist.length ? tempHist : samples).filter((p) => now - p.t <= spanSec);
-  if (!inWin.length && !tWin.length) { xTimeTicks(ctx, tok, fr, h, spanSec); return; }
-  const ppms = inWin.length ? inWin.map((p) => p.ppm) : [0];
-  const temps = tWin.length ? tWin.map((p) => p.temp) : [tempNow || 25];
-  const pLo = Math.min(...ppms) - 0.4, pHi = Math.max(...ppms) + 0.4;
-  const tLo = Math.min(...temps) - 0.5, tHi = Math.max(...temps, tempNow) + 0.5;
-  const split = 0.62;
-  const Yp = (v) => fr.m.t + (1 - (v - pLo) / (pHi - pLo)) * fr.ih * split;
-  const Yt = (v) => fr.m.t + fr.ih * (split + 0.06) + (1 - (v - tLo) / (tHi - tLo)) * fr.ih * (0.94 - split - 0.06);
+  const from = now - spanSec, end = Math.min(now, lastEdge || 0);
+  const temps = tempHist.filter((p) => p.t >= from), steps = samples.filter((p) => p.t >= from), before = samples.filter((p) => p.t < from).pop();
+  if (before && end >= from) steps.unshift({ ...before, t: from });
+  if (!steps.length && !temps.length) { archAbsent(ctx, w, h, tok, 'NO PULSE ' + inLast(spanSec)); return; }
+  const fr = frame(ctx, w, h, tok, { ml: 40 }), X = (t) => fr.X(1 - (now - t) / spanSec), at = (f) => fr.m.t + fr.ih * f;
   ctx.strokeStyle = tok.line; ctx.globalAlpha = 0.7;
-  ctx.beginPath(); ctx.moveTo(fr.m.l + 1, fr.m.t + fr.ih * (split + 0.03)); ctx.lineTo(fr.m.l + fr.iw - 1, fr.m.t + fr.ih * (split + 0.03)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(fr.m.l + 1, at(0.65)); ctx.lineTo(fr.m.l + fr.iw - 1, at(0.65)); ctx.stroke();
   ctx.globalAlpha = 1;
-  ctx.save(); ctx.beginPath(); ctx.rect(fr.m.l, fr.m.t, fr.iw, fr.ih); ctx.clip();
-  // staircase — hold semantics: the last calibration value extends to the last LIVE edge (not
-  // blindly to `now`), so a dead stream stops both traces at the same honest moment.
-  if (inWin.length) {
+  /// A part of the frame with its own scale: `values` with `margin` around them, marked at both ends.
+  const pane = (values, margin, top, bottom, digits, unit) => {
+    const lo = Math.min(...values) - margin, hi = Math.max(...values) + margin;
+    ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(hi.toFixed(digits) + unit, fr.m.l - 4, top + 4); ctx.fillText(lo.toFixed(digits) + unit, fr.m.l - 4, bottom - 4);
+    return (v) => bottom - (v - lo) / (hi - lo) * (bottom - top);
+  };
+  if (steps.length) {
+    const Y = pane(steps.map((p) => p.ppm), 0.4, at(0), at(0.62), 1, '');
     ctx.strokeStyle = tok.led; ctx.lineWidth = 1.4; ctx.beginPath();
-    let px = null, py = null;
-    for (const p of inWin) {
-      const x = fr.X(1 - (now - p.t) / spanSec), y = Yp(p.ppm);
-      if (px == null) ctx.moveTo(x, y);
-      else { ctx.lineTo(x, py); ctx.lineTo(x, y); }
-      px = x; py = y;
-    }
-    const holdT = liveT ? Math.min(now, liveT) : now;
-    if (px != null) ctx.lineTo(fr.X(1 - Math.max(0, now - holdT) / spanSec), py);
+    steps.forEach((p, i) => { if (i) ctx.lineTo(X(p.t), Y(steps[i - 1].ppm)); else ctx.moveTo(X(p.t), Y(p.ppm)); ctx.lineTo(X(p.t), Y(p.ppm)); });
+    const last = steps[steps.length - 1];
+    ctx.lineTo(X(Math.max(last.t, end)), Y(last.ppm));
+    ctx.stroke();
+  } else {
+    ctx.font = F10; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('NOT MEASURED YET', fr.m.l + fr.iw / 2, at(0.31));
+  }
+  if (temps.length) {
+    const Y = pane(temps.map((p) => p.temp), 1, at(0.68), at(0.94), 0, '°');
+    ctx.strokeStyle = tok.acq; ctx.lineWidth = 1; ctx.beginPath();
+    temps.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(p.temp)) : ctx.moveTo(X(p.t), Y(p.temp))));
     ctx.stroke();
   }
-  // temp — the continuous record, drawn as measured (no hold needed at 10 s cadence)
-  ctx.strokeStyle = tok.acq; ctx.lineWidth = 1; ctx.beginPath();
-  tWin.forEach((p, i) => {
-    const x = fr.X(1 - (now - p.t) / spanSec), y = Yt(p.temp);
-    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-  });
-  ctx.stroke(); ctx.restore();
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.fillText('ppm', fr.m.l + 4, fr.m.t + 3);
-  ctx.fillStyle = tok.acq;
-  ctx.fillText('die °C', fr.m.l + 4, fr.m.t + fr.ih * (split + 0.06) + 2);
-  ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-  ctx.fillText(pHi.toFixed(1), fr.m.l - 4, Yp(pHi) + 4);
-  ctx.fillText(pLo.toFixed(1), fr.m.l - 4, Yp(pLo) - 4);
-  ctx.fillText(tHi.toFixed(0) + '°', fr.m.l - 4, Yt(tHi) + 3);
-  ctx.fillText(tLo.toFixed(0) + '°', fr.m.l - 4, Yt(tLo) - 3);
+  ctx.font = F9; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.fillStyle = tok.txt3; ctx.fillText('ppm', fr.m.l + 4, fr.m.t + 3);
+  ctx.fillStyle = tok.acq; ctx.fillText('die °C', fr.m.l + 4, at(0.68) + 2);
   xTimeTicks(ctx, tok, fr, h, spanSec);
 }
 
@@ -638,8 +616,8 @@ export function drawAdev(canvas, tok, stab, hint) {
 export function drawPpmTemp(canvas, tok, samples, fit) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
+  if (!samples.length) { archAbsent(ctx, w, h, tok, 'NOT MEASURED YET'); return; }
   const fr = frame(ctx, w, h, tok, { ml: 40 });
-  if (!samples.length) return;
   const temps = samples.map((p) => p.temp), ppms = samples.map((p) => p.ppm);
   const tLo = Math.min(...temps) - 1, tHi = Math.max(...temps) + 1;
   const pLo = Math.min(...ppms) - 0.5, pHi = Math.max(...ppms) + 0.5;
@@ -655,7 +633,7 @@ export function drawPpmTemp(canvas, tok, samples, fit) {
   ctx.fillText('ppm vs die °C', fr.m.l + 4, fr.m.t + 3);
   for (const p of samples) { ctx.fillStyle = tok.gps; ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.arc(X(p.temp), Y(p.ppm), 2.4, 0, TAU); ctx.fill(); }
   ctx.globalAlpha = 1;
-  if (fit) {
+  if (fit.ready) {
     ctx.strokeStyle = tok.acq; ctx.lineWidth = 1.6; ctx.beginPath();
     for (let i = 0; i <= 60; i++) {
       const t = tLo + (tHi - tLo) * i / 60, x = t - 25;

@@ -15,7 +15,8 @@
 // drag) feeds only the new lines. Hours are fetched once and cached; a newer seek supersedes an older
 // one mid-feed.
 
-import { createRealDevice } from './realdev.js?v=127';
+import { createRealDevice } from './realdev.js?v=128';
+import { noPulses } from './ppsts.js?v=16';
 
 export const WINDOW_S = 2700;      // 45 min before the playhead
 const HOUR = 3600;
@@ -70,8 +71,7 @@ function makeFrame(obs) {
     sats: [], obs: { ...obs }, obsUserSet: false,
     gtrails: new Map(), trails: new Map(), cn0Hist: new Map(), posHist: [], dopHist: [], fixHist: [],
     bins: new Set(), passes: 0, peakEl: 0, obsCount: 0,
-    pps: { list: [], samples: [], tempHist: [], tempT: 0, dropped: 0, flags: 0, temp: 0, ppm: 0, seq: 0,
-      calerr: 0, sincecal: 0, lastEdge: 0, phaseRef: null, msFolds: 0 },
+    pps: noPulses(),
     tc: null, star: null, stab: null, bright: null,
     fixAgeT: 0, lastRxT: 0, deviceTimeMs: 0, deviceTimeAtHost: 0, t0: 0,
   };

@@ -4,16 +4,9 @@
 // reduction → emu_adev_line ($PMADEV, byte-faithful) → pmext.parsePMADEV → the ladder drawAdev plots.
 // Run: node adev_chart_check.mjs   (from phase1/)
 import factory from '../clock-fw.mjs';
-import { copyFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL, fileURLToPath } from 'node:url';
-const here = fileURLToPath(new URL('.', import.meta.url));
-const tmp = mkdtempSync(join(tmpdir(), 'adevc-'));
-const shadow = async (rel, name) => { copyFileSync(join(here, rel), join(tmp, name)); return import(pathToFileURL(join(tmp, name)).href); };
-const SIM = await shadow('../../js/sim.js', 'sim.mjs');
-const PT = await shadow('../../js/ppsts.js', 'ppsts.mjs');
-const PM = await shadow('../../js/pmext.mjs', 'pmext.mjs');
+import * as SIM from '../../js/sim.js';
+import * as PT from '../../js/ppsts.js';
+import * as PM from '../../js/pmext.mjs';
 
 const M = await factory();
 const w = (n, r = 'void', a = []) => M.cwrap(n, r, a);

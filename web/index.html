@@ -1374,11 +1374,11 @@
               <div class="rack__cell" data-state="{{tRackSt}}">
                 <div class="rack__k">Osc drift</div>
                 <div class="rack__v">{{tDrift}}<span class="rack__u">ppm</span></div>
-                <div class="rack__s">FREE-RUNNING CRYSTAL</div>
+                <div class="rack__s">32 kHz CRYSTAL</div>
               </div>
               <div class="rack__cell" data-state="{{tRackSt}}">
                 <div class="rack__k">Holdover</div>
-                <div class="rack__v">{{tHold}}<span class="rack__u">s</span></div>
+                <div class="rack__v">{{tHold}}<span class="rack__u">{{tHoldU}}</span></div>
                 <div class="rack__s">{{tHoldSub}}</div>
               </div>
               <div class="rack__cell" data-state="{{tRackSt}}">
@@ -1396,7 +1396,7 @@
               <section class="mod mod--col">
                 <div class="panelhead">
                   <span class="lbl">PHASE AT PPS EDGE</span>
-                  <span class="lbl lbl--nano">MEDIAN-CENTRED · ROBUST ±1σ BAND</span>
+                  <span class="lbl lbl--nano">FROM THEIR MEDIAN · BAND = ±1σ</span>
                 </div>
                 <div style="padding:12px;flex:1">
                   <canvas ref="{{refPhase}}" style="width:100%;height:240px;display:block"></canvas>
@@ -1824,7 +1824,7 @@
                   <div style="background:var(--panel);padding:8px 11px"><div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)">FIX</div><div style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);margin-top:3px">{{rvFix}}</div></div>
                   <div style="background:var(--panel);padding:8px 11px"><div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)">SATS</div><div style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);margin-top:3px">{{rvSats}}</div></div>
                   <div style="background:var(--panel);padding:8px 11px"><div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)">TEMPERATURE</div><div style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);margin-top:3px">{{rvTemp}}</div></div>
-                  <div style="background:var(--panel);padding:8px 11px"><div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)">CLOCK SKEW</div><div style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);margin-top:3px">{{rvSkew}}</div></div>
+                  <div style="background:var(--panel);padding:8px 11px"><div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.12em;color:var(--txt3)">PULSE PHASE</div><div style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt);margin-top:3px">{{rvSkew}}</div></div>
                 </div>
                 <sc-if value="{{rvNoData}}" hint-placeholder-val="{{false}}">
                   <span style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.04em;color:var(--txt3);line-height:1.6">No record yet. Connect the clock.</span>
@@ -1918,6 +1918,6 @@
   </div>
 </div>
 </div>
-<script type="module" src="js/app-controller.js?v=308"></script>
+<script type="module" src="js/app-controller.js?v=309"></script>
 </body>
 </html>

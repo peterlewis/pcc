@@ -15,7 +15,7 @@
 import { Clock, BridgeClock } from './serial.js?v=27';
 import { ClockSession } from './clock-session.js?v=1';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=4';
-import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms } from './ppsts.js?v=15';
+import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=16';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
 // subSatellitePoint reconstructs a sat's ground point from observer-relative
 // az/el (all GSV gives us) — the exact inverse of the sim's forward azel(). The
@@ -118,14 +118,7 @@ export function createRealDevice(session, opts = {}) {
         if (Array.isArray(S.posHist)) S.posHist.length = 0;
         if (Array.isArray(S.dopHist)) S.dopHist.length = 0;
         if (Array.isArray(S.fixHist)) S.fixHist.length = 0;
-        if (S.pps && Array.isArray(S.pps.list)) S.pps.list.length = 0;   // TIMING KPIs go honest (no stale stream)
-        // Clear the oscillator samples too: they feed the drift-vs-temp scatter and the OSC DRIFT
-        // staircase, so a vanished device's curve would otherwise linger and contaminate a later sim
-        // fit. The TIMING room now ALSO gates its render on appMode (rvTiming/renderChart), so Standby
-        // is honest even if a buffer somehow survives — but clearing on every leave is still the rule.
-        if (S.pps && Array.isArray(S.pps.samples)) S.pps.samples.length = 0;
-        if (S.pps && Array.isArray(S.pps.tempHist)) S.pps.tempHist.length = 0;   // continuous temp trace leaves with the device
-        ppsLastCalerr = null;
+        S.pps = noPulses(); lastCal = null;   // nor of its pulses
         S.star = null;   // $PMSTAR transit list — real-device data, leaves with the device
         S.stab = null;   // $PMADEV/$PMHDEV stability ladders — likewise
         S.bright = null; // $PMBRIT auto-dimmer operating point — likewise
@@ -185,14 +178,9 @@ export function createRealDevice(session, opts = {}) {
         S.fix.sats = !S.fix.valid ? 0 : Math.max(ggaUsed, u ? u.used.size : 0);
     }
 
-    // ---- $PMTXTS PPS-timing → S.pps (the sim's exact shape) ----------------
-    // The firmware emits one $PMTXTS per PPS edge when `pps = on`. We translate
-    // each record into the same S.pps fields the sim produces so the Timing room
-    // (phase chart, drift staircase, ppm-vs-temp fit, KPI tiles) comes alive on
-    // real hardware with zero room-side changes. Seq gaps → dropped count; a new
-    // calerr value → one drift/temp sample (mirrors the sim's per-cal-window push).
+    // ---- $PMTXTS → S.pps: the clock sends one for each pulse of the receiver (`pps = on`), and none without a pulse.
     let ppsLastSeq = null;
-    let ppsLastCalerr = null;
+    let lastCal = null;                  // when the clock last calibrated its 32 kHz crystal (its own seconds)
 
     function ingestPMTXTS(text) {
         const r = parsePMTXTS(text);
@@ -209,6 +197,28 @@ export function createRealDevice(session, opts = {}) {
             if (d > 1 && d < 256) P.dropped += d - 1;
         }
         ppsLastSeq = r.seq;
+        P.seq = r.seq;
+        P.temp = r.temp;
+        // The die temperature comes every second: keep one of ten.
+        if (!P.tempT || ts - P.tempT >= 10) {
+            P.tempHist.push({ t: ts, temp: r.temp });
+            if (P.tempHist.length > 360) P.tempHist.shift();
+            P.tempT = ts;
+        }
+
+        // The error of the 32 kHz crystal: one value for each calibration, also when it is the same as before. The
+        // clock sends the last one's result with its age. After a start the result is 0 until the first is done.
+        const calibrated = r.epoch - r.sincecal;
+        if (lastCal === null ? r.calerr !== 0 : calibrated > lastCal) {
+            P.ppm = r.ppm;
+            P.samples.push({ t: ts, temp: r.temp, ppm: r.ppm });
+            if (P.samples.length > 1500) P.samples.shift();   // a day of them
+        }
+        lastCal = calibrated;
+
+        // The receiver can send pulses before it knows the time. The clock does not set itself by those.
+        if (!r.valid) return true;
+        P.lastEdge = ts;
 
         // phase jitter series (µs), centred about the second boundary like the sim's `us` — then
         // fold the 1 ms ms-attribution race (subms vs SysTick cascade, see foldPhase1ms) so the
@@ -220,31 +230,6 @@ export function createRealDevice(session, opts = {}) {
         P.phaseRef = us;
         P.list.push({ t: ts, us });
         if (P.list.length > 1800) P.list.shift();
-
-        // one drift/temp sample per successful RTC calibration (calerr changes)
-        if (ppsLastCalerr === null || r.calerr !== ppsLastCalerr) {
-            P.samples.push({ t: ts, temp: r.temp, ppm: r.ppm });
-            if (P.samples.length > 200) P.samples.shift();
-            ppsLastCalerr = r.calerr;
-        }
-
-        // Continuous die-temp record (10 s decimation). $PMTXTS carries temp EVERY second, but
-        // drift samples land only per calibration — without this the amber temp trace froze the
-        // moment calibration went quiet while the ppm staircase (hold semantics) marched on.
-        if (!P.tempT || ts - P.tempT >= 10) {
-            if (!Array.isArray(P.tempHist)) P.tempHist = [];
-            P.tempHist.push({ t: ts, temp: r.temp });
-            if (P.tempHist.length > 360) P.tempHist.shift();
-            P.tempT = ts;
-        }
-
-        P.seq = r.seq;
-        P.calerr = r.calerr;
-        P.ppm = r.ppm;
-        P.sincecal = r.sincecal;
-        P.temp = r.temp;
-        P.flags = (r.valid ? 0x1 : 0) | (r.hadPps ? 0x2 : 0) | (r.rtcGood ? 0x4 : 0);
-        if (r.hadPps) P.lastEdge = ts;
         return true;
     }
 
@@ -455,20 +440,10 @@ export function createRealDevice(session, opts = {}) {
         obsSeeded = false;
         S.deviceTimeMs = 0;             // no device time until an RMC lands
 
-        // Fresh timing state: the sim leaves S.pps populated with convincing
-        // fake scalars (31.2 °C, SEQ 4211, a ppm). Clear the history AND those
-        // scalars so nothing stale shows before real $PMTXTS lands (the Timing
-        // KPIs also dash until S.pps.list fills — see rvTiming).
-        S.pps.list = [];
-        S.pps.samples = [];
-        S.pps.tempHist = []; S.pps.tempT = 0;
-        S.pps.dropped = 0;
-        S.pps.flags = 0;
-        S.pps.temp = 0; S.pps.ppm = 0; S.pps.seq = 0;
-        S.pps.calerr = 0; S.pps.sincecal = 0; S.pps.lastEdge = 0;
-        S.pps.phaseRef = null; S.pps.msFolds = 0;   // fresh fold state per device session
+        // Nothing of the simulator's pulses, nor of another clock's.
+        S.pps = noPulses();
         ppsLastSeq = null;
-        ppsLastCalerr = null;
+        lastCal = null;
         S.tc = null;   // learned model belongs to ONE device — never show a previous clock's
         S.star = null; // same rule for the transit list and stability ladders: they arrive
         S.stab = null; // fresh from THIS device or not at all

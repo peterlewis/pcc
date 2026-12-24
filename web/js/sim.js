@@ -1,6 +1,8 @@
 // sim.js — simulated GNSS/PPS session engine for the PCC Web design prototype.
 // Business logic only: orbits, astronomy, NMEA, $PMTXTS, session state. No DOM.
 // Numbers are plausible-realistic; sources of truth for formats: EMULATOR_SPEC.md, PPS_TIMESTAMP.md.
+import { noPulses } from './ppsts.js?v=16';
+import { driftFit } from './readings.js?v=2';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 
@@ -199,49 +201,6 @@ export const nmea = {
   },
 };
 
-// ---------------------------------------------------------------- quadratic fit (temp comp), centred at 25 °C
-export function fitQuad(samples) {
-  if (samples.length < 8) return null;
-  let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, b0 = 0, b1 = 0, b2 = 0;
-  let tMin = 999, tMax = -999;
-  for (const p of samples) {
-    const x = p.temp - 25, y = p.ppm;
-    tMin = Math.min(tMin, p.temp); tMax = Math.max(tMax, p.temp);
-    s0 += 1; s1 += x; s2 += x * x; s3 += x * x * x; s4 += x * x * x * x;
-    b0 += y; b1 += x * y; b2 += x * x * y;
-  }
-  const spread = tMax - tMin;
-  let k0, k1, k2;
-  if (spread < 15) {
-    const den = s0 * s2 - s1 * s1;
-    k1 = (s0 * b1 - s1 * b0) / den; k0 = (b0 - k1 * s1) / s0; k2 = 0;
-  } else {
-    const M = [[s0, s1, s2, b0], [s1, s2, s3, b1], [s2, s3, s4, b2]];
-    for (let c = 0; c < 3; c++) {
-      let piv = c;
-      for (let r = c + 1; r < 3; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
-      [M[c], M[piv]] = [M[piv], M[c]];
-      for (let r = 0; r < 3; r++) {
-        if (r === c) continue;
-        const f = M[r][c] / M[c][c];
-        for (let k = c; k < 4; k++) M[r][k] -= f * M[c][k];
-      }
-    }
-    k0 = M[0][3] / M[0][0]; k1 = M[1][3] / M[1][1]; k2 = M[2][3] / M[2][2];
-  }
-  let rss = 0;
-  for (const p of samples) {
-    const x = p.temp - 25, e = p.ppm - (k0 + k1 * x + k2 * x * x);
-    rss += e * e;
-  }
-  return {
-    k0, k1, k2, spread, n: samples.length, tMin, tMax,
-    rms: Math.sqrt(rss / samples.length),
-    ready: samples.length >= 30 && spread >= 8,
-    lineOnly: spread < 15,
-  };
-}
-
 // ---------------------------------------------------------------- session
 const LSE_HZ = 32768, CAL_PERIOD = 63, LOAD = 79999;
 const TRUE_K = { k0: 0.124, k1: -0.31, k2: -0.034 };
@@ -259,7 +218,7 @@ export function createSession(opts = {}) {
     obs, sats: [], t0, scenario: 'locked', connected: false,
     fix: { valid: false, lat: obs.lat, lon: obs.lon, alt: obs.alt, hdop: 1.0, pdop: 1.7, vdop: 1.4, sats: 0, type: 0 },
     posHist: [], dopHist: [], fixHist: [], cn0Hist: new Map(), trails: new Map(), gtrails: new Map(),
-    pps: { list: [], samples: [], tempHist: [], seq: 4211, dropped: 0, calerr: 0, ppm: 0, sincecal: 0, temp: 31.2, lastEdge: 0, flags: 7 },
+    pps: noPulses(),
     nmeaLog: [], nmeaRate: 0, ttff: 26.8, passes: 0, obsCount: 0, peakEl: 0,
     bins: new Set(), stats: {},
     weather: { temp: 18.6, app: 17.4, rh: 64, mslp: 1013.4, wind: 4.2, gust: 7.1, dir: 238, precip: 0.0, cloud: 83, code: 'OVERCAST', offline: false, asOf: 0 },
@@ -288,6 +247,7 @@ export function createSession(opts = {}) {
     return out;
   }
 
+  let calerr = 0;                        // the last calibration's result, as the clock sends it
   function ppsSample(tAbs, light) {
     const P = S.pps;
     // temperature: warm-up ramp + room drift
@@ -299,18 +259,15 @@ export function createSession(opts = {}) {
     if (locked || (acquiring && rng() < 0.35)) {
       P.seq += 1;
       if (rng() < 0.002) { P.seq += 1; P.dropped += 1; }
-      P.sincecal = (tAbs - t0) % CAL_PERIOD;
       if (Math.floor((tAbs - t0) / CAL_PERIOD) !== Math.floor((tAbs - 1 - t0) / CAL_PERIOD)) {
-        const counts = Math.round(truePpm(P.temp) * LSE_HZ * CAL_PERIOD / 1e6 + gauss() * 0.35);
-        P.calerr = counts;
-        P.ppm = counts * 1e6 / (LSE_HZ * CAL_PERIOD);
+        calerr = Math.round(truePpm(P.temp) * LSE_HZ * CAL_PERIOD / 1e6 + gauss() * 0.35);
+        P.ppm = calerr * 1e6 / (LSE_HZ * CAL_PERIOD);
         P.samples.push({ t: tAbs, temp: P.temp, ppm: P.ppm });
         if (P.samples.length > 200) P.samples.shift();
       }
       let phaseUs = gauss() * 26 + 8 * Math.sin(dt / 210);
       if (rng() < 0.02) phaseUs += (rng() < 0.5 ? -1 : 1) * (70 + rng() * 40);
       P.lastEdge = tAbs;
-      P.flags = 7;
       const phaseMs = phaseUs / 1000;
       const raw = phaseMs < 0 ? 1000 + phaseMs : phaseMs;
       const subms = Math.floor(raw) % 1000;
@@ -326,11 +283,8 @@ export function createSession(opts = {}) {
         P.tempT = tAbs;
       }
       if (!light) {
-        return { seq: P.seq, epoch: tAbs, subms, systick, load: LOAD, calerr: P.calerr, sincecal: Math.floor(P.sincecal), temp: Math.round(P.temp), flags: P.flags };
+        return { seq: P.seq, epoch: tAbs, subms, systick, load: LOAD, calerr, sincecal: (tAbs - t0) % CAL_PERIOD, temp: Math.round(P.temp), flags: 7 };
       }
-    } else {
-      P.flags = 5; // data_valid + rtc_good, no pps — holdover
-      P.sincecal = tAbs - (P.lastEdge || t0);
     }
     return null;
   }
@@ -499,9 +453,7 @@ export function createSession(opts = {}) {
       if (Array.isArray(S.posHist)) S.posHist.length = 0;
       if (Array.isArray(S.dopHist)) S.dopHist.length = 0;
       if (Array.isArray(S.fixHist)) S.fixHist.length = 0;
-      if (S.pps && Array.isArray(S.pps.list)) S.pps.list.length = 0;   // → TIMING KPIs go honest (no stale stream)
-      if (S.pps && Array.isArray(S.pps.samples)) S.pps.samples.length = 0;  // drift-vs-temp scatter reads this ungated
-      if (S.pps && Array.isArray(S.pps.tempHist)) S.pps.tempHist.length = 0;
+      S.pps = noPulses(); calerr = 0;
       S.fixAgeT = 0;      // don't leave this sim's fix timestamp for a later Connected session to inherit
       prerolled = false;  // let the NEXT connect() re-preroll — else a restarted sim shows empty charts
     },
@@ -510,7 +462,6 @@ export function createSession(opts = {}) {
       setTimeout(() => { S.rebooting = false; }, 2600);
     },
     log,
-    fit() { return fitQuad(S.pps.samples); },
     // ---- exports ----
     toCSV() {
       const rows = ['t_iso,lat,lon,alt_m,east_m,north_m,hdop,pdop,vdop,sats,fix'];
@@ -536,7 +487,7 @@ export function createSession(opts = {}) {
       return JSON.stringify({
         session: { started: new Date(t0 * 1000).toISOString(), observer: obs, grid: maidenhead(obs.lat, obs.lon) },
         stats: { passes: S.passes, observations: S.obsCount, peakEl: +S.peakEl.toFixed(1), fixes: S.posHist.length },
-        pps: { samples: S.pps.samples.length, jitterSeries: S.pps.list.length, fit: fitQuad(S.pps.samples) },
+        pps: { samples: S.pps.samples.length, jitterSeries: S.pps.list.length, fit: driftFit(S.pps.samples) },
         satellites: S.sats.filter((s) => s.visible).map((s) => ({ id: s.key, az: round1(s.az), el: round1(s.el), cn0: round1(s.cn0), used: s.used })),
       }, null, 2);
     },

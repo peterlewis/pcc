@@ -5,16 +5,16 @@
 import { DcLite } from './dc-lite.js?v=93';
 import * as ASTRO from './astro-fw.js?v=90';
 import * as DS from './datasources.js?v=90';
-import { TelemetryLog } from './telemetrylog.js?v=7';
+import { TelemetryLog } from './telemetrylog.js?v=8';
 import { prepReview, drawReview, tAtX } from './review.js?v=3';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=7';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=8';
 import { subSatellitePoint } from './satpass.js?v=3';
 import { parsePMSTAR, parsePMADEV } from './pmext.mjs?v=2';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=11';
 import { plainText, readSettings, running, setLines } from './clock-settings.js?v=2';
 import { SPECIAL, commandsForPatch, nextScroll, textLine, tolerances } from './clock-commands.js?v=2';
 import { ownZone, zoneAt } from './zones.js?v=1';
-import { fixKind, fixName, num } from './readings.js?v=1';
+import { driftFit, fixKind, fixName, lasted, lockState, num, pulses, tiny } from './readings.js?v=2';
 import { SettingsEditor, valueText } from './settings-editor.js?v=3';
 import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './prefilter.mjs?v=2';
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
@@ -134,7 +134,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=103'), import('./charts.js?v=112'), import('./realdev.js?v=127'), import('./emu-driver.js?v=48'), import('./ppsts.js?v=15'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=91'), import('./clockface-svg.js?v=114'), import('./sim.js?v=104'), import('./charts.js?v=113'), import('./realdev.js?v=128'), import('./emu-driver.js?v=48'), import('./ppsts.js?v=16'), import('./settings-bin.js?v=6')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession({ preroll: 1560 });
@@ -1918,9 +1918,9 @@ class Component extends DcLite {
     // REVIEW is the one legitimate "data with no live state": the stream replay rebuilds S.pps from the
     // recording for the scrubber, so it must NOT be blanked (appMode is 'standby' throughout playback).
     const sby = this.appMode() === 'standby' && !this._reviewing;
-    if (name === 'phase') return CH.drawPhase(el, T, sby ? [] : S.pps.list, 1800, nowS, sby ? 0 : ((S.pps.flags & 2) ? 0 : (S.pps.lastEdge || 0)));
-    if (name === 'stair') return CH.drawStair(el, T, sby ? [] : S.pps.samples, 1800, nowS, sby ? 0 : S.pps.temp, sby ? [] : (S.pps.tempHist || []), sby ? 0 : S.pps.lastEdge);
-    if (name === 'ppmtemp') return CH.drawPpmTemp(el, T, sby ? [] : S.pps.samples, sby ? null : (this._timing && this._timing.fit));
+    if (name === 'phase') return CH.drawPhase(el, T, sby ? [] : S.pps.list, 1800, nowS, lockState({ lastEdge: S.pps.lastEdge, now: nowS }) === 'holdover' ? S.pps.lastEdge : 0);
+    if (name === 'stair') return CH.drawStair(el, T, sby ? [] : S.pps.samples, 1800, nowS, sby ? [] : S.pps.tempHist, S.pps.lastEdge);
+    if (name === 'ppmtemp') return CH.drawPpmTemp(el, T, sby ? [] : S.pps.samples, sby || !this._timing ? driftFit([]) : this._timing.fit);
     if (name === 'adev') return CH.drawAdev(el, T, this.adevData(), this.adevHint());
     if (name === 'archOffset') return CH.drawArchiveOffset(el, T, this._arch && this._arch.src === 'pccd' ? this._arch.t : null);
     if (name === 'archAux') return CH.drawArchiveAux(el, T, this._arch && this._arch.t);
@@ -2297,27 +2297,21 @@ class Component extends DcLite {
     return { pts, me, mn, sigE: Math.sqrt(ve), sigN: Math.sqrt(vn), cep: rads[Math.floor(rads.length / 2)] || 0, drms: 2 * Math.sqrt(ve + vn), n: pts.length };
   }
 
+  // Where the clock stands with its pulses, and what those of the last quarter of an hour did. The values that come
+  // with a pulse (temperature, drift) are as old as the last one.
   timingStats() {
-    const S = this.session && this.session.S;
-    if (!S) return { rms: 0, p2p: 0, anom: 0, ppm: 0, hold: 0, temp: 0, seq: 0, drop: 0, locked: true, fit: null };
-    // .t is in whole seconds (sim tick floors ms→s; realdev matches). Last 900 s.
-    const nowS = Math.floor(this.viewNowMs() / 1000);
-    const win = S.pps.list.filter((p) => nowS - p.t <= 900).map((p) => p.us);
-    // Jitter is deviation about the CENTRE, robustly. The absolute offset (fixed ISR latency,
-    // the ~1 ms sub-second DC term) isn't jitter, and neither are the occasional single-sample
-    // ~−1 ms capture artifacts (lost ms-tick under an IRQ-masked window) — a real Mk IV holds
-    // ~10 ns RMS, and a handful of artifacts in a mean/σ smear that into tens of µs. Median/MAD
-    // (robustPhaseStats) reports the clock's real jitter; artifacts are counted as `anom` and
-    // peak-to-peak is taken over the inliers only.
-    const R = win.length && this.PT ? this.PT.robustPhaseStats(win) : { med: 0, sigma: 0, thr: 50, outliers: 0 };
-    let mn = Infinity, mx = -Infinity;
-    for (const v of win) { if (Math.abs(v - R.med) > R.thr) continue; if (v < mn) mn = v; if (v > mx) mx = v; }
+    const P = this.session && this.session.S.pps, now = Math.floor(this.viewNowMs() / 1000);
+    if (!P) return null;
+    const recent = now - P.lastEdge <= 900;
     return {
-      rms: R.sigma, p2p: mx > mn ? mx - mn : 0, anom: R.outliers, ppm: S.pps.ppm,
-      hold: (S.pps.flags & 2) ? 0 : Math.floor(S.pps.sincecal),
-      temp: S.pps.temp, seq: S.pps.seq, drop: S.pps.dropped,
-      locked: !!(S.pps.flags & 2), fit: this.session.fit(),
+      lock: lockState({ lastEdge: P.lastEdge, now }), age: now - P.lastEdge, pulses: pulses(P.list.filter((p) => now - p.t <= 900)),
+      ppm: recent ? P.ppm : null, temp: recent ? P.temp : null, seq: P.seq, drop: P.dropped, fit: driftFit(P.samples),
     };
+  }
+  // pccd uses no pulse while this computer's time is more than half a second from the clock's: how far, or ''.
+  computerOut() {
+    const s = this.state.bridgeInfo && this.state.bridgeInfo.far_offset_s;
+    return Number.isFinite(s) && s !== null ? lasted(Math.abs(s)).join(' ') : '';
   }
 
   sendCmd() {
@@ -3486,7 +3480,7 @@ class Component extends DcLite {
       cPort: this.portName(S),
       cDevice: conn ? (S.real ? 'Precision Clock Mk IV · STM32 CDC' : 'Emulated Mk IV · no hardware') : '—',
       cSession: S ? this.fmtDur(this.viewNowMs() / 1000 - S.t0) : '—',
-      cFix: S && S.fix.valid ? fixKind(S.fix) + (S.fix.hdop == null ? '' : ' · HDOP ' + S.fix.hdop.toFixed(2)) : (conn ? (S.scenario === 'nofix' ? 'NO FIX' : 'ACQUIRING') : '—'),
+      cFix: S && S.fix.valid ? fixKind(S.fix) + (S.fix.hdop == null ? '' : ' · HDOP ' + S.fix.hdop.toFixed(2)) : (conn ? (S.scenario === 'acquiring' ? 'ACQUIRING' : 'NO FIX') : '—'),
       cSats: S && conn ? S.fix.sats + ' / ' + S.sats.filter((x) => x.visible).length : '—',
       cAge: S && S.fix.valid && S.fixAgeT ? ((this.viewNowMs() - S.fixAgeT) / 1000).toFixed(1) + ' s' : '—',
       // ---- THE RACK (Law 1) for DEVICE. What am I connected to, and is it healthy — stated before
@@ -3524,8 +3518,8 @@ class Component extends DcLite {
             : !chrom ? 'UNAVAILABLE — NOT CHROMIUM'
             : !ctxOk ? 'UNAVAILABLE — NEEDS HTTPS OR LOCALHOST'
             : 'AVAILABLE',
-          trBrSt: bridge ? (via === 'bridge' ? 'live' : 'ready') : 'warn',
-          trBrV: bridge ? (via === 'bridge' ? 'CONNECTED' : 'RUNNING — READY') : 'NOT RUNNING',
+          trBrSt: !bridge || this.computerOut() ? 'warn' : via === 'bridge' ? 'live' : 'ready',
+          trBrV: bridge ? (via === 'bridge' ? 'CONNECTED' : 'RUNNING — READY') + (this.computerOut() ? ' · COMPUTER ' + this.computerOut() + ' OUT' : '') : 'NOT RUNNING',
           // The clock's USB drive as pccd sees it: mounted = config.txt reads itself over the bridge.
           trDrSt: bridge ? ((st.bridgeInfo.drive || st.bridgeInfo.drive_error) ? 'ready' : ('drive' in st.bridgeInfo ? 'warn' : 'absent')) : 'absent',   // drive_error: mounted, the app reads it (macOS)
           trDrV: bridge ? (st.bridgeInfo.drive ? 'MOUNTED · ' + st.bridgeInfo.drive : ('drive' in st.bridgeInfo ? (st.bridgeInfo.drive_error ? 'MOUNTED · READ BY THE APP' : 'NOT MOUNTED') : 'NEEDS pccd 0.8+')) : '—',   // the path as it is: case matters on Linux
@@ -3770,69 +3764,39 @@ class Component extends DcLite {
   }
 
   rvTiming() {
-    const T = this._timing || {};
     const S = this.session && this.session.S;
-    // STANDBY has no clock and no simulation, so it has no PPS, no die, and nothing "GPS disciplined".
-    // Gate on the app MODE — not merely on "does S.pps hold data": a leftover buffer (a stale-dropped
-    // device, a stopped sim) would otherwise render as live telemetry in the one state whose whole
-    // invariant is that it shows none. driveEmu doesn't recompute _timing in standby either, so T is
-    // stale there too — dashing on mode covers both the buffer and the derived scalars.
-    const standby = this.appMode() === 'standby' && !this._reviewing;   // REVIEW rebuilds S.pps for the scrubber — don't dash it
-    const fit = standby ? null : T.fit;
-    // $PMTXTS is implemented in DRAFT firmware PRs (gated by `pps = on`) — not yet
-    // merged upstream. The banner reflects where the stream is coming from right now.
-    const streaming = !standby && !!(S && S.pps && S.pps.list && S.pps.list.length);
-    const noPps = !!(S && S.real && !streaming); // real hardware, no PPS stream yet → dash the timing KPIs
-    const noData = !streaming;                   // NO live PPS at all (standby, or real-without-stream) → nothing honest to show
-    // msFolds: samples where the firmware's subms raced its SysTick cascade and reported the same
-    // phase 1 ms off (folded in realdev.js). Shown so the heal is visible, not silent.
-    const folds = S && S.real && S.pps && S.pps.msFolds ? ' · MS-RACE FOLDED ×' + S.pps.msFolds : '';
-    const banner = S && S.real
-      ? (streaming ? '$PMTXTS · LIVE · EXTENDED FIRMWARE' + folds : '$PMTXTS · NOT STREAMING — NEEDS THE EXTENDED FIRMWARE, WITH pps ON')
-      : (S && S.connected ? '$PMTXTS · SIMULATED STREAM' : '$PMTXTS · FROM THE EXTENDED FIRMWARE');
+    // Standby has no clock and no simulation: dashes, whatever S.pps still holds. REVIEW shows the recording's.
+    const off = !S || (this.appMode() === 'standby' && !this._reviewing);
+    const T = (!off && this._timing) || { lock: 'none', pulses: null, ppm: null, temp: null, seq: null, drop: 0, fit: driftFit([]) };
+    const none = T.lock === 'none', locked = T.lock === 'locked', age = lasted(T.age).join(' '), fit = T.fit;
+    const device = !off && (S.real || this._reviewing), out = S && S.real && !this._reviewing ? this.computerOut() : '';
+    const early = device && S.realConnectedAt && Date.now() - S.realConnectedAt < 10000;     // the app has just asked for the pulses
+    const [jitter, jitterU] = tiny(T.pulses && T.pulses.sigma), [span, spanU] = tiny(T.pulses && T.pulses.span);
+    // msFolds: how often the clock named the wrong millisecond (foldPhase1ms). Shown, so the repair is not silent.
+    const folds = S && S.pps.msFolds ? ' · MS-RACE FOLDED ×' + S.pps.msFolds : '';
     return {
-      ppsBanner: banner,
-      ppsBannerC: (S && S.real && streaming) ? 'var(--lock)' : 'var(--acq)',
-      // Real device with no $PMTXTS yet (stock FW, or before `pps = on`): the KPIs
-      // have no honest value — dash them rather than show stale sim scalars or 0s.
-      // In sim mode `streaming` is true (sim fills pps.list), so tiles show as before.
-      // Robust jitter on real hardware is ns-scale — show ns below 1 µs instead of "0.0 µs".
-      ...((() => {
-        const f = (v, dp) => v > 0 && v < 1 ? [String(Math.max(1, Math.round(v * 1000))), 'ns'] : [v.toFixed(dp), 'µs'];
-        const [jv, ju] = f(T.rms || 0, 1), [pv, pu] = f(T.p2p || 0, 0);
-        return noData ? { tJitter: '—', tJitterU: 'µs', tP2p: '—', tP2pU: 'µs' }
-                      : { tJitter: jv, tJitterU: ju, tP2p: pv, tP2pU: pu };
-      })()),
-      tDrift: noData ? '—' : (T.ppm || 0).toFixed(2), tHold: noData ? '—' : (T.locked ? '0' : String(T.hold || 0)),
-      tHoldSub: noData ? 'NO PPS' : (T.locked ? 'GPS DISCIPLINED' : 'FREE-RUNNING · LSE'),
-      tTemp: noData ? '—' : (T.temp || 0).toFixed(1), tSeq: noData ? '—' : String(T.seq || 0), tDrop: noData ? '—' : String(T.drop || 0),
-      // Rack state for TIMING. noData is the honest absent case — the room's six cells all show an
-      // em-dash and cell 6 carries the reason, rather than the charts implying a stream that isn't
-      // there. The colon only pulses when a PPS edge is actually arriving.
-      tRackSt: noData ? 'absent' : 'live',
-      tRackProv: noData ? 'NO $PMTXTS · pps=off' : this.withAge('DROPPED ' + String(T.drop || 0)),
-      fitK0: fit ? fit.k0.toFixed(4) : '—', fitK1: fit ? fit.k1.toFixed(5) : '—', fitK2: fit ? fit.k2.toFixed(6) : '—',
-      fitSpread: fit ? fit.spread.toFixed(1) + ' °C' : '—',
-      fitRms: fit ? fit.rms.toFixed(2) + ' ppm' : '—',
-      fitN: fit ? String(fit.n) : '0',
-      fitStatus: fit ? (fit.ready ? (fit.lineOnly ? 'READY — LINE FIT' : 'READY — QUADRATIC') : 'NEED ≥30 SAMPLES · ≥8 °C')
-        : (streaming ? 'NEED ≥30 SAMPLES · ≥8 °C' : 'AWAITING SAMPLES'),
-      fitStatusC: fit && fit.ready ? 'var(--lock)' : 'var(--acq)',
-      // Emit the tempcomp firmware's REAL seed vocabulary (tc_t0 / tc_lse_a/b/c / tc_seed) — the
-      // legacy `temp_comp = k0,k1,k2` key was never parsed by any firmware. The block is only shown
-      // once the fit is trustworthy (ready); before that a comment says what's still needed, so a
-      // half-baked curve can't be pasted into config.txt by accident. tc_dump stays canonical.
-      compState: noData ? 'IDLE — NO TIMING STREAM' : (fit && fit.ready ? 'FIT READY — SEED BLOCK FOR config.txt' : 'CHARACTERISING — BLOCK PENDING'),
-      compStateC: noData ? 'var(--txt3)' : (fit && fit.ready ? 'var(--lock)' : 'var(--txt2)'),
-      compLine: fit && fit.ready && this.PT
+      ppsBanner: off ? 'NO CLOCK' : out ? 'COMPUTER ' + out + ' OUT'
+        : locked ? (device ? '$PMTXTS · LIVE' + folds : 'SIMULATED PULSES')
+        : !none ? 'NO PULSE FOR ' + age
+        : device && S.fix.valid && !early ? 'NO $PMTXTS · NEEDS THE EXTENDED FIRMWARE' : (S.fix.valid ? '' : 'NO FIX · ') + 'NO PULSE YET',
+      ppsBannerC: off ? 'var(--txt3)' : device && locked && !out ? 'var(--lock)' : 'var(--acq)',
+      tRackSt: locked ? 'live' : none ? 'absent' : 'stale',
+      tRackProv: off ? 'NO CLOCK' : none ? 'NO PULSE YET' : this.withAge('DROPPED ' + T.drop),
+      tJitter: jitter, tJitterU: jitterU, tP2p: span, tP2pU: spanU,
+      tDrift: num(T.ppm, 1), tTemp: num(T.temp), tSeq: num(T.seq),
+      tHold: none ? '—' : locked ? '0' : lasted(T.age)[0], tHoldU: none || locked ? 's' : lasted(T.age)[1],
+      tHoldSub: off ? 'NO CLOCK' : none ? 'NO PULSE YET' : locked ? 'GPS DISCIPLINED' : 'NO PULSE · FREE-RUNNING',
+      fitK0: num(fit.k0, 4), fitK1: num(fit.k1, 5), fitK2: num(fit.k2, 6), fitRms: num(fit.rms, 2, ' ppm'),
+      fitN: String(fit.n), fitSpread: fit.n ? num(fit.spread, 1, ' °C') : '—',
+      fitStatus: fit.ready ? (fit.lineOnly ? 'READY · LINE' : 'READY · PARABOLA') : 'NEEDS 30 SAMPLES OVER 8 °C',
+      fitStatusC: fit.ready ? 'var(--lock)' : 'var(--acq)',
+      // The block for config.txt, in the firmware's own words (tc_t0, tc_lse_a/b/c, tc_seed). Only when the fit is
+      // good enough to paste; until then, what is still missing. tc_dump on the clock stays the reference.
+      compState: fit.ready ? 'READY FOR config.txt' : fit.n ? 'COLLECTING' : 'NO SAMPLES',
+      compStateC: fit.ready ? 'var(--lock)' : fit.n ? 'var(--txt2)' : 'var(--txt3)',
+      compLine: fit.ready && this.PT
         ? this.PT.tcSeedBlock({ k0: fit.k0, k1: fit.k1, k2: fit.k2, tlo: fit.tMin, thi: fit.tMax, n: fit.n, rms: fit.rms }).configBlock
-        : (fit ? `# need ≥30 samples, ≥8 °C span · have ${fit.n}, ${fit.spread.toFixed(1)} °C`
-          : (streaming && S && S.pps && S.pps.samples && S.pps.samples.length
-            ? (() => {   // stream live but the fit hasn't engaged: say what's been collected, not "awaiting"
-                const t = S.pps.samples.map((x) => x.temp);
-                return `# need ≥30 samples, ≥8 °C span · have ${S.pps.samples.length}, ${(Math.max(...t) - Math.min(...t)).toFixed(1)} °C`;
-              })()
-            : '# tc seed — awaiting timing stream')),
+        : `# needs 30 samples over 8 °C · has ${fit.n}${fit.n ? ' over ' + num(fit.spread, 1, ' °C') : ''}`,
       // TEMP COMP · FIRMWARE — the device's own on-die tempcomp state, read back over serial
       // ("tc_dump = on" → $PMTXTC H/L + a state header, parsed in realdev.js → S.tc). Distinct from
       // the host fit above: this is what the CLOCK ITSELF has learned and steers holdover with.
@@ -4295,7 +4259,7 @@ class Component extends DcLite {
   // timing-room draw, so connect/disconnect/sim transitions land within a tick.
   spSyncSource() {
     const mode = this.appMode();
-    const eff = (mode === 'connected' && this.state.bridgeInfo && this.state.bridgeInfo.raw >= 16) ? 'real'
+    const eff = (mode === 'connected' && this.state.bridgeInfo && this.state.bridgeInfo.raw >= 16 && !this.computerOut()) ? 'real'
       : (mode === 'simulation' ? 'model' : 'none');
     if (this.state.sp.source === eff) return;
     this.setState({ sp: Object.assign({}, this.state.sp, { source: eff }) });
@@ -4384,7 +4348,7 @@ class Component extends DcLite {
     const realSel = sp.source === 'real';
     // Absent state: no real feed and no simulation — say why, per cause.
     const spAbsentMsg = this.appMode() === 'connected'
-      ? 'NO RAW SAMPLES OVER WEB SERIAL. CONNECT THROUGH pccd.'
+      ? (this.computerOut() ? 'THIS COMPUTER IS ' + this.computerOut() + ' OUT. SET ITS TIME: pccd THEN USES THE PULSES AGAIN.' : 'NO RAW SAMPLES OVER WEB SERIAL. CONNECT THROUGH pccd.')
       : 'NO SOURCE. CONNECT THROUGH pccd OR START A SIMULATION.';
     return {
       spRawRms: fmt(st.rawRms, 1), spCleanRms: fmt(st.cleanRms, 1),
@@ -4986,8 +4950,8 @@ class Component extends DcLite {
       pos: f.valid ? f.lat.toFixed(5) + ', ' + f.lon.toFixed(5) : 'NO FIX',
       fix: f.valid ? fixKind(f) + (f.hdop != null ? ' · HDOP ' + f.hdop.toFixed(2) : '') : 'NO FIX',
       sats: (f.valid ? f.sats + ' USED · ' : '') + inView + ' IN VIEW',
-      temp: last ? p.temp.toFixed(0) + ' °C' : '—',
-      skew: last ? last.us.toFixed(2) + ' µs' : '—',
+      temp: last ? num(p.temp, 0, ' °C') : '—',
+      skew: last ? num(last.us, 2, ' µs') : '—',
     };
   }
   // A replayed frame landed: while REVIEW drives the rooms, point session.S at it and repaint.
