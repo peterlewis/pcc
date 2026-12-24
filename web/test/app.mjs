@@ -3,7 +3,9 @@
 // Nothing here reaches the network: `fetch` answers from this folder, from the pretend pccd, or with 404.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { fakeBridge, frame, tick } from './fakes.mjs';
+import assert from 'node:assert/strict';
+import { fakeBridge, frame, gpsOrbits, tick } from './fakes.mjs';
+import { DEFAULT_CONFIG } from '../js/default-config.js';
 
 const web = new URL('../', import.meta.url);
 const store = (init = {}) => {
@@ -27,7 +29,7 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     const page = { protocol: 'http:', hostname: 'localhost', host: 'localhost:4192', port: '4192', pathname: '/', search: '', hash: '', origin: 'http://localhost:4192', href: 'http://localhost:4192/', reload() {}, replace() {}, assign() {} };
     const bar = { content: '' };                     // <meta name="theme-color">
     set('document', { baseURI: web.href, getElementById: () => ({ nodeType: 9 }), querySelector: (q) => (q.startsWith('meta') ? bar : null), documentElement: { dataset: {} }, visibilityState: 'visible', ...listeners() });
-    set('getComputedStyle', () => ({ getPropertyValue: (name) => document.documentElement.dataset.theme + ' ' + name }));
+    set('getComputedStyle', (el) => ({ getPropertyValue: (name) => (el || document.documentElement).dataset.theme + ' ' + name }));
     set('window', { ...listeners(), matchMedia: () => ({ matches: true, ...listeners() }), location: page, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1 });
     set('location', page);
     const geo = { asked: [], answer: (lat, lon) => geo.asked.splice(0).forEach((q) => q.yes({ coords: { latitude: lat, longitude: lon } })), refuse: () => geo.asked.splice(0).forEach((q) => q.no({ code: 1 })) };
@@ -116,6 +118,25 @@ export function run(app, seconds, opts = {}) {
     let t = opts.from ?? Math.floor(Date.now() / 1000);
     for (let i = 0; i < seconds; i++, t++) { for (const l of second(t, opts.seq == null ? opts : { ...opts, seq: Math.floor(opts.seq) + i })) app.bridge.line(l); app.frame(1000); app.onTickStats?.(); }
     return t;
+}
+
+export const until = async (ok, what) => { for (let i = 0; i < 200; i++) { if (ok()) return; await tick(10); } assert.fail('never happened: ' + what); };
+/// Past the entry screen.
+export const inside = (app) => { app.jumpToApp(); return app; };
+/// The app with a clock that has run for two minutes, its file read.
+export async function withClock(opts = {}) {
+    const app = inside(await startApp({ files: { 'config.txt': DEFAULT_CONFIG }, ...opts }));
+    await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects and its file is read');
+    run(app, 130);
+    return app;
+}
+/// A simulation that runs for two minutes, with satellites in its sky. `t`: the test, which gets its own time back at its end.
+export async function withSim(t) {
+    let now = Date.UTC(2026, 11, 24, 12); setTime(now); t.after(() => setTime(null));
+    const app = inside(await startApp({ clock: false, left: true, local: { 'pcc.tle.gps-ops': JSON.stringify({ t: now, txt: gpsOrbits(now) }) } }));
+    app.rv().onStandbyExplore();
+    for (let i = 0; i < 120; i++) { setTime(now += 1000); app.frame(1000); app.onTick(); }
+    return app;
 }
 
 /// One of the readouts on top of the rooms: its value with the unit, the line under it, and where it comes from (live:

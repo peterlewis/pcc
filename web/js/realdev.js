@@ -423,6 +423,8 @@ export function createRealDevice(session, opts = {}) {
             }
             return;
         }
+        // The next line of it: the temperature about which both models are given.
+        if (S.tc && /^tc_t0 = -?\d+$/.test(text)) { S.tc.t0 = +text.slice(8); return; }
 
         // Everything else ($PMTX ACKs, boot banners, plain text): logged only.
     }

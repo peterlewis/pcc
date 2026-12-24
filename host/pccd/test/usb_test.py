@@ -75,7 +75,7 @@ def board_heard():
     except BlockingIOError: return b""
 
 
-with Pccd(port_dev=False, env={"PCCD_DRIVE": ""}) as d:
+with Pccd(port_dev=None, env={"PCCD_DRIVE": ""}) as d:
     health = lambda: d.get("/health").json()
     time.sleep(2.5)                                              # it looks for a port every 2 s
     check("another board of the same maker is left alone", board_heard() == b"" and not health()["serial_open"], (health()["device"], d.log()[-300:]))

@@ -339,7 +339,8 @@ export function tcSeedBlock({ k0, k1, k2, tlo, thi, n, rms }) {
   const lseB = k1 + 2 * k2 * d;
   const lseC = k2;
   const configBlock = [
-    `# host LSE fit (PCC TIMING) — n=${n}, ${tlo.toFixed(0)}..${thi.toFixed(0)} C, rms ${rms.toFixed(2)} ppm`,
+    '# 32 kHz crystal (LSE), fitted by PCC',
+    `# ${n} samples, ${tlo.toFixed(0)}..${thi.toFixed(0)} C, rms ${rms.toFixed(2)} ppm`,
     `tc_t0 = ${t0}`,
     `tc_lse_a = ${lseA.toFixed(4)}`,
     `tc_lse_b = ${lseB.toFixed(5)}`,

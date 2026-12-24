@@ -86,7 +86,7 @@ class Component extends DcLite {
     // stream; freeze halts the sweep for inspection. source is DERIVED (spSyncSource), never chosen:
     // 'real' when a pccd connection streams raw samples, 'model' (sample data) only while a
     // simulation runs, 'none' otherwise — the panel shows an honest absence instead of a demo.
-    sp: { K: PF_REC.k, window: PF_REC.window, group: PF_REC.group, floorUs: PF_REC.floorUs, corrRatio: PF_REC.corrRatio, seed: 0x9e37, freeze: false, source: 'none' },
+    sp: { K: PF_REC.k, window: PF_REC.window, group: PF_REC.group, floorUs: PF_REC.floorUs, corrRatio: PF_REC.corrRatio, seed: 0x9e37, source: 'none' },
     skyHeatmap: false, skyHorizon: false, skyTrails: true, skyLabels: true,
     appStale: false,   // the served app moved under this tab (pccd overlay refresh / Pages deploy) — offer a reload
     linkLost: null,    // the app waits for a clock: 'lost' (it was connected) | 'none' (pccd has no clock) | null
@@ -359,19 +359,21 @@ class Component extends DcLite {
     return { led, inset, ledDim: this.mix(inset, dim, ghost), ledGlow: this.rgba(led, glow) };
   }
 
-  tok() {
-    if (!this._tokCache || this._tokTheme !== this.state.theme) {
-      const cs = getComputedStyle(document.documentElement);
-      const g = (n) => cs.getPropertyValue(n).trim();
-      this._tokCache = {
+  /// The colours for a canvas. One in a frame with a theme of its own (data-theme: a plot is dark on the light page too)
+  /// has the colours of that frame, any other one those of the page.
+  tok(canvas) {
+    const page = document.documentElement, from = (canvas && canvas.closest && canvas.closest('[data-theme]')) || page, theme = from.dataset.theme;
+    this._toks = this._toks || {};
+    if (!this._toks[theme]) {
+      const cs = getComputedStyle(from), g = (n) => cs.getPropertyValue(n).trim();
+      this._toks[theme] = {
         inset: g('--inset'), bg: g('--bg'), panel: g('--panel'), strip: g('--strip'),
         line: g('--line'), line2: g('--line2'), lineSoft: g('--line-soft'), txt: g('--txt'), txt2: g('--txt2'), txt3: g('--txt3'), txtHi: g('--txt-hi'),
         led: g('--led'), lock: g('--lock'), acq: g('--acq'), none: g('--none'),
         gps: g('--gps'), glo: g('--glo'), gal: g('--gal'), bds: g('--bds'),
       };
-      this._tokTheme = this.state.theme;
     }
-    return this._tokCache;
+    return this._toks[theme];
   }
 
   // ---------- face state ----------
@@ -1743,7 +1745,7 @@ class Component extends DcLite {
     // once and redraw the instant it gets a real box (RO delivers an initial
     // observation immediately if it's already sized).
     if ((el.clientWidth | 0) < 2 || (el.clientHeight | 0) < 2) { this.observeCanvas(el, name); return; }
-    const T = this.tok(), S = this.session.S, CH = this.CH, st = this.state;
+    const T = this.tok(el), S = this.session.S, CH = this.CH, st = this.state;
     const nowMs = this.viewNowMs(), nowS = Math.floor(nowMs / 1000);   // the playhead while REVIEWING
     const known = this.placeShown().lat != null;                       // a clock without a fix: its place is not
     if (name === 'gammaCurve') return CH.drawGamma(el, T, st.gamma, st.brightness);
@@ -1804,15 +1806,13 @@ class Component extends DcLite {
     if (name === 'posScatter') return CH.drawPosScatter(el, T, this._pos.pts, { ...this._pos, note: (this._hist || this.histSeries()).notePos }, nowS);
     if (name === 'dop') { const H = this._hist || this.histSeries(); return CH.drawDop(el, T, H.dopHist, st.posWindow, nowS, H.notePos); }
     if (name === 'cont') { const H = this._hist || this.histSeries(); return CH.drawContinuity(el, T, H.fixHist, st.posWindow, nowS, S.ttff == null ? null : S.t0 + S.ttff, H.notePos); }
-    // Standby draws the ABSENT state, never a leftover buffer — same rule (and reason) as rvTiming's
-    // `standby` gate. adevData() already gates itself on appMode; these three read S.pps directly.
-    // REVIEW is the one legitimate "data with no live state": the stream replay rebuilds S.pps from the
-    // recording for the scrubber, so it must NOT be blanked (appMode is 'standby' throughout playback).
-    const sby = this.appMode() === 'standby' && !this._reviewing;
-    if (name === 'phase') return CH.drawPhase(el, T, sby ? [] : S.pps.list, 1800, nowS, lockState({ lastEdge: S.pps.lastEdge, now: nowS }) === 'holdover' ? S.pps.lastEdge : 0);
-    if (name === 'stair') return CH.drawStair(el, T, sby ? [] : S.pps.samples, 1800, nowS, sby ? [] : S.pps.tempHist, S.pps.lastEdge);
-    if (name === 'ppmtemp') return CH.drawPpmTemp(el, T, sby ? [] : S.pps.samples, sby || !this._timing ? driftFit([]) : this._timing.fit);
-    if (name === 'adev') return CH.drawAdev(el, T, this.adevData(), this.adevHint());
+    // Without a clock and without a simulation S.pps can still hold the last ones: they are not drawn. REVIEW lies over any
+    // state and fills S.pps from the recording.
+    if (this.appMode() === 'standby' && !this._reviewing && ['phase', 'stair', 'ppmtemp', 'adev'].includes(name)) return CH.drawNothing(el, T, 'NO CLOCK');
+    if (name === 'phase') return CH.drawPhase(el, T, S.pps.list, 1800, nowS, lockState({ lastEdge: S.pps.lastEdge, now: nowS }) === 'holdover' ? S.pps.lastEdge : 0);
+    if (name === 'stair') return CH.drawStair(el, T, S.pps.samples, 1800, nowS, S.pps.tempHist, S.pps.lastEdge);
+    if (name === 'ppmtemp') return CH.drawPpmTemp(el, T, S.pps.samples, this._timing ? this._timing.fit : driftFit([]));
+    if (name === 'adev') return CH.drawAdev(el, T, S.stab, this.adevHint());
     if (name === 'archOffset') return CH.drawArchiveOffset(el, T, this._arch && this._arch.src === 'pccd' ? this._arch.t : null);
     if (name === 'archAux') return CH.drawArchiveAux(el, T, this._arch && this._arch.t);
     if (name === 'archSky') return CH.drawArchiveSky(el, T, this._arch && this._arch.s);
@@ -2532,14 +2532,13 @@ class Component extends DcLite {
   //   waiting   — connected, request(s) sent, first reply not in yet
   //   sim       — the emulator is accumulating from the virtual PPS
   //   standby   — no PPS source at all
+  /// Why there is no ladder yet, for the chart.
   adevHint() {
-    const m = this.appMode();
-    if (m === 'simulation') return 'sim';
-    if (m === 'connected') return ((this._adevAsked || 0) >= 2 && !this.adevData()) ? 'no-answer' : 'waiting';
-    this._adevAsked = 0;   // fresh judgement for the next connection
-    return 'standby';
+    if (this._reviewing) return '';
+    if (this.appMode() === 'simulation') return 'sim';
+    return (this._adevAsked || 0) >= 2 ? 'no-answer' : 'waiting';
   }
-  adevData() { return (this.appMode() !== 'standby' && this.session.S.stab) || null; }
+  adevData() { return ((this.appMode() !== 'standby' || this._reviewing) && this.session.S.stab) || null; }
 
   // Ordinal → 'MODE_XXX' enum-name lookup for the SETTINGS.BIN override decoder. Built by resolving
   // settings-bin's name list through the emulator's modeId export (the emu IS the firmware), so the
@@ -3648,48 +3647,57 @@ class Component extends DcLite {
         : locked ? (device ? '$PMTXTS · LIVE' + folds : 'SIMULATED PULSES')
         : !none ? 'NO PULSE FOR ' + age
         : device && S.fix.valid && !early ? 'NO $PMTXTS · NEEDS THE EXTENDED FIRMWARE' : (S.fix.valid ? '' : 'NO FIX · ') + 'NO PULSE YET',
-      ppsBannerC: off ? 'var(--txt3)' : device && locked && !out ? 'var(--lock)' : 'var(--acq)',
+      ppsState: off ? 'absent' : !device ? 'sim' : locked && !out ? 'live' : 'warn',
       tLock: T.lock, tDrop: T.drop,
       tJitter: jitter, tJitterU: jitterU, tP2p: span, tP2pU: spanU,
       tDrift: num(T.ppm, 1), tTemp: num(T.temp), tSeq: num(T.seq),
       tHold: none ? '—' : locked ? '0' : lasted(T.age)[0], tHoldU: none || locked ? 's' : lasted(T.age)[1],
       tHoldSub: off ? 'NO CLOCK' : none ? 'NO PULSE YET' : locked ? 'GPS DISCIPLINED' : 'RUNS FREE',
-      fitK0: num(fit.k0, 4), fitK1: num(fit.k1, 5), fitK2: fit.lineOnly ? '—' : num(fit.k2, 6), fitRms: num(fit.rms, 2, ' ppm'),
-      fitN: String(fit.n), fitSpread: fit.n ? num(fit.spread, 1, ' °C') : '—',
-      fitStatus: fit.ready ? (fit.lineOnly ? 'READY · LINE' : 'READY · PARABOLA') : 'NEEDS 30 SAMPLES OVER 8 °C',
-      fitStatusC: fit.ready ? 'var(--lock)' : 'var(--acq)',
-      // The block for config.txt, in the firmware's own words (tc_t0, tc_lse_a/b/c, tc_seed). Only when the fit is
-      // good enough to paste; until then, what is still missing. tc_dump on the clock stays the reference.
-      compState: fit.ready ? 'READY FOR config.txt' : fit.n ? 'COLLECTING' : 'NO SAMPLES',
-      compStateC: fit.ready ? 'var(--lock)' : fit.n ? 'var(--txt2)' : 'var(--txt3)',
-      compLine: fit.ready && this.PT
-        ? this.PT.tcSeedBlock({ k0: fit.k0, k1: fit.k1, k2: fit.k2, tlo: fit.tMin, thi: fit.tMax, n: fit.n, rms: fit.rms }).configBlock
-        : `# needs 30 samples over 8 °C · has ${fit.n}${fit.n ? ' over ' + num(fit.spread, 1, ' °C') : ''}`,
-      // TEMP COMP · FIRMWARE — the device's own on-die tempcomp state, read back over serial
-      // ("tc_dump = on" → $PMTXTC H/L + a state header, parsed in realdev.js → S.tc). Distinct from
-      // the host fit above: this is what the CLOCK ITSELF has learned and steers holdover with.
-      ...((() => {
-        const dev = !!(S && (S.real || this._reviewing));   // REVIEW: the model the recorded clock reported
-        const tc = dev ? S.tc : null;
-        if (!dev) return { fwTcState: S && S.connected ? 'REAL HARDWARE ONLY' : 'CONNECT TO READ',
-          fwTcStateC: 'var(--txt3)', fwTcHse: '—', fwTcLse: '—', fwTcRange: '—', fwTcMeta: '—' };
-        if (!tc || (!tc.hse && !tc.lse)) return { fwTcState: 'AWAITING tc_dump REPLY…', fwTcStateC: 'var(--acq)',
-          fwTcHse: '—', fwTcLse: '—', fwTcRange: '—', fwTcMeta: 'sent "tc_dump = on" at connect' };
-        const stateName = { A: 'APPLYING · HOLDOVER STEERING', F: 'FROZEN BY config.txt',
-          L: 'LEARNING', S: 'SEEDED · LEARNING FROM WARM START', '-': 'IDLE' }[tc.state] || ('STATE ' + (tc.state || '?'));
-        const h = tc.hse, l = tc.lse;
-        const age = Math.max(0, Math.floor(this.viewNowMs() / 1000) - tc.at);
-        return {
-          fwTcState: stateName,
-          fwTcStateC: (h && h.valid) || (l && l.valid) ? 'var(--lock)' : 'var(--acq)',
-          fwTcHse: h ? `${h.n.toLocaleString()} samples · b ${h.b.toFixed(5)} · c ${h.c.toFixed(6)} ppm/°C${h.valid ? '' : ' · NOT YET VALID'}` : '—',
-          fwTcLse: l ? `${l.n.toLocaleString()} samples · a ${l.a.toFixed(4)} ppm · b ${l.b.toFixed(5)} · c ${l.c.toFixed(6)}${l.valid ? '' : ' · NOT YET VALID'}` : '—',
-          fwTcRange: tc.die ? `${tc.die[0]}–${tc.die[1]} °C DIE` : (h ? `${h.tmin}–${h.tmax} °C DIE` : '—'),
-          fwTcMeta: `tc_dump · ${age < 5 ? 'just now' : age + ' s ago'} · refreshes every 5 min`,
-        };
-      })()),
+      fitStatus: off ? '' : fit.ready ? (fit.lineOnly ? 'READY · LINE' : 'READY · PARABOLA') : 'NEEDS 30 SAMPLES OVER 8 °C',
+      fitState: fit.ready ? 'live' : 'warn',
+      ...this.rvTempComp(fit),
     };
   }
+
+  /// TEMPERATURE COMPENSATION: what the clock has learned about its two crystals (its answer to tc_dump, S.tc), and beside
+  /// it the fit that the app makes of the same 32 kHz crystal. Both give the drift at the clock's own middle temperature
+  /// (tc_t0), so the two columns can be compared. The fit is about 25 °C, so it is moved there.
+  rvTempComp(fit) {
+    const S = this.session && this.session.S, real = !!(S && (S.real || this._reviewing)), tc = (real && S.tc) || {}, { lse, hse } = tc, own = !!(lse || hse);
+    const t0 = !own ? 25 : tc.t0 ?? 40, d = t0 - 25, k2 = fit.k2 || 0, count = (n) => (n ? n.toLocaleString('en-GB') : '—');
+    const at = fit.ready ? [fit.k0 + fit.k1 * d + k2 * d * d, fit.k1 + 2 * k2 * d, fit.lineOnly ? null : k2] : [];
+    const range = (lo, hi) => (num(lo) === num(hi) ? num(lo) : num(lo) + '–' + num(hi)), model = (m, key, digits) => num(m && m.valid ? m[key] : null, digits);
+    const row = (k, l, f, h, state = {}) => ({ k, lse: l, fit: f, hse: h, lseState: l === '—' ? 'absent' : state.lse, fitState: f === '—' ? 'absent' : state.fit, hseState: h === '—' ? 'absent' : state.hse });
+    const says = (m) => (!m ? '—' : m.valid ? 'VALID' : 'LEARNING'), colour = (m) => (m && m.valid ? 'live' : 'warn');
+    const age = own ? Math.max(0, Math.floor(this.viewNowMs() / 1000) - tc.at) : 0;
+    return {
+      tcSays: !real ? (this.appMode() === 'simulation' ? 'REAL CLOCK ONLY' : 'NO CLOCK') : !own ? 'ASKED, NO ANSWER YET'
+        : { A: 'APPLIED IN HOLDOVER', F: 'FROZEN BY config.txt', L: 'LEARNING', S: 'SEEDED, LEARNING', '-': 'IDLE' }[tc.state] || '',
+      tcState: !real ? 'absent' : (lse && lse.valid) || (hse && hse.valid) ? 'live' : 'warn',
+      tcRows: [
+        row('Samples', count(lse && lse.n), count(fit.n), count(hse && hse.n)),
+        row(`Drift at ${t0} °C, ppm`, model(lse, 'a', 4), num(at[0], 4), '—'),
+        row('Slope, ppm/°C', model(lse, 'b', 5), num(at[1], 5), model(hse, 'b', 5)),
+        row('Curve, ppm/°C²', model(lse, 'c', 6), num(at[2], 6), model(hse, 'c', 6)),
+        row('Die temperature, °C', '—', fit.n ? range(fit.tMin, fit.tMax) : '—', hse && hse.n ? range(hse.tmin, hse.tmax) : '—'),
+        row('Residual, ppm', '—', num(fit.rms, 2), '—'),
+        row('State', says(lse), !fit.n ? '—' : !fit.ready ? 'TOO FEW' : fit.lineOnly ? 'LINE' : 'PARABOLA', says(hse), { lse: colour(lse), fit: fit.ready ? 'live' : 'warn', hse: colour(hse) }),
+      ],
+      tcRead: own ? `Read from the clock ${age < 5 ? 'just now' : lasted(age).join(' ') + ' ago'}, every 5 minutes.` : '',
+      // The lines for config.txt, in the firmware's own words (tc_t0, tc_lse_a/b/c, tc_seed), once the fit is good enough.
+      tcBlock: fit.ready && this.PT
+        ? this.PT.tcSeedBlock({ k0: fit.k0, k1: fit.k1, k2: fit.k2, tlo: fit.tMin, thi: fit.tMax, n: fit.n, rms: fit.rms }).configBlock
+        : `# needs 30 samples over 8 °C\n# has ${fit.n}${fit.n ? ' over ' + num(fit.spread, 1, ' °C') : ''}`,
+      tcNoCopy: !fit.ready, tcCopy: this.copyName('tc'), onTcCopy: () => this.copy('tc', this.renderVals().tcBlock + '\n'),
+    };
+  }
+
+  /// Put a text on the clipboard. The button that did it says so for two seconds.
+  copy(what, text) {
+    const done = (said) => { this.setState({ copied: { what, said } }); clearTimeout(this._copied); this._copied = setTimeout(() => this.setState({ copied: null }), 2000); };
+    return Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => done('Copied'), () => done('Not copied'));
+  }
+  copyName(what, name = 'Copy') { const c = this.state.copied; return c && c.what === what ? c.said : name; }
 
   rvGlobe() {
     const st = this.state, S = this.session && this.session.S;
@@ -4028,35 +4036,16 @@ class Component extends DcLite {
   // Runs the REAL prefilter (prefilter.mjs, a verified port of pccd.c pf_push) over a clearly-labelled
   // MODEL stream. Model params (seed, calibrated jitter) rebuild the stream; filter knobs re-run the
   // filter on the SAME stream so a drag shows the filter's effect, not fresh noise.
-  spCalibJitter() {
-    // Calibrate the model's noise to this clock's MEASURED jitter when the flight recorder has data
-    // (T rows carry `jit` = the daemon's MAD sigma, µs). Median over the range; else a legible nominal.
-    const t = this._arch && this._arch.t;
-    if (t && t.length) {
-      const j = t.map((r) => r.jit).filter((x) => x > 0).sort((a, b) => a - b);
-      if (j.length) return { us: Math.max(3, j[j.length >> 1]), calibrated: true };
-    }
-    return { us: 10, calibrated: false };
-  }
   spEnsureStream() {
     const sp = this.state.sp;
-    // REAL: this clock's pre-gate samples fetched from pccd GET /raw (>=16 needed to arm the gate).
-    // MODEL (sample data, simulation only): a seeded synthetic stream, calibrated when possible.
-    // NONE: no honest source — the panel shows its absent state instead of a demo.
-    if (sp.source === 'none') { this._spStream = null; this._spPf = null; this._spCal = {}; this._spStreamKey = 'none'; return; }
+    // 'real': this clock's samples before the gate, from pccd (GET /raw), 16 at least. 'model': made up, in a simulation only.
+    if (sp.source === 'none') { this._spStream = null; this._spPf = null; this._spStreamKey = 'none'; return; }
     const useReal = sp.source === 'real' && this._spRaw && this._spRaw.length >= 16;
-    const key = useReal ? ('real:' + this._spRawStamp)
-      : ('model:' + sp.seed + ':' + this.spCalibJitter().us.toFixed(1));
+    if (sp.source === 'real' && !useReal) { this._spStream = null; this._spPf = null; this._spStreamKey = null; return; }
+    const key = useReal ? 'real:' + this._spRawStamp : 'model:' + sp.seed;
     if (this._spStreamKey === key && this._spStream) return;   // unchanged — keep the stream + sweep position
-    if (useReal) {
-      this._spStream = this._spRaw;
-      this._spCal = { real: true, live: true, n: this._spRaw.length };
-    } else {
-      const cal = this.spCalibJitter();
-      // coreSigma from measured jitter; outliers model USB-retry spikes ~12x the core
-      this._spStream = modelStream({ n: 480, coreSigmaUs: cal.us, outlierRate: 0.035, outlierMagUs: Math.max(80, cal.us * 12), driftUs: cal.us * 0.6, seed: sp.seed });
-      this._spCal = cal;
-    }
+    // ±10 µs is what USB does to a pulse on a usual computer; now and then one comes 12 times as late.
+    this._spStream = useReal ? this._spRaw : modelStream({ n: 480, coreSigmaUs: 10, outlierRate: 0.035, outlierMagUs: 120, driftUs: 6, seed: sp.seed });
     this._spStreamKey = key;
     this._spNow = this._spStream.length - 1;   // default = the COMPLETE frame; spKick rewinds to 16 to animate
   }
@@ -4080,33 +4069,33 @@ class Component extends DcLite {
       if (this.state.sp.source === 'real') { this._spStreamKey = null; this._spSwept = false; this.spCompute(); this.drawChart('signalPath'); this.spKick(); this.setState({}); }
     }).catch(() => { this._spRawBusy = false; });   // no fallback: sample data never stands in for a real clock
   }
-  // The source is DERIVED, never chosen: a connected clock's raw samples when pccd streams them,
-  // SAMPLE DATA only while a simulation runs, otherwise none (honest absence). Re-derived on every
-  // timing-room draw, so connect/disconnect/sim transitions land within a tick.
+  // The source follows the app's state: a connected clock's samples when pccd has them, made-up ones in a simulation, and
+  // none otherwise. A recording holds none either. Coming back to the room after a minute reads them again.
   spSyncSource() {
-    const mode = this.appMode();
+    const mode = this._reviewing ? 'review' : this.appMode(), now = Date.now(), back = now - (this._spShown || 0) > 5000;
+    this._spShown = now;
     const eff = (mode === 'connected' && this.state.bridgeInfo && this.state.bridgeInfo.raw >= 16 && !this.computerOut()) ? 'real'
       : (mode === 'simulation' ? 'model' : 'none');
-    if (this.state.sp.source === eff) return;
+    if (this.state.sp.source === eff) { if (eff === 'real' && back && now - (this._spRawStamp || 0) > 60000) this.spFetchRaw(); return; }
     this.setState({ sp: Object.assign({}, this.state.sp, { source: eff }) });
     this._spStreamKey = null; this._spSwept = false;
-    if (eff === 'real') this.spFetchRaw();
+    if (eff === 'real') { this._spRaw = null; this.spFetchRaw(); }
     this.spCompute(); this.drawChart('signalPath'); this.spKick();
   }
   spKick() {
     // The COMPLETE frame is always shown by default (_spNow=479). This runs the ONE-TIME fill sweep as
     // an enhancement, but only while actually viewing TIMING and only if it can animate — so a hidden
     // tab / reduced-motion never gets stuck mid-fill, and the per-tick timing hook can't restart it
-    // (the _spSwept latch). Reseed / unfreeze clear the latch to replay the intro deliberately.
+    // (the _spSwept latch). A new sample clears the latch.
     if (this._spRAF || !this.els.signalPath) return;
     if (this.state.section !== 'timing') return;        // don't consume the intro while mounted off-room (boot)
     if (this._spSwept) return;                           // one-time intro already ran this view
-    if (this.reduced || this.state.sp.freeze || !this.canAnimate()) { this._spSwept = true; this.drawChart('signalPath'); return; }
+    if (this.reduced || !this.canAnimate()) { this._spSwept = true; this.drawChart('signalPath'); return; }
     this._spNow = 16;   // rewind to the gate-arm point and climb — the pretty intro
     const tick = () => {
       this._spRAF = null;
       if (!this.els.signalPath || this.state.section !== 'timing') { this._spNow = this._spPf ? this._spPf.perSample.length - 1 : 479; this._spSwept = true; return; }
-      if (this.state.sp.freeze || !this.canAnimate()) { this._spNow = this._spPf ? this._spPf.perSample.length - 1 : 479; this._spSwept = true; this.drawChart('signalPath'); return; }
+      if (!this.canAnimate()) { this._spNow = this._spPf ? this._spPf.perSample.length - 1 : 479; this._spSwept = true; this.drawChart('signalPath'); return; }
       const pf = this._spPf; if (!pf) { this._spNow = 479; this._spSwept = true; return; }
       const full = pf.perSample.length - 1;
       this._spNow = Math.min(full, this._spNow + 3);   // ~accelerated fill
@@ -4127,79 +4116,57 @@ class Component extends DcLite {
   }
   spReset() { this.setState({ sp: Object.assign({}, this.state.sp, { K: PF_REC.k, window: PF_REC.window, group: PF_REC.group, floorUs: PF_REC.floorUs, corrRatio: PF_REC.corrRatio }) }); this.spCompute(); this.drawChart('signalPath'); this.setState({}); }
   spReseed() { const s = ((this.state.sp.seed * 1103515245 + 12345) >>> 0) & 0x7fffffff; this.setState({ sp: Object.assign({}, this.state.sp, { seed: s }) }); this._spStream = null; this._spSwept = false; this.spCompute(); this.spKick(); this.setState({}); }
-  spToggleFreeze() { const freeze = !this.state.sp.freeze; this.setState({ sp: Object.assign({}, this.state.sp, { freeze }) }); if (!freeze) { this._spSwept = false; this.spKick(); } else this.drawChart('signalPath'); this.setState({}); }
+  spAtRec() { const sp = this.state.sp; return sp.K === PF_REC.k && sp.window === PF_REC.window && sp.group === PF_REC.group && sp.floorUs === PF_REC.floorUs && sp.corrRatio === PF_REC.corrRatio; }
   spConfigText() {
     const sp = this.state.sp;
-    const atRec = sp.K === PF_REC.k && sp.window === PF_REC.window && sp.group === PF_REC.group && sp.floorUs === PF_REC.floorUs && sp.corrRatio === PF_REC.corrRatio;
-    const head = atRec ? '# recommended configuration'
+    const head = this.spAtRec() ? '# recommended configuration'
       : '# NON-DEFAULT · differs from the shipped build · rebuild pccd to use';
     return head + '\n' +
-      '# pccd build: PF_WIN=' + sp.window + '  PF_AGG=' + sp.group + '  gate=' + sp.K.toFixed(1) + 'σ  floor=' + sp.floorUs + 'us   (compile-time constants in pccd.c pf_push)\n' +
+      '# in pccd.c: PF_WIN ' + sp.window + ', PF_AGG ' + sp.group + ', gate ' + sp.K.toFixed(1) + ' σ, floor ' + sp.floorUs + ' µs\n' +
       'refclock SOCK /var/run/chrony.pcc.sock refid PCC precision 1e-4 poll ' + PF_REC.poll + ' filter ' + PF_REC.filter + ' prefer\n' +
       'corrtimeratio ' + sp.corrRatio;
   }
   rvSignalPath() {
     if (!this._spPf) this.spCompute();
-    // pf is legitimately null when there is no honest source (spOn=false paints the absent state);
-    // every binding below must still resolve or the WHOLE rv assembly dies and the app stops rendering.
-    const sp = this.state.sp, pf = this._spPf;
-    const st = pf ? pf.stats : { rawRms: null, cleanRms: null, reduction: 0, rejected: 0, total: 0, kept: 0, groupsOut: 0 };
-    const cal = this._spCal || { us: 10, calibrated: false };
-    const fmt = (x, d = 0) => (x == null ? '—' : x.toFixed(d));
-    // latest gate half-width (K·σ) at the newest sample, and whether σ is floored there
-    let gateUs = null, floored = false;
-    if (pf) for (let i = pf.perSample.length - 1; i >= 0; i--) { const p = pf.perSample[i]; if (p.gated) { gateUs = sp.K * p.sigma; floored = p.sigma <= sp.floorUs + 1e-9; break; } }
-    // one slider row's binding bundle
-    const recKey = (key) => (key === 'K' ? 'k' : key);   // state uses K; PF_REC uses k. others match.
-    const knob = (key, min, max, step) => ({
-      val: sp[key], atRec: sp[key] === PF_REC[recKey(key)],
-      on: (e) => this.spSet(key, key === 'K' ? parseFloat(e.target.value) : parseInt(e.target.value, 10)),
-      rec: () => this.spSet(key, PF_REC[recKey(key)]),
-      min, max, step,
-    });
-    const recCol = (atRec) => (atRec ? 'var(--lock)' : 'var(--txt)');
-    const kK = knob('K', PF_RANGE.k[0], PF_RANGE.k[1], 0.1);
-    const kW = knob('window', PF_RANGE.window[0], PF_RANGE.window[1], 8);
-    const kG = knob('group', PF_RANGE.group[0], PF_RANGE.group[1], 2);
-    const kF = knob('floorUs', PF_RANGE.floorUs[0], PF_RANGE.floorUs[1], 1);
-    const kC = knob('corrRatio', PF_RANGE.corrRatio[0], PF_RANGE.corrRatio[1], 1);
-    // Chip reflects the data ACTUALLY shown (cal.live = real device samples in the stream), never
-    // what was merely selected — so a "real" label can't sit over sample data.
-    let chip;
-    if (sp.source === 'none') chip = { txt: 'NO SOURCE', col: 'var(--txt3)' };
-    else if (cal.live) chip = { txt: 'THIS CLOCK — pccd RAW SAMPLES · ' + (cal.n || 0) + ' HELD', col: 'var(--lock)' };
-    else if (sp.source === 'real') chip = { txt: 'THIS CLOCK — LOADING pccd RAW SAMPLES', col: 'var(--acq)' };
-    else if (cal.calibrated) chip = { txt: "SAMPLE DATA · SYNTHETIC · σ≈" + Math.round(cal.us) + "µs FROM THIS CLOCK'S RECORD", col: 'var(--acq)' };
-    else chip = { txt: 'SAMPLE DATA · SYNTHETIC · NOMINAL JITTER', col: 'var(--acq)' };
-    const realSel = sp.source === 'real';
-    // Absent state: no real feed and no simulation — say why, per cause.
-    const spAbsentMsg = this.appMode() === 'connected'
-      ? (this.computerOut() ? 'THIS COMPUTER IS ' + this.computerOut() + ' OUT. SET ITS TIME: pccd THEN USES THE PULSES AGAIN.' : 'NO RAW SAMPLES OVER WEB SERIAL. CONNECT THROUGH pccd.')
-      : 'NO SOURCE. CONNECT THROUGH pccd OR START A SIMULATION.';
+    const sp = this.state.sp, pf = this._spPf, st = pf && pf.stats, real = sp.source === 'real', bi = this.state.bridgeInfo, out = this.computerOut();
+    // The gate at the last pulse: K times the spread of the pulses before it, but never less than the floor allows.
+    const last = pf && pf.perSample.findLast((p) => p.gated), floored = last && last.sigma <= sp.floorUs + 1e-9;
+    const clock = (p) => new Date(p.t * 1000).toISOString().slice(11, 16);
+    const via = !!(this.realdev && this.realdev.transport && this.realdev.transport() === 'bridge');
+    const knob = (k, key, name, [min, max], step, digits, note) => {
+      const rec = PF_REC[k], val = sp[key];
+      return { k, name, min, max, step, val: val.toFixed(digits), note, atRec: val === rec, state: val === rec ? '' : 'warn', recVal: 'Use ' + rec.toFixed(digits), recName: `Set ${name} to the recommended ${rec.toFixed(digits)}`,
+        set: (e) => this.spSet(key, +e.target.value), rec: () => this.spSet(key, rec) };
+    };
     return {
-      spRawRms: fmt(st.rawRms, 1), spCleanRms: fmt(st.cleanRms, 1),
-      spReduction: st.reduction ? '×' + st.reduction.toFixed(1) : '—',
-      spSqrtG: '√' + sp.group + ' = ' + Math.sqrt(sp.group).toFixed(2),
-      spRej: st.rejected, spTot: st.total, spKept: st.kept, spGroups: st.groupsOut,
-      spGate: gateUs == null ? '—' : '±' + Math.round(gateUs),
-      spGateSub: 'MED-CENTRED' + (floored ? ' · FLOOR ' + sp.floorUs + 'µs' : ''),
-      spChipTxt: chip.txt, spChipCol: chip.col,
-      spCaption: cal.live
-        ? 'PRE-GATE OFFSETS FROM pccd /raw · LAST ~10 MIN · SHIPPED pf_push MATH. REFRESH LOADS THE LATEST.'
-        : 'SYNTHETIC OFFSETS (SIMULATION) · SHIPPED pccd pf_push MATH.',
-      spOn: sp.source !== 'none', spAbsent: sp.source === 'none', spAbsentMsg,
-      spRefreshLabel: realSel ? 'REFRESH' : 'RESEED SAMPLE',
-      onSpRefresh: () => (realSel ? this.spFetchRaw(false) : this.spReseed()),
+      spOn: !!pf, spAbsent: !pf, spAtRec: this.spAtRec(),
+      spChip: pf ? (real ? 'THIS CLOCK' : 'SIMULATED PULSES') : real ? 'LOADING' : 'NO SOURCE',
+      spState: pf ? (real ? 'live' : 'sim') : 'absent',
+      spAbsentMsg: real ? 'Reading the raw samples from pccd.' : this._reviewing ? 'A recording holds no raw samples.'
+        : this.appMode() !== 'connected' ? 'Connect through pccd, or start a simulation.'
+        : out ? `This computer is ${out} out. Set its time: pccd then uses the pulses again.`
+        : via ? `pccd collects raw samples. It has ${(bi && bi.raw) || 0} of the 16 that the filter needs.` : 'Web Serial gives no raw samples. Connect through pccd.',
+      spRack: st ? [
+        { k: 'Raw, RMS', v: num(st.rawRms, 1), u: 'µs', s: st.total + ' PULSES' },
+        { k: 'Filtered, RMS', v: num(st.cleanRms, 1), u: 'µs', s: st.groupsOut + ' MEANS' },
+        { k: 'Reduction', v: st.reduction ? '×' + st.reduction.toFixed(1) : '—', u: '', s: `√${sp.group} GIVES ×${Math.sqrt(sp.group).toFixed(2)}` },
+        { k: 'Rejected', v: String(st.rejected), u: '', s: st.kept + ' KEPT' },
+        { k: 'Rate', v: '1', u: 'per ' + sp.group + ' pulses', s: 'ONE TRIMMED MEAN' },
+        { k: 'Gate', v: last ? '±' + Math.round(sp.K * last.sigma) : '—', u: 'µs', s: floored ? `AT THE FLOOR OF ${sp.floorUs} µs` : 'FROM THE MEDIAN' },
+      ] : [],
+      spCaption: !pf ? '' : real ? `Raw offsets from ${clock(pf.perSample[0])} to ${clock(pf.perSample.at(-1))} UTC, filtered as pccd does it.` : 'Made-up offsets, filtered as pccd does it.',
+      spRefreshLabel: real ? 'Refresh' : 'New sample',
+      onSpRefresh: () => (real ? this.spFetchRaw() : this.spReseed()),
+      spKnobs: [
+        knob('k', 'K', 'GATE, × σ', PF_RANGE.k, 0.1, 1, 'Smaller drops good pulses, larger lets outliers in.'),
+        knob('window', 'window', 'WINDOW, PULSES', PF_RANGE.window, 8, 0, 'The median and the spread are those of the last pulses.'),
+        knob('group', 'group', 'GROUP, PULSES', PF_RANGE.group, 2, 0, 'Each mean is of so many pulses.'),
+        knob('floorUs', 'floorUs', 'FLOOR OF σ, µs', PF_RANGE.floorUs, 1, 0, 'The gate gets no narrower than this allows.'),
+        knob('corrRatio', 'corrRatio', 'corrtimeratio', PF_RANGE.corrRatio, 1, 0, 'After the filter: larger, and chrony corrects more slowly.'),
+      ],
       spConfig: this.spConfigText(),
-      // knob rows: value (rec-coloured), input attrs, handlers, REC label
-      spKVal: sp.K.toFixed(1), spKCol: recCol(kK.atRec), spKMin: kK.min, spKMax: kK.max, spKStep: kK.step, onSpK: kK.on, onSpKRec: kK.rec,
-      spWVal: sp.window, spWCol: recCol(kW.atRec), spWMin: kW.min, spWMax: kW.max, spWStep: kW.step, onSpW: kW.on, onSpWRec: kW.rec,
-      spGVal: sp.group, spGCol: recCol(kG.atRec), spGMin: kG.min, spGMax: kG.max, spGStep: kG.step, onSpG: kG.on, onSpGRec: kG.rec,
-      spFVal: sp.floorUs, spFCol: recCol(kF.atRec), spFMin: kF.min, spFMax: kF.max, spFStep: kF.step, onSpF: kF.on, onSpFRec: kF.rec,
-      spCVal: sp.corrRatio, spCCol: recCol(kC.atRec), spCMin: kC.min, spCMax: kC.max, spCStep: kC.step, onSpC: kC.on, onSpCRec: kC.rec,
-      spFreeze: sp.freeze, spFreezeLabel: sp.freeze ? 'RESUME' : 'FREEZE',
-      onSpReset: () => this.spReset(), onSpReseed: () => this.spReseed(), onSpFreeze: () => this.spToggleFreeze(),
-      onSpCopy: () => { try { navigator.clipboard.writeText(this.spConfigText() + '\n'); } catch (e) {} },
+      spCopy: this.copyName('sp'), onSpCopy: () => this.copy('sp', this.spConfigText() + '\n'),
+      onSpReset: () => this.spReset(),
     };
   }
   setArchRange(r) { this.setState({ archRange: r }); this._arch = null; this.fetchArchive(); }
@@ -4207,37 +4174,23 @@ class Component extends DcLite {
   // no-ops on the zero-size guard, so calling both would be harmless — this just names the intent).
   drawGround() { this.drawChart(this.state.groundProj === 'flat' ? 'map' : 'globe'); }
   rvArchive() {
-    const hi = this.state.bridgeInfo && this.state.bridgeInfo.history;
-    const range = this.state.archRange || '24h';
-    const chip = (r) => 'font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.04em;padding:3px 10px;cursor:pointer;background:transparent;border:1px solid ' +
-      (r === range ? 'var(--txt3);color:var(--txt)' : 'var(--line);color:var(--txt3)');
-    const days = hi ? hi.days : 0;
-    // What is on disk AND how long the daemon keeps it (its -R window, reported since 0.8), so the two
-    // never disagree on the panel; size says what that costs.
-    const mb = hi && hi.bytes ? (hi.bytes >= 1048576 ? (hi.bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(hi.bytes / 1024)) + ' KB') : '';
-    // No recorder: the browser log's minute tier, once a read has found any (archLog is null until then).
-    const lg = !hi && this._archLog, logOn = !!(lg && lg.days > 0), tl = this.telemetryLog;
-    const keepD = tl ? Math.round(tl.retention / 86400) : 0;
+    const hi = this.state.bridgeInfo && this.state.bridgeInfo.history, range = this.state.archRange || '24h';
+    const lg = !hi && this._archLog, logOn = !!(lg && lg.days > 0), tl = this.telemetryLog;      // archLog is null until the log was read once
+    const days = (n) => n + (n === 1 ? ' day' : ' days'), size = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+    const keeps = !tl || !tl.retention ? '' : tl.retention >= 3650 * 86400 ? ' It keeps all of them.' : ` It keeps ${days(Math.round(tl.retention / 86400))}.`;
+    const reading = this._arch && this._arch.src === (hi ? 'pccd' : 'browser') ? '' : ' Reading…';
+    // The recordings are of the real clock, so a simulation does not show them.
+    const sim = this.appMode() === 'simulation' && !this._reviewing;
     return {
-      archShown: !!hi || logOn,
-      archAbsent: !hi && !!lg && !logOn,   // ARCHIVE tab honest empty state: nothing recorded on either side
-      archOffOn: !!hi,                      // the chrony offset is pccd's; the browser log has none
-      archTimTitle: hi ? 'ARCHIVE — OFFSET TO GPS TIME' : 'ARCHIVE — DRIFT AND TEMPERATURE',
-      archTimNote: hi ? 'TOP: OFFSET SENT TO chrony · BAND = MIN/MAX · ONE POINT PER ~8 s. BOTTOM: DRIFT ppm (RED) · DIE TEMP (AMBER).'
-        : 'DRIFT ppm (RED) · DIE TEMP (AMBER) · 1-MIN MEAN.',
-      archSkyTag: hi ? 'DAEMON · AGGREGATE' : 'BROWSER LOG · 1-MIN',
-      archSkyNote: hi ? 'C/N0 MEAN (RED) · MAX (DASHED) · SATS USED (AMBER, RIGHT SCALE) · ONE SNAPSHOT PER 60 s'
-        : 'C/N0 MEAN (RED) · SATS USED (AMBER, RIGHT SCALE) · 1-MIN MEAN',
-      archAbsentTitle: tl && tl.enabled ? 'NO RECORDING YET' : 'NO RECORDER',
-      archAbsentMsg: tl && tl.enabled ? 'Connect the clock to start the browser log.' : 'Turn on the browser log in EXPORT, or connect through pccd.',
-      archCaption: hi ? ('pccd ARCHIVE · ' + days + (days === 1 ? ' DAY' : ' DAYS') + ' ON DISK' + (mb ? ' · ' + mb : '') +
-        (hi.retain ? ' · KEEPS ' + hi.retain + ' DAYS' : '') + (hi.from ? ' · SINCE ' + hi.from : '') +
-        (this._arch && this._arch.src === 'pccd' ? '' : ' · FETCHING…'))   // fetched-and-empty is the charts' honest state, not a wait
-        : logOn ? ('BROWSER LOG · ' + lg.days + (lg.days === 1 ? ' DAY' : ' DAYS') + (keepD ? (keepD >= 3650 ? ' · KEEPS ALL' : ' · KEEPS ' + keepD + ' DAYS') : '') +
-          (lg.since ? ' · SINCE ' + lg.since : '') + (this._arch && this._arch.src === 'browser' ? '' : ' · READING…')) : '',
-      archR6Style: chip('6h'), archR24Style: chip('24h'), archR7Style: chip('7d'), archR30Style: chip('30d'), archRAllStyle: chip('all'),
-      onArchR6: () => this.setArchRange('6h'), onArchR24: () => this.setArchRange('24h'),
-      onArchR7: () => this.setArchRange('7d'), onArchR30: () => this.setArchRange('30d'), onArchRAll: () => this.setArchRange('all'),
+      archShown: !sim && (!!hi || logOn), archAbsent: sim || (!hi && !!lg && !logOn),
+      archOffOn: !!hi,                      // the offset is pccd's; the browser log has none
+      archTimTitle: hi ? 'Recorded offset to GPS time' : 'Recorded drift and temperature',
+      archTimNote: hi ? 'Above: offset of this computer, as chrony gets it. Band: least and most.' : 'One mean for each minute.',
+      archAbsentMsg: sim ? 'The recordings are of the real clock. End the simulation to see them.'
+        : tl && tl.enabled ? 'No recording yet. Connect the clock to start the browser log.' : 'Nothing records. Turn on the browser log in EXPORT, or connect through pccd.',
+      archCaption: (hi ? `pccd has ${days(hi.days)}${hi.bytes ? ', ' + size(hi.bytes) : ''}${hi.from ? ', since ' + hi.from : ''}.${hi.retain ? ` It keeps ${days(hi.retain)}.` : ''}`
+        : logOn ? `The browser log has ${days(lg.days)}${lg.since ? ', since ' + lg.since : ''}.${keeps}` : '') + (hi || logOn ? reading : ''),
+      archRanges: [['6h', '6 h'], ['24h', '24 h'], ['7d', '7 d'], ['30d', '30 d'], ['all', 'All']].map(([k, name]) => ({ k, name, on: k === range, pick: () => this.setArchRange(k) })),
     };
   }
 

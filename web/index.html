@@ -706,30 +706,15 @@
         </sc-if>
 
         <sc-if value="{{sec_archive}}" hint-placeholder-val="{{false}}">
-          <div data-screen-label="Archive" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;max-width:1560px">
-            <sc-if value="{{archShown}}">
-              <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">08 · SKY ARCHIVE</span>
-                  <span class="lbl lbl--nano">{{archSkyTag}}</span>
-                </div>
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:27px;padding:4px 11px;background:var(--strip);border-bottom:1px solid var(--line);flex-wrap:wrap"><span class="lbl">RANGE</span><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><button onClick="{{onArchR6}}" style="{{archR6Style}}">6H</button><button onClick="{{onArchR24}}" style="{{archR24Style}}">24H</button><button onClick="{{onArchR7}}" style="{{archR7Style}}">7D</button><button onClick="{{onArchR30}}" style="{{archR30Style}}">30D</button><button onClick="{{onArchRAll}}" style="{{archRAllStyle}}">ALL</button></div></div><div style="padding:6px 12px 0;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.05em;color:var(--txt3)">{{archCaption}}</div>
-                <div style="padding:8px 12px 8px"><canvas ref="{{refArchSky}}" style="width:100%;height:280px;display:block"></canvas></div>
-                <div style="padding:0 12px 12px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">{{archSkyNote}}</div>
-              </section>
-            </sc-if>
-            <sc-if value="{{archAbsent}}" hint-placeholder-val="{{false}}">
-              <section class="mod">
-                <div style="padding:var(--pad-panel-y) var(--pad-panel-x) 0"><span class="lbl">08 · SKY ARCHIVE</span></div>
-                <div style="margin:12px;padding:12px;background:var(--well);border:1px solid var(--line2)">
-                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-                    <span style="width:8px;height:8px;background:var(--none)"></span>
-                    <span style="font-family:var(--mono);font-size:var(--fs-label);font-weight:700;letter-spacing:.08em;color:var(--none)">{{archAbsentTitle}}</span>
-                  </div>
-                  <div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.05em;color:var(--txt3);line-height:1.7">{{archAbsentMsg}}</div>
-                </div>
-              </section>
-            </sc-if>
+          <div class="room" data-screen-label="Archive">
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Signal and satellites</h2><sc-if value="{{archShown}}" hint-placeholder-val="{{false}}"><div class="mod__tools"><div class="seg" role="group" aria-label="Range"><sc-for list="{{archRanges}}" as="r"><button class="seg__btn" aria-pressed="{{r.on}}" onClick="{{r.pick}}">{{r.name}}</button></sc-for></div></div></sc-if></div>
+              <sc-if value="{{archShown}}" hint-placeholder-val="{{false}}">
+                <div class="mod__body"><figure class="plot plot--3" data-theme="dark"><canvas role="img" aria-label="Recorded signal strength and number of satellites" ref="{{refArchSky}}"></canvas><figcaption class="keys"><span class="key" data-key="led">C/N₀, mean</span><sc-if value="{{archOffOn}}" hint-placeholder-val="{{false}}"><span class="key">C/N₀, strongest</span></sc-if><span class="key" data-key="acq">Satellites used</span></figcaption></figure></div>
+                <div class="mod__foot"><p class="legend">{{archCaption}}</p></div>
+              </sc-if>
+              <sc-if value="{{archAbsent}}" hint-placeholder-val="{{false}}"><div class="mod__body"><p class="note">{{archAbsentMsg}}</p></div></sc-if>
+            </section>
           </div>
         </sc-if>
         <sc-if value="{{sec_export}}" hint-placeholder-val="{{false}}">
@@ -885,180 +870,76 @@
         </sc-if>
 
         <sc-if value="{{sec_timing}}" hint-placeholder-val="{{false}}">
-          <div data-screen-label="Timing" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:flex;flex-direction:column;gap:14px;max-width:1560px">
+          <div class="room" data-screen-label="Timing">
+            <div class="half">
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Phase</h2><span class="mod__stat" data-state="{{ppsState}}">{{ppsBanner}}</span></div>
+                <div class="mod__body"><figure class="plot" data-theme="dark"><canvas role="img" aria-label="Phase of each pulse over the last 30 minutes" ref="{{refPhase}}"></canvas></figure></div>
+                <div class="mod__foot"><p class="legend">Each pulse from their median, stamped by the clock in steps of 12.5 ns. Band: ±1σ. Amber line: pulses were missing.</p></div>
+              </section>
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Drift and die temperature</h2></div>
+                <div class="mod__body"><figure class="plot" data-theme="dark"><canvas role="img" aria-label="Drift of the 32 kHz crystal and die temperature over the last 30 minutes" ref="{{refStair}}"></canvas></figure></div>
+                <div class="mod__foot"><p class="legend">32 kHz crystal against GPS: calerr · 10⁶ / (32768 · 63) ppm, one step for each calibration.</p></div>
+              </section>
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Drift against temperature</h2><span class="mod__stat" data-state="{{fitState}}">{{fitStatus}}</span></div>
+                <div class="mod__body"><figure class="plot" data-theme="dark"><canvas role="img" aria-label="Drift of the 32 kHz crystal against die temperature" ref="{{refPpmtemp}}"></canvas><figcaption class="keys"><span class="key" data-key="gps">One calibration</span><span class="key" data-key="acq">Fit</span></figcaption></figure></div>
+              </section>
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">Allan deviation</h2><span class="mod__stat">FREE-RUNNING</span></div>
+                <div class="mod__body"><figure class="plot" data-theme="dark"><canvas role="img" aria-label="Allan deviation and Hadamard deviation over the averaging time" ref="{{refAdev}}"></canvas><figcaption class="keys"><span class="key" data-key="led">Allan, $PMADEV</span><span class="key" data-key="acq">Hadamard, $PMHDEV</span><span class="key">White FM</span></figcaption></figure></div>
+              </section>
+            </div>
+
             <section class="mod">
-              <div class="panelhead">
-                <span class="lbl">06 · TIMING — PPS HOST-TIMESTAMPING</span>
-                <span style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.1em;color:{{ppsBannerC}}">{{ppsBanner}}</span>
+              <div class="mod__head"><h2 class="mod__title">Temperature compensation</h2><span class="mod__stat" data-state="{{tcState}}">{{tcSays}}</span></div>
+              <div class="mod__body">
+                <div class="split">
+                  <div class="table" role="table" aria-label="Temperature model of each crystal">
+                    <div class="table__row" role="row"><span class="table__h" role="columnheader"></span><span class="table__h" role="columnheader">LSE, clock</span><span class="table__h" role="columnheader">LSE, fit</span><span class="table__h" role="columnheader">HSE, clock</span></div>
+                    <div class="table__rows" role="rowgroup"><sc-for list="{{tcRows}}" as="r" hint-placeholder-count="7"><div class="table__row" role="row"><span class="table__k" role="rowheader">{{r.k}}</span><span class="table__v" role="cell" data-state="{{r.lseState}}">{{r.lse}}</span><span class="table__v" role="cell" data-state="{{r.fitState}}">{{r.fit}}</span><span class="table__v" role="cell" data-state="{{r.hseState}}">{{r.hse}}</span></div></sc-for></div>
+                  </div>
+                  <div class="stack">
+                    <div class="line line--ends"><h3 class="name">The fit for <span class="keep">config.txt</span></h3><button class="btn btn--mini" disabled="{{tcNoCopy}}" onClick="{{onTcCopy}}">{{tcCopy}}</button></div>
+                    <pre class="code">{{tcBlock}}</pre>
+                  </div>
+                </div>
+              </div>
+              <div class="mod__foot"><p class="legend">LSE: 32 kHz crystal of the battery clock. HSE: crystal of the processor. {{tcRead}}</p></div>
+            </section>
+
+            <section class="mod">
+              <div class="mod__head"><h2 class="mod__title">Signal path in <span class="keep">pccd</span></h2><span class="mod__stat" data-state="{{spState}}">{{spChip}}</span><sc-if value="{{spOn}}" hint-placeholder-val="{{false}}"><div class="mod__tools"><button class="btn" disabled="{{spAtRec}}" onClick="{{onSpReset}}">Reset to recommended</button></div></sc-if></div>
+              <div class="mod__body">
+                <sc-if value="{{spAbsent}}" hint-placeholder-val="{{false}}"><p class="note">{{spAbsentMsg}}</p></sc-if>
+                <sc-if value="{{spOn}}" hint-placeholder-val="{{false}}">
+                  <div class="rack" role="list" aria-label="What the filter does"><sc-for list="{{spRack}}" as="c"><div class="rack__cell" role="listitem"><div class="rack__k">{{c.k}}</div><div class="rack__v">{{c.v}}<span class="unit">{{c.u}}</span></div><div class="rack__s">{{c.s}}</div></div></sc-for></div>
+                  <div class="split">
+                    <div class="stack stack--fill">
+                      <figure class="plot plot--fill" data-theme="dark"><canvas role="img" aria-label="Raw offsets, the gate, and the filtered offsets" ref="{{refSignalPath}}"></canvas></figure>
+                      <div class="line line--ends"><p class="legend">{{spCaption}}</p><button class="btn" onClick="{{onSpRefresh}}">{{spRefreshLabel}}</button></div>
+                    </div>
+                    <div class="stack"><sc-for list="{{spKnobs}}" as="k"><div class="slide"><span class="name"><span class="keep">{{k.name}}</span></span><span class="slide__v" data-state="{{k.state}}">{{k.val}}</span><input class="range" type="range" min="{{k.min}}" max="{{k.max}}" step="{{k.step}}" value="{{k.val}}" onInput="{{k.set}}" aria-label="{{k.name}}"><span class="legend slide__n">{{k.note}}</span><button class="btn btn--mini" disabled="{{k.atRec}}" onClick="{{k.rec}}" aria-label="{{k.recName}}">{{k.recVal}}</button></div></sc-for></div>
+                  </div>
+                  <div class="line line--ends"><h3 class="name"><span class="keep">chrony.conf</span></h3><button class="btn btn--mini" onClick="{{onSpCopy}}">{{spCopy}}</button></div>
+                  <pre class="code">{{spConfig}}</pre>
+                </sc-if>
               </div>
             </section>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px;align-items:stretch">
-              <section class="mod mod--col">
-                <div class="panelhead">
-                  <span class="lbl">PHASE AT PPS EDGE</span>
-                  <span class="lbl lbl--nano">FROM THEIR MEDIAN · BAND = ±1σ</span>
-                </div>
-                <div style="padding:12px;flex:1">
-                  <canvas ref="{{refPhase}}" style="width:100%;height:240px;display:block"></canvas>
-                </div>
-                <div style="padding:0 12px 10px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">FIRMWARE TIMESTAMP · SYSTICK ≈12.5 ns · NO USB JITTER</div>
-              </section>
-              <section class="mod mod--col">
-                <div class="panelhead">
-                  <span class="lbl">OSCILLATOR DRIFT + DIE TEMP</span>
-                  <span class="lbl lbl--nano">CAL WINDOW 63 s → STAIRCASE</span>
-                </div>
-                <div style="padding:12px;flex:1">
-                  <canvas ref="{{refStair}}" style="width:100%;height:240px;display:block"></canvas>
-                </div>
-                <div style="padding:0 12px 10px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">ppm = calerr · 10⁶ / (32768 · 63) · ONE STEP PER RTC CALIBRATION</div>
-              </section>
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px;align-items:stretch">
-              <section class="mod mod--col">
-                <div class="panelhead">
-                  <span class="lbl">DRIFT VS DIE TEMP</span>
-                  <span style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.1em;color:{{fitStatusC}}">{{fitStatus}}</span>
-                </div>
-                <div style="padding:12px;flex:1">
-                  <canvas ref="{{refPpmtemp}}" style="width:100%;height:250px;display:block"></canvas>
-                </div>
-                <div style="padding:0 12px 10px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">AMBER = FIT OF THE 32 kHz CRYSTAL</div>
-              </section>
-              <section class="mod mod--col">
-                <div class="panelhead">
-                  <span class="lbl">ALLAN DEVIATION</span>
-                  <span class="lbl lbl--nano">FREE-RUNNING · σ_y(τ)</span>
-                </div>
-                <div style="padding:12px;flex:1">
-                  <canvas ref="{{refAdev}}" style="width:100%;height:250px;display:block"></canvas>
-                </div>
-                <div style="padding:0 12px 10px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">FIRMWARE MODE_ADEV / $PMADEV · AMBER = HADAMARD · DASHED = τ^-½ WHITE FM</div>
-              </section>
-              <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">TEMP COMP · FIRMWARE</span>
-                  <span style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.1em;color:{{fwTcStateC}}">{{fwTcState}}</span>
-                </div>
-                <div class="row"><span class="sub">HSE — system clock</span><span class="val">{{fwTcHse}}</span></div>
-                <div class="row"><span class="sub">LSE — battery RTC</span><span class="val">{{fwTcLse}}</span></div>
-                <div class="row"><span class="sub">Learned die range</span><span class="val">{{fwTcRange}}</span></div>
-                <div class="row row--plain"><span class="sub">Read back</span><span style="font-family:var(--mono);font-size:var(--fs-data-sm);color:var(--txt3)">{{fwTcMeta}}</span></div>
-                <div style="padding:0 12px 10px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">READ VIA tc_dump = on → $PMTXTC · APPLIED IN HOLDOVER</div>
-              </section>
-              <section class="mod">
-                <div class="panelhead">
-                  <span class="lbl">TEMP COMP · HOST FIT</span>
-                  <span class="lbl lbl--nano">CROSS-CHECK</span>
-                </div>
-                <div class="row"><span class="sub">k0 / k1 / k2 (ref 25 °C)</span><span class="val">{{fitK0}} / {{fitK1}} / {{fitK2}}</span></div>
-                <div class="row"><span class="sub">Samples</span><span class="val">{{fitN}}</span></div>
-                <div class="row"><span class="sub">Temp spread</span><span class="val">{{fitSpread}}</span></div>
-                <div class="row"><span class="sub">Fit residual RMS</span><span class="val">{{fitRms}}</span></div>
-                <div class="row"><span class="sub">Compensation state</span><span style="font-family:var(--mono);font-size:var(--fs-data-sm);color:{{compStateC}}">{{compState}}</span></div>
-                <div style="margin:10px 12px;padding:8px 10px;background:var(--well);border:1px solid var(--line2);font-family:var(--mono);font-size:var(--fs-label);color:var(--txt);white-space:pre;overflow-x:auto;line-height:1.7">{{compLine}}</div>
-                <div style="padding:0 12px 12px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6" title="USB cannot measure absolute UTC offset (≈1 ms). The charts show jitter, stability and drift.">NEEDS FIRMWARE WITH pps=on ($PMTXTS + DIE TEMP). COPY THE tc_* BLOCK INTO config.txt. tc_seed=on GOES LAST.</div>
-              </section>
 
-              <!-- 07 · SIGNAL PATH — the pccd prefilter explainer (real pf_push math on a labelled model) -->
-              <section style="background:var(--panel);border:1px solid var(--line);grid-column:1/-1">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:27px;padding:4px 11px;background:var(--strip);border-bottom:1px solid var(--line);flex-wrap:wrap">
-                  <span class="lbl">07 · SIGNAL PATH — pccd PREFILTER</span>
-                  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-                    <span style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.1em;color:{{spChipCol}}">{{spChipTxt}}</span>
-                    <button onClick="{{onSpReset}}" style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.1em;color:var(--txt2);background:transparent;border:1px solid var(--line2);padding:3px 9px;cursor:pointer">RESET → RECOMMENDED</button>
-                  </div>
+            <sc-if value="{{archShown}}" hint-placeholder-val="{{false}}">
+              <section class="mod">
+                <div class="mod__head"><h2 class="mod__title">{{archTimTitle}}</h2><div class="mod__tools"><div class="seg" role="group" aria-label="Range"><sc-for list="{{archRanges}}" as="r"><button class="seg__btn" aria-pressed="{{r.on}}" onClick="{{r.pick}}">{{r.name}}</button></sc-for></div></div></div>
+                <div class="mod__body">
+                  <sc-if value="{{archOffOn}}" hint-placeholder-val="{{false}}"><figure class="plot" data-theme="dark"><canvas role="img" aria-label="Recorded offset of the computer to GPS time" ref="{{refArchOffset}}"></canvas></figure></sc-if>
+                  <figure class="plot plot--1" data-theme="dark"><canvas role="img" aria-label="Recorded drift and die temperature" ref="{{refArchAux}}"></canvas></figure>
                 </div>
-                <sc-if value="{{spAbsent}}" hint-placeholder-val="{{false}}">
-                  <div style="margin:12px;padding:12px;background:var(--well);border:1px solid var(--line2);font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.05em;color:var(--txt3);line-height:1.7">{{spAbsentMsg}}</div>
-                </sc-if>
-                <sc-if value="{{spOn}}" hint-placeholder-val="{{false}}">
-                <div>
-                <div style="padding:6px 12px 0;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.05em;color:var(--txt3)">RAW PPS OFFSETS IN · MAD GATE DROPS OUTLIERS · ONE TRIMMED MEAN PER {{spGVal}} OUT · SCATTER ÷ √{{spGVal}}</div>
-                <!-- readout band -->
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-bottom:1px solid var(--line-soft);border-top:1px solid var(--line-soft);margin-top:8px">
-                  <div style="padding:8px 12px;border-right:1px solid var(--line-soft)">
-                    <div class="lbl lbl--stack">RAW → CLEAN RMS</div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-title);font-weight:700;color:var(--txt)">{{spRawRms}}<span style="color:var(--txt3)"> → </span><span style="color:var(--lock)">{{spCleanRms}}</span><span style="font-size:var(--fs-label);font-weight:400;color:var(--txt3)"> µs</span></div>
-                  </div>
-                  <div style="padding:8px 12px;border-right:1px solid var(--line-soft)">
-                    <div class="lbl lbl--stack">REDUCTION</div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-title);font-weight:700;color:var(--txt-hi)">{{spReduction}}</div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.08em;color:var(--txt3);margin-top:3px">AGGREGATE {{spSqrtG}}</div>
-                  </div>
-                  <div style="padding:8px 12px;border-right:1px solid var(--line-soft)">
-                    <div class="lbl lbl--stack">REJECTED</div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-title);font-weight:700;color:var(--txt)"><span style="color:var(--led)">{{spRej}}</span><span style="font-size:var(--fs-label);font-weight:400;color:var(--txt3)"> / {{spTot}}</span></div>
-                  </div>
-                  <div style="padding:8px 12px;border-right:1px solid var(--line-soft)">
-                    <div class="lbl lbl--stack">KEPT</div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-title);font-weight:700;color:var(--txt)">{{spKept}}</div>
-                  </div>
-                  <div style="padding:8px 12px;border-right:1px solid var(--line-soft)">
-                    <div class="lbl lbl--stack">GROUPS OUT</div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-title);font-weight:700;color:var(--txt)">{{spGroups}}</div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.08em;color:var(--txt3);margin-top:3px">1 PER ~{{spGVal}} s</div>
-                  </div>
-                  <div style="padding:8px 12px">
-                    <div class="lbl lbl--stack">GATE</div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-title);font-weight:700;color:var(--txt)">{{spGate}}<span style="font-size:var(--fs-label);font-weight:400;color:var(--txt3)"> µs</span></div>
-                    <div style="font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.08em;color:var(--txt3);margin-top:3px">{{spGateSub}}</div>
-                  </div>
-                </div>
-                <!-- hero canvas -->
-                <div style="padding:12px"><canvas ref="{{refSignalPath}}" style="width:100%;height:320px;display:block"></canvas></div>
-                <!-- control rail -->
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px 24px;padding:0 12px 4px">
-                  <div>
-                    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px"><span class="lbl">GATE σ ×K</span><span style="font-family:var(--mono);font-size:var(--fs-data);color:{{spKCol}}">{{spKVal}}</span></div>
-                    <input type="range" min="{{spKMin}}" max="{{spKMax}}" step="{{spKStep}}" value="{{spKVal}}" onInput="{{onSpK}}" aria-label="gate sigma multiplier" style="width:100%">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:1px"><button onClick="{{onSpKRec}}" title="snap to recommended" style="font-family:var(--mono);font-size:var(--fs-pico);letter-spacing:.08em;color:var(--txt3);background:transparent;border:0;padding:0;cursor:pointer">REC 3.0</button><span style="font-family:var(--mono);font-size:var(--fs-pico);letter-spacing:.05em;color:var(--txt3)">TIGHTER DROPS GOOD · LOOSER PASSES OUTLIERS</span></div>
-                  </div>
-                  <div>
-                    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px"><span class="lbl">GATE WINDOW</span><span style="font-family:var(--mono);font-size:var(--fs-data);color:{{spWCol}}">{{spWVal}}</span></div>
-                    <input type="range" min="{{spWMin}}" max="{{spWMax}}" step="{{spWStep}}" value="{{spWVal}}" onInput="{{onSpW}}" aria-label="gate window samples" style="width:100%">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:1px"><button onClick="{{onSpWRec}}" title="snap to recommended" style="font-family:var(--mono);font-size:var(--fs-pico);letter-spacing:.08em;color:var(--txt3);background:transparent;border:0;padding:0;cursor:pointer">REC 64</button><span style="font-family:var(--mono);font-size:var(--fs-pico);letter-spacing:.05em;color:var(--txt3)">RING FOR MEDIAN + MAD</span></div>
-                  </div>
-                  <div>
-                    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px"><span class="lbl">GROUP SIZE</span><span style="font-family:var(--mono);font-size:var(--fs-data);color:{{spGCol}}">{{spGVal}}</span></div>
-                    <input type="range" min="{{spGMin}}" max="{{spGMax}}" step="{{spGStep}}" value="{{spGVal}}" onInput="{{onSpG}}" aria-label="trimmed-mean group size" style="width:100%">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:1px"><button onClick="{{onSpGRec}}" title="snap to recommended" style="font-family:var(--mono);font-size:var(--fs-pico);letter-spacing:.08em;color:var(--txt3);background:transparent;border:0;padding:0;cursor:pointer">REC 8</button><span style="font-family:var(--mono);font-size:var(--fs-pico);letter-spacing:.05em;color:var(--txt3)">SCATTER ÷ √GROUP</span></div>
-                  </div>
-                  <div>
-                    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px"><span class="lbl">σ FLOOR µs</span><span style="font-family:var(--mono);font-size:var(--fs-data);color:{{spFCol}}">{{spFVal}}</span></div>
-                    <input type="range" min="{{spFMin}}" max="{{spFMax}}" step="{{spFStep}}" value="{{spFVal}}" onInput="{{onSpF}}" aria-label="sigma floor microseconds" style="width:100%">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:1px"><button onClick="{{onSpFRec}}" title="snap to recommended" style="font-family:var(--mono);font-size:var(--fs-pico);letter-spacing:.08em;color:var(--txt3);background:transparent;border:0;padding:0;cursor:pointer">REC 5</button><span style="font-family:var(--mono);font-size:var(--fs-pico);letter-spacing:.05em;color:var(--txt3)">NEVER GATE TIGHTER THAN THIS</span></div>
-                  </div>
-                  <div>
-                    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px"><span class="lbl">corrtimeratio</span><span style="font-family:var(--mono);font-size:var(--fs-data);color:{{spCCol}}">{{spCVal}}</span></div>
-                    <input type="range" min="{{spCMin}}" max="{{spCMax}}" step="{{spCStep}}" value="{{spCVal}}" onInput="{{onSpC}}" aria-label="chrony corrtimeratio" style="width:100%">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:1px"><button onClick="{{onSpCRec}}" title="snap to recommended" style="font-family:var(--mono);font-size:var(--fs-pico);letter-spacing:.08em;color:var(--txt3);background:transparent;border:0;padding:0;cursor:pointer">REC 10</button><span style="font-family:var(--mono);font-size:var(--fs-pico);letter-spacing:.05em;color:var(--txt3)">DOWNSTREAM · CHRONY CORRECTION PACING</span></div>
-                  </div>
-                  <div style="display:flex;align-items:flex-end;gap:8px">
-                    <button onClick="{{onSpFreeze}}" style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.1em;color:var(--txt2);background:transparent;border:1px solid var(--line2);padding:4px 11px;cursor:pointer">{{spFreezeLabel}}</button>
-                    <button onClick="{{onSpRefresh}}" style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.1em;color:var(--txt3);background:transparent;border:1px solid var(--line2);padding:4px 11px;cursor:pointer">{{spRefreshLabel}}</button>
-                  </div>
-                </div>
-                <!-- chrony.conf emission -->
-                <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px 2px"><span class="lbl">chrony.conf</span><button onClick="{{onSpCopy}}" style="font-family:var(--mono);font-size:var(--fs-nano);letter-spacing:.1em;color:var(--txt2);background:transparent;border:1px solid var(--line2);padding:3px 9px;cursor:pointer">COPY</button></div>
-                <div style="margin:0 12px;padding:8px 10px;background:var(--well);border:1px solid var(--line2);font-family:var(--mono);font-size:var(--fs-label);color:var(--txt);white-space:pre;overflow-x:auto;line-height:1.7">{{spConfig}}</div>
-                <div style="padding:8px 12px 12px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">{{spCaption}}</div>
-                </div>
-                </sc-if>
+                <div class="mod__foot line line--ends"><p class="legend">{{archTimNote}}</p><p class="legend">{{archCaption}}</p></div>
               </section>
-
-              <sc-if value="{{archShown}}">
-              <section style="background:var(--panel);border:1px solid var(--line);grid-column:1/-1">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:27px;padding:4px 11px;background:var(--strip);border-bottom:1px solid var(--line);flex-wrap:wrap"><span class="lbl">{{archTimTitle}}</span><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><button onClick="{{onArchR6}}" style="{{archR6Style}}">6H</button><button onClick="{{onArchR24}}" style="{{archR24Style}}">24H</button><button onClick="{{onArchR7}}" style="{{archR7Style}}">7D</button><button onClick="{{onArchR30}}" style="{{archR30Style}}">30D</button><button onClick="{{onArchRAll}}" style="{{archRAllStyle}}">ALL</button></div></div><div style="padding:6px 12px 0;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.05em;color:var(--txt3)">{{archCaption}}</div>
-                <sc-if value="{{archOffOn}}"><div style="padding:8px 12px 4px"><canvas ref="{{refArchOffset}}" style="width:100%;height:200px;display:block"></canvas></div></sc-if>
-                <div style="padding:8px 12px 8px"><canvas ref="{{refArchAux}}" style="width:100%;height:130px;display:block"></canvas></div>
-                <div style="padding:0 12px 12px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.06em;color:var(--txt3);line-height:1.6">{{archTimNote}}</div>
-              </section>
-              </sc-if>
-            </div>
+            </sc-if>
           </div>
         </sc-if>
-
         <sc-if value="{{sec_connect}}" hint-placeholder-val="{{false}}">
           <div data-screen-label="Connect" style="animation:pcc-in var(--t-room) var(--ease-ui) both;padding:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(370px,1fr));gap:14px;align-items:start;max-width:1180px">
             <section class="mod">

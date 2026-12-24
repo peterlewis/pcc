@@ -3,10 +3,12 @@
 process.env.TZ = 'UTC';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readout, second, setTime, startApp, TICKS } from './app.mjs';
+import { inside, readout, second, setTime, startApp, TICKS, withClock, withSim } from './app.mjs';
+import { all, has, one, show, words } from './markup.mjs';
 import { fakeCanvas, frame, newSession, tick } from './fakes.mjs';
 import { createRealDevice } from '../js/realdev.js';
-import { drawPhase, drawPpmTemp, drawStair } from '../js/charts.js';
+import { drawPhase, drawPpmTemp, drawSignalPath, drawStair } from '../js/charts.js';
+import { modelStream, runPrefilter } from '../js/prefilter.mjs';
 import { driftFit } from '../js/readings.js';
 
 const T0 = 1798027200;
@@ -100,7 +102,7 @@ test('a computer whose time is out is named, and its pulses are not shown', asyn
     assert.equal(v.ppsBanner, 'COMPUTER 2.1 s OUT');
     assert.deepEqual([v.trBrSt, v.trBrV], ['warn', 'CONNECTED · COMPUTER 2.1 s OUT']);
     assert.deepEqual([v.spOn, v.spAbsent], [false, true]);
-    assert.match(v.spAbsentMsg, /COMPUTER IS 2\.1 s OUT/);
+    assert.match(v.spAbsentMsg, /^This computer is 2\.1 s out\./);
     assert.equal(v.tJitterU, 'ns', 'the clock measures these by itself');
 });
 
@@ -156,3 +158,119 @@ test('DRIFT VS DIE TEMP draws its curve when there is one', () => {
     assert.deepEqual(texts(drawn((c) => drawPpmTemp(c, TOK, [], driftFit([])))), ['NOT MEASURED YET']);
 });
 function steps(from, to, n) { return Array.from({ length: n }, (_, i) => from + (to - from) * i / (n - 1)); }
+
+test('a time axis has its marks at round times', () => {
+    const marks = (span) => texts(drawn((c) => drawPhase(c, TOK, list, span, T0 + 120, 0))).filter((s) => /^−\d+[′h]$|^now$/.test(s)).reverse();
+    assert.deepEqual([900, 1800, 3600, 6 * 3600, 86400].map(marks), [
+        ['−15′', '−10′', '−5′', 'now'], ['−30′', '−20′', '−10′', 'now'], ['−1h', '−45′', '−30′', '−15′', 'now'], ['−6h', '−4h', '−2h', 'now'], ['−24h', '−18h', '−12h', '−6h', 'now']]);
+});
+
+test('SIGNAL PATH keeps its data in the frame and counts the pulses below it', () => {
+    const c = drawn((c) => drawSignalPath(c, TOK, runPrefilter(modelStream({ n: 480, coreSigmaUs: 10, outlierRate: 0.035, outlierMagUs: 120, driftUs: 6, seed: 7 })), {}));
+    const at = c.calls.findIndex(([k]) => k === 'clip'), [, l, t, w, h] = c.calls[at - 1];
+    assert.equal(c.calls[at - 1][0], 'rect');
+    assert.ok(c.calls.findIndex(([k]) => k === 'closePath') > at, 'the gate is drawn after it');
+    assert.ok(l > 20 && t >= 8 && w < 480 && h < 230, [l, t, w, h].join(' '));
+    assert.deepEqual(texts(c).filter((s) => /^\d00$|^0$/.test(s)).sort((a, b) => a - b).slice(-5), ['0', '100', '200', '300', '400']);
+});
+
+// ---- the rest of the room ----
+/// What the clock answers to "tc_dump = on" (dumps.h).
+const MODEL = ['# tempcomp: hse n=7421 lse n=512, die 21..34 C, state A', 'tc_t0 = 40', 'tc_hse_b = 0.04210', 'tc_hse_c = -0.001250', 'tc_lse_a = 21.4200', 'tc_lse_b = 0.17350', 'tc_lse_c = 0.000910',
+    frame('PMTXTC,H,7421,21,34,0.04210,-0.001250,V'), frame('PMTXTC,L,512,21.4200,0.17350,0.000910,V'), 'tc_seed_lo = 21', 'tc_seed_hi = 34'];
+const compensation = (app) => { app.go('timing'); const box = all(show(app), '.mod').find((m) => words(one(m, 'h2')) === 'Temperature compensation'); return { box, rows: Object.fromEntries(all(box, '.table__row').slice(1).map((r) => { const [k, ...v] = all(r, 'span').map(words); return [k, v]; })) }; };
+
+test('TEMPERATURE COMPENSATION: the clock\'s model and the fit of the app, about the same temperature', async () => {
+    const app = await timing();
+    play(app, T0, 5);
+    assert.deepEqual([app.rv().tcSays, app.rv().tcState], ['ASKED, NO ANSWER YET', 'warn']);
+    for (const l of MODEL) app.bridge.line(l);
+    const k = [18.2, 0.17, 0.001], ppm = (T) => k[0] + k[1] * (T - 25) + k[2] * (T - 25) ** 2, S = app.session.S;
+    S.pps.samples.length = 0;
+    for (let i = 0; i < 90; i++) S.pps.samples.push({ t: T0 - 6000 + 64 * i, temp: 16 + (i % 20), ppm: ppm(16 + (i % 20)) });
+    app.onTickStats();
+    const { box, rows } = compensation(app);
+    assert.equal(words(one(box, '.mod__stat')), 'APPLIED IN HOLDOVER');
+    assert.deepEqual(rows['Samples'], ['512', String(S.pps.samples.length), '7,421']);
+    assert.deepEqual(rows['Drift at 40 °C, ppm'], ['21.4200', ppm(40).toFixed(4), '—']);
+    assert.deepEqual(rows['Slope, ppm/°C'], ['0.17350', (k[1] + 2 * k[2] * 15).toFixed(5), '0.04210']);
+    assert.deepEqual(rows['Curve, ppm/°C²'], ['0.000910', '0.001000', '-0.001250']);
+    assert.deepEqual([rows['Die temperature, °C'], rows['State']], [['—', '16–35', '21–34'], ['VALID', 'PARABOLA', 'VALID']]);
+    assert.match(words(one(box, '.code')), /tc_lse_a = .* tc_seed = on$/, 'the lines for config.txt, tc_seed last');
+    for (const l of [frame('PMTXTC,H,12,24,26,0.00000,0.000000,-'), frame('PMTXTC,L,3,0.0000,0.00000,0.000000,-')]) app.bridge.line(l);
+    const { rows: young } = compensation(app);
+    assert.deepEqual([young['Slope, ppm/°C'][0], young['Slope, ppm/°C'][2], young['State'][0]], ['—', '—', 'LEARNING'], 'a model that is not valid yet has no numbers');
+});
+
+test('without a clock TEMPERATURE COMPENSATION has dashes, and nothing to copy', async (t) => {
+    const app = inside(await startApp({ pccd: false }));
+    const { box, rows } = compensation(app);
+    assert.equal(words(one(box, '.mod__stat')), 'NO CLOCK');
+    assert.deepEqual([...new Set(Object.values(rows).flat())], ['—']);
+    assert.ok(all(box, 'button').every((b) => has(b, 'disabled')));
+    assert.equal(compensation(await withSim(t)).rows['Samples'][0], '—', 'the simulation has no model of its own');
+});
+
+test('COPY says what it did', async () => {
+    const app = inside(await startApp({ pccd: false })), had = [];
+    navigator.clipboard = { writeText: async (s) => { had.push(s); } };
+    await app.rv().onSpCopy();
+    assert.deepEqual([app.rv().spCopy, app.rv().tcCopy], ['Copied', 'Copy']);
+    assert.match(had[0], /^# recommended configuration\n[\s\S]*corrtimeratio 10\n$/);
+    navigator.clipboard = { writeText: async () => { throw new Error('not allowed'); } };
+    await app.rv().onSpCopy();
+    assert.equal(app.rv().spCopy, 'Not copied');
+    delete navigator.clipboard;                      // a page that is not on https has none
+    await app.rv().onSpCopy();
+    assert.equal(app.rv().spCopy, 'Not copied');
+});
+
+test('SIGNAL PATH: where its samples come from', async (t) => {
+    const says = (app) => { app.go('timing'); app.spSyncSource(); const v = app.rv(); return [v.spChip, v.spState, v.spOn ? '' : v.spAbsentMsg]; };
+    assert.deepEqual(says(inside(await startApp({ pccd: false }))), ['NO SOURCE', 'absent', 'Connect through pccd, or start a simulation.']);
+    const sim = await withSim(t);
+    assert.deepEqual(says(sim), ['SIMULATED PULSES', 'sim', '']);
+    sim._review = { playT: T0, source: 'pccd' }; sim._replay = { seek() {}, kind: 'pccd' }; sim.enterReview();
+    assert.deepEqual(says(sim), ['NO SOURCE', 'absent', 'A recording holds no raw samples.']);
+    sim.exitReview();
+    assert.deepEqual(says(await withClock({ health: { raw: 9 } })), ['NO SOURCE', 'absent', 'pccd collects raw samples. It has 9 of the 16 that the filter needs.']);
+});
+
+test('SIGNAL PATH: a slider says when it is not at the recommended value, and goes back to it', async (t) => {
+    const app = await withSim(t); app.go('timing'); app.spSyncSource();
+    const knobs = () => app.rv().spKnobs, gate = () => knobs()[0];
+    assert.deepEqual(knobs().map((k) => [k.val, k.state, k.atRec]), [['3.0', '', true], ['64', '', true], ['8', '', true], ['5', '', true], ['10', '', true]]);
+    assert.equal(app.rv().spAtRec, true);
+    const kept = () => +app.rv().spRack.find((c) => c.k === 'Rejected').v, before = kept();
+    gate().set({ target: { value: '2' } });
+    assert.deepEqual([gate().val, gate().state, gate().atRec, app.rv().spAtRec], ['2.0', 'warn', false, false]);
+    assert.ok(kept() > before, 'a narrower gate rejects more');
+    assert.match(app.rv().spConfig, /^# NON-DEFAULT/);
+    gate().rec();
+    assert.deepEqual([gate().val, app.rv().spAtRec, kept()], ['3.0', true, before]);
+});
+
+test('the recordings are of the real clock: a simulation does not show them', async (t) => {
+    const history = { from: '2026-12-20', days: 4, bytes: 2400000, retain: 365 };
+    const app = inside(await startApp({ clock: false, left: true, health: { history } }));
+    app.go('archive');
+    assert.deepEqual([app.rv().archShown, app.rv().archCaption.replace(' Reading…', '')], [true, 'pccd has 4 days, 2.3 MB, since 2026-12-20. It keeps 365 days.']);
+    app.rv().onStandbyExplore();
+    const v = app.rv();
+    assert.deepEqual([v.archShown, v.archAbsent, v.archAbsentMsg], [false, true, 'The recordings are of the real clock. End the simulation to see them.']);
+});
+
+test('in Standby the charts say that there is no clock', async () => {
+    const app = inside(await startApp({ pccd: false }));
+    for (const name of ['phase', 'stair', 'ppmtemp', 'adev']) {
+        const c = app.els[name] = fakeCanvas(400, 200); app.drawChart(name);
+        assert.deepEqual(texts(c), ['NO CLOCK'], name);
+    }
+});
+
+test('a chart in a dark frame has the dark colours on a light page', async () => {
+    const app = inside(await startApp({ pccd: false }));
+    app.setTheme('light');
+    assert.match(app.tok().led, /^light /);
+    assert.match(app.tok({ closest: (q) => (q === '[data-theme]' ? { dataset: { theme: 'dark' } } : null) }).led, /^dark /);
+});

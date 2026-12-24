@@ -93,7 +93,7 @@ test('TIMING has its numbers as soon as the clock is connected', async (t) => {
     assert.equal(P.list.length, 1800);
     assert.ok(P.samples.length > 1300, 'a day of drift against temperature');
     assert.deepEqual([v.tJitter + v.tJitterU, v.tDrift, v.tTemp, v.tHoldSub], ['35ns', '18.4', '24', 'GPS DISCIPLINED']);
-    assert.deepEqual([v.fitStatus, v.fitK2], ['NEEDS 30 SAMPLES OVER 8 °C', '—']);
+    assert.deepEqual([v.fitStatus, v.tcRows.find((r) => r.k.startsWith('Curve')).fit], ['NEEDS 30 SAMPLES OVER 8 °C', '—']);
     const next = play(app, T0 + 1, 5);
     assert.deepEqual(P.list.slice(-7).map((p) => p.t), Array.from({ length: 7 }, (_, i) => next - 7 + i), 'the live pulses follow, one each second');
     assert.deepEqual(rec.asked, ['phase', 'timing'], 'asked once for a connection');
@@ -129,6 +129,6 @@ test('nothing is taken from a recorder whose computer has the wrong time, or fro
 test('the archive has no zero where the recorder has no value', () => {
     const c = fakeCanvas(600, 200), rows = [null, null, 18.4, 18.6].map((ppm, i) => ({ t: T0 + i * 60, ppm, temp: i ? 24 + i : null }));
     drawArchiveAux(c, {}, rows);
-    const marks = c.calls.filter((x) => x[0] === 'fillText').map((x) => String(x[1]));
-    assert.deepEqual(marks.slice(0, 4), ['18.39', '18.61', '27.0°', '25.0°'], 'both scales run over the values that are there');
+    const marks = c.calls.filter((x) => x[0] === 'fillText').map((x) => String(x[1])).filter((s) => s.includes('.'));
+    assert.deepEqual(marks, ['18.39', '18.61', '25.0°', '27.0°'], 'both scales run over the values that are there');
 });

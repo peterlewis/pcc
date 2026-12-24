@@ -1,28 +1,10 @@
 // The frame around the rooms: header, rail, tabs, the readouts on top of each room, the status menu and MONITOR.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { run, setTime, startApp } from './app.mjs';
+import { inside, run, startApp, until, withClock, withSim } from './app.mjs';
 import { all, has, name, one, show, words } from './markup.mjs';
-import { gpsOrbits, tick } from './fakes.mjs';
-import { DEFAULT_CONFIG } from '../js/default-config.js';
 
 const ROOMS = { FACE: ['display'], SKY: ['satellites', 'signal', 'position', 'ground', 'archive', 'export'], TIMING: ['timing'], DEVICE: ['connect', 'devmodes', 'devbright', 'devconfig', 'devadvanced', 'devupdates'] };
-const until = async (ok, what) => { for (let i = 0; i < 200; i++) { if (ok()) return; await tick(10); } assert.fail('never happened: ' + what); };
-const inside = (app) => { app.jumpToApp(); return app; };                    // past the entry screen
-async function withClock(opts = {}) {
-    const app = inside(await startApp({ files: { 'config.txt': DEFAULT_CONFIG }, ...opts }));
-    await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects and its file is read');
-    run(app, 130);
-    return app;
-}
-/// A simulation that runs for two minutes, with satellites in its sky.
-async function withSim(t) {
-    let now = Date.UTC(2026, 11, 24, 12); setTime(now); t.after(() => setTime(null));
-    const app = inside(await startApp({ clock: false, left: true, local: { 'pcc.tle.gps-ops': JSON.stringify({ t: now, txt: gpsOrbits(now) }) } }));
-    app.rv().onStandbyExplore();
-    for (let i = 0; i < 120; i++) { setTime(now += 1000); app.frame(1000); app.onTick(); }
-    return app;
-}
 
 test('the rail and the tabs name the open room and the open tab', async () => {
     const app = inside(await startApp({ pccd: false }));

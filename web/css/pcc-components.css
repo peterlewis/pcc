@@ -24,6 +24,7 @@
 .split { grid-template-columns:minmax(0,1.618fr) minmax(0,1fr); }
 .half { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .stack { display:grid; gap:var(--sp-4); align-content:start; min-width:0; }
+.stack--fill { grid-template-rows:1fr; align-content:stretch; }
 .wide { grid-column:1 / -1; }
 @container room (max-width: 776px) { .split, .half { grid-template-columns:minmax(0,1fr); } }
 @container room (max-width: 610px) { .page { padding:var(--sp-4); } }
@@ -78,8 +79,11 @@
 .mod__stat[data-state="sim"], .mod__stat[data-state="warn"] { color:var(--acq); }
 .mod__stat[data-state="alert"] { color:var(--none); }
 .mod__tools { display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-1) var(--sp-3); margin-left:auto; }
+.mod__stat + .mod__tools { margin-left:0; }
 .mod__body { flex:1; display:grid; gap:var(--sp-4); align-content:start; min-width:0; padding:var(--sp-4); }
 .mod__foot { padding:var(--sp-3) var(--sp-4); border-top:1px solid var(--line-soft); }
+
+.mod__body .split, .mod__body .half { gap:var(--sp-5); }
 
 /* A name and its value. The last row's line falls together with the edge of the module. */
 .rows { margin:0; overflow:hidden; }
@@ -91,6 +95,19 @@
 .row__v[data-state="stale"] { color:var(--txt2); }
 .row__v[data-state="absent"] { color:var(--txt3); }
 .row__v[data-state="alert"] { color:var(--none); }
+
+/* A table, for numbers to compare. Its rows can come from a list, so it is made of plain elements with the roles of a table. */
+.table { display:table; width:100%; border-collapse:collapse; }
+.table__rows { display:table-row-group; }
+.table__row { display:table-row; }
+.table__h, .table__k, .table__v { display:table-cell; padding:var(--sp-2) 0 var(--sp-2) var(--sp-4); border-bottom:1px solid var(--line-soft); text-align:right; vertical-align:baseline; }
+.table__h { font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); color:var(--txt2); }
+.table__k { padding-left:0; font:400 var(--fs-2)/var(--lh-1) var(--sans); text-align:left; color:var(--txt2); }
+.table__v { font:400 var(--fs-2)/var(--lh-1) var(--mono); color:var(--txt-hi); }
+.table__v[data-state="live"] { color:var(--lock); }
+.table__v[data-state="warn"] { color:var(--acq); }
+.table__v[data-state="absent"] { color:var(--txt3); }
+@container room (max-width: 610px) { .table__k, .table__v { font-size:var(--fs-1); } }
 
 /* The recess: what the clock or the app says, inside a module that also has controls. */
 .well { min-width:0; background:var(--well); border:1px solid var(--line-soft); }
@@ -150,9 +167,9 @@ textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); whit
 
 /* A slider: its name, its value, the track, a line about it. */
 .slide { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:var(--sp-1) var(--sp-4); min-width:0; }
-.slide__v { font:400 var(--fs-2)/var(--lh-1) var(--mono); color:var(--txt-hi); }
+.slide__v { font:400 var(--fs-2)/var(--lh-1) var(--mono); text-align:right; color:var(--txt-hi); }
 .slide__v[data-state="warn"] { color:var(--acq); }
-.slide__n { grid-column:1 / -1; }
+.slide__n:last-child { grid-column:1 / -1; }
 .range { grid-column:1 / -1; appearance:none; width:100%; height:var(--sp-5); margin:0; padding:0; background:linear-gradient(var(--line2),var(--line2)) center / 100% 2px no-repeat, repeating-linear-gradient(90deg,var(--line2) 0 1px,transparent 1px var(--sp-4)) center / 100% var(--sp-3) no-repeat; cursor:pointer; }
 .range::-webkit-slider-thumb { appearance:none; width:var(--sp-3); height:var(--sp-5); border:0; border-radius:0; background:linear-gradient(90deg,var(--led) 0 var(--sp-1),var(--panel) var(--sp-1) var(--sp-2),var(--led) var(--sp-2)); }
 .range::-moz-range-thumb { width:var(--sp-3); height:var(--sp-5); border:0; border-radius:0; background:linear-gradient(90deg,var(--led) 0 var(--sp-1),var(--panel) var(--sp-1) var(--sp-2),var(--led) var(--sp-2)); }
@@ -165,6 +182,9 @@ textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); whit
 .plot--1 canvas { height:var(--h-plot-1); }
 .plot--3 canvas { height:var(--h-plot-3); }
 .plot--square canvas { height:auto; aspect-ratio:1; }
+/* As high as the parts beside it, but no lower than --3. Its canvas has no height of its own, so it cannot push the frame. */
+.plot--fill { min-height:var(--h-plot-3); }
+.plot--fill canvas { position:absolute; inset:0; height:100%; }
 .keys { display:flex; flex-wrap:wrap; gap:var(--sp-1) var(--sp-4); }
 .plot .keys { padding:0 var(--sp-4) var(--sp-3); }
 .key { display:inline-flex; align-items:center; gap:var(--sp-2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); color:var(--txt2); }

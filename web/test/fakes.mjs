@@ -36,17 +36,31 @@ export function gpsOrbits(ms) {
 
 /// A canvas that keeps what was drawn on it: `calls` holds [name, ...arguments] of each drawing call.
 export function fakeCanvas(w = 400, h = 400) {
-    const calls = [], state = {};
+    const calls = [], state = { font: '10px sans-serif', textAlign: 'start', textBaseline: 'alphabetic' }, saved = [];
+    let at = [1, 0, 0, 1, 0, 0];
+    const by = ([a, b, c, d, e, f]) => { const [A, B, C, D, E, F] = at; at = [A * a + C * b, B * a + D * b, A * c + C * d, B * c + D * d, A * e + C * f + E, B * e + D * f + F]; };
+    const px = () => parseFloat(state.font), wide = (text) => 0.65 * px() * String(text).length;      // a letter of B612 Mono
+    /// The box that a text fills, from its corners on the page.
+    const box = (text, x, y) => {
+        const l = x - wide(text) * ({ center: 0.5, right: 1, end: 1 }[state.textAlign] || 0), t = y - px() * { top: 0, middle: 0.5, bottom: 1, alphabetic: 0.8 }[state.textBaseline];
+        const X = [], Y = []; for (const u of [l, l + wide(text)]) for (const v of [t, t + px()]) { X.push(at[0] * u + at[2] * v + at[4]); Y.push(at[1] * u + at[3] * v + at[5]); }
+        return { text: String(text), px: px(), font: state.font, l: Math.min(...X), r: Math.max(...X), t: Math.min(...Y), b: Math.max(...Y) };
+    };
+    const moves = {
+        save: () => saved.push([at, { ...state }]), restore: () => { const [m, was] = saved.pop(); at = m; Object.assign(state, was); },
+        setTransform: (...m) => { at = m; }, translate: (x, y) => by([1, 0, 0, 1, x, y]), rotate: (a) => by([Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0]),
+    };
     const ctx = new Proxy(state, {
         set: (t, k, v) => { t[k] = v; return true; },
         get: (t, k) => (k in t ? t[k] : (...a) => {
             const call = [k, ...a];
             Object.defineProperty(call, 'ink', { value: { fill: t.fillStyle, stroke: t.strokeStyle, align: t.textAlign } });      // as they were at the time
-            calls.push(call);
-            return /Gradient$/.test(k) ? { addColorStop() {} } : k === 'measureText' ? { width: 6 * String(a[0]).length } : undefined;
+            if (k === 'fillText') Object.defineProperty(call, 'box', { value: box(...a) });
+            calls.push(call); moves[k]?.(...a);
+            return /Gradient$/.test(k) ? { addColorStop() {} } : k === 'measureText' ? { width: wide(a[0]) } : undefined;
         }),
     });
-    return { clientWidth: w, clientHeight: h, width: 0, height: 0, getContext: () => ctx, calls };
+    return { clientWidth: w, clientHeight: h, width: 0, height: 0, getContext: () => ctx, calls, labels: () => calls.filter(([k]) => k === 'fillText').map((c) => c.box) };
 }
 
 export const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));

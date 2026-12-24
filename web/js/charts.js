@@ -39,8 +39,7 @@ export function c2d(canvas) {
   return { ctx, w, h };
 }
 
-const F9 = '9px "B612 Mono", monospace';
-const F10 = '10px "B612 Mono", monospace';
+const FONT = '11px "B612 Mono", monospace', LETTER = 7.15;      // px that a letter of it takes
 
 function clear(ctx, w, h, tok) { ctx.clearRect(0, 0, w, h); ctx.fillStyle = tok.inset; ctx.fillRect(0, 0, w, h); }
 
@@ -48,6 +47,24 @@ function sq(ctx, x, y, s) { ctx.fillRect(x - s / 2, y - s / 2, s, s); }
 
 // The scale mark for a frame of that half height: the largest of 1, 2 and 5 times a power of ten that is not above it.
 const roundMark = (half) => { const p = 10 ** Math.floor(Math.log10(half)); return [5, 2, 1].map((k) => k * p).find((v) => v <= half); };
+/// A number for a label, with a real minus sign.
+const signed = (v, digits = 0) => v.toFixed(digits).replace('-', '−');
+/// The margin for the labels beside a frame: the smaller of two that holds the longest of them.
+const gutter = (labels) => (labels.every((s) => String(s).length <= 4) ? 34 : 55);
+/// A text where there is nothing to draw: a line for each sentence, and more where the picture is narrow.
+function say(ctx, w, h, tok, text) {
+  const most = Math.floor((w - 26) / LETTER), lines = [];
+  for (const sentence of text.split(/(?<=\.) /)) {
+    lines.push('');
+    for (const word of sentence.split(' ')) {
+      const line = lines.pop(), more = line ? line + ' ' + word : word;
+      if (more.length <= most || !line) lines.push(more); else lines.push(line, word);
+    }
+  }
+  ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  lines.forEach((line, i) => ctx.fillText(line, w / 2, h / 2 + 17 * (i - (lines.length - 1) / 2)));
+}
+export function drawNothing(canvas, tok, text) { const { ctx, w, h } = c2d(canvas); clear(ctx, w, h, tok); say(ctx, w, h, tok, text); }
 const inLast = (sec) => 'IN THE LAST ' + (sec >= 7200 ? Math.round(sec / 3600) + ' H' : Math.round(sec / 60) + ' MIN');
 /// The points from `from` on, and the last one before them: a line comes into the frame from there.
 const since = (pts, from) => { const i = pts.findIndex((p) => p.t >= from); return i < 0 ? [] : pts.slice(Math.max(0, i - 1)); };
@@ -157,10 +174,10 @@ export function drawSky(canvas, tok, data, opts) {
   }
   ctx.globalAlpha = 0.6; ctx.stroke(); ctx.globalAlpha = 1;
   ctx.strokeStyle = tok.line2; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
-  ctx.fillStyle = tok.txt3; ctx.font = F10; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = tok.txt3; ctx.font = FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText('N', cx, cy - R - 11); ctx.fillText('S', cx, cy + R + 11);
   ctx.fillText('E', cx + R + 11, cy); ctx.fillText('W', cx - R - 11, cy);
-  ctx.font = F9; ctx.textAlign = 'left';
+  ctx.font = FONT; ctx.textAlign = 'left';
   ctx.fillText('30°', cx + 3, cy - (60 / 90) * R - 5);
   ctx.fillText('60°', cx + 3, cy - (30 / 90) * R - 5);
 
@@ -202,7 +219,7 @@ export function drawSky(canvas, tok, data, opts) {
     ctx.globalAlpha = data.sun.el > 0 ? 1 : 0.4;
     ctx.beginPath(); ctx.arc(x, y, 5.5, 0, TAU); ctx.stroke();
     ctx.beginPath(); ctx.arc(x, y, 1.6, 0, TAU); ctx.fill();
-    ctx.font = F9; ctx.fillText('SUN', x + 8, y + 3); ctx.globalAlpha = 1;
+    ctx.font = FONT; ctx.fillText('SUN', x + 8, y + 3); ctx.globalAlpha = 1;
   }
   if (data.moon && data.moon.el > -6) {
     const [x, y] = pt(data.moon.az, data.moon.el);
@@ -210,11 +227,11 @@ export function drawSky(canvas, tok, data, opts) {
     ctx.globalAlpha = data.moon.el > 0 ? 1 : 0.4;
     ctx.beginPath(); ctx.arc(x, y, 4.5, 0, TAU); ctx.stroke();
     ctx.beginPath(); ctx.arc(x, y, 4.5, -Math.PI / 2, Math.PI / 2, data.moon.illum < 0.5); ctx.fill();
-    ctx.font = F9; ctx.fillText('MOON', x + 8, y + 3); ctx.globalAlpha = 1;
+    ctx.font = FONT; ctx.fillText('MOON', x + 8, y + 3); ctx.globalAlpha = 1;
   }
 
   // satellites: size = C/N0, filled = used, faint = no signal. One without a direction has no place here (null).
-  ctx.font = F9; ctx.textAlign = 'left';
+  ctx.font = FONT; ctx.textAlign = 'left';
   for (const s of data.sats) {
     if (!(s.el > 0)) continue;
     const [x, y] = pt(s.az, s.el);
@@ -229,26 +246,26 @@ export function drawSky(canvas, tok, data, opts) {
   // Connected recording depth (opts.accNote): the trail buffer is younger than the TRAIL
   // window — state the recorded depth so a short ribbon reads as honest, not broken.
   if (opts.accNote) {
-    ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     ctx.fillText(opts.accNote, 8, h - 8);
   }
   if (opts.horizon) {
-    ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
+    ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
     ctx.fillText(opts.horizon.note, w - 8, h - 8);
   }
 }
 
 // ---------------------------------------------------------------- generic XY frame
-function frame(ctx, w, h, tok, o) {
-  const m = { l: o.ml ?? 40, r: o.mr ?? 10, t: o.mt ?? 8, b: o.mb ?? 18 };
+function frame(ctx, w, h, tok, o = {}) {
+  const m = { l: o.ml ?? 34, r: o.mr ?? 13, t: o.mt ?? 8, b: o.mb ?? 21 };
   const iw = w - m.l - m.r, ih = h - m.t - m.b;
   ctx.strokeStyle = tok.lineSoft || tok.line; ctx.lineWidth = 1;   // chart well: 1px --line-soft (hairline economy)
   ctx.strokeRect(m.l + 0.5, m.t + 0.5, iw - 1, ih - 1);
-  return { m, iw, ih, X: (f) => m.l + f * iw, Y: (f) => m.t + (1 - f) * ih };
+  return { m, w, iw, ih, X: (f) => m.l + f * iw, Y: (f) => m.t + (1 - f) * ih };
 }
 
 function yTicks(ctx, tok, fr, vals, fmt) {
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
   ctx.strokeStyle = tok.lineSoft || tok.line;   // gridlines --line-soft (Comp B)
   for (const v of vals) {
     const y = fr.Y(v.f);
@@ -257,16 +274,32 @@ function yTicks(ctx, tok, fr, vals, fmt) {
   }
 }
 
-function xTimeTicks(ctx, tok, fr, h, spanSec) {
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  const n = 4;
-  for (let i = 0; i <= n; i++) {
-    const f = i / n, x = fr.X(f);
-    const ago = spanSec * (1 - f);
-    const hrs = ago / 3600;
-    const lab = ago === 0 ? 'now' : (ago >= 3600 ? '−' + (hrs % 1 ? hrs.toFixed(1) : hrs.toFixed(0)) + 'h' : '−' + Math.round(ago / 60) + '′');
-    ctx.fillText(lab, x, fr.m.t + fr.ih + 4);
+/// The labels under a frame, [text, x] from left to right. None runs out of the picture, and where two would touch the
+/// right one stays. `from`: nothing begins before it.
+function below(ctx, tok, fr, marks, from = 0) {
+  ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  let end = Infinity;
+  for (const [text, x] of [...marks].reverse()) {
+    const half = ctx.measureText(text).width / 2, at = Math.max(half + 2, Math.min(fr.w - half - 2, x));
+    if (at + half > end - 8 || at - half < from) continue;
+    ctx.fillText(text, at, fr.m.t + fr.ih + 5); end = at - half;
   }
+}
+
+/// A word in a corner of the frame ('tl', 'tr', 'bl', 'br'), on a piece of ground, so that no line crosses it.
+function tag(ctx, tok, fr, corner, text, ink = tok.txt3, row = 0) {
+  ctx.font = FONT;
+  const wide = ctx.measureText(text).width, x = corner[1] === 'l' ? fr.m.l + 5 : fr.m.l + fr.iw - 5 - wide;
+  const y = corner[0] === 't' ? fr.m.t + 4 + 13 * row : fr.m.t + fr.ih - 16 - 13 * row;
+  ctx.globalAlpha = 0.8; ctx.fillStyle = tok.inset; ctx.fillRect(x - 2, y - 1, wide + 4, 13); ctx.globalAlpha = 1;
+  ctx.fillStyle = ink; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(text, x, y);
+}
+
+function xTimeTicks(ctx, tok, fr, h, spanSec) {
+  const step = 60 * ([1, 2, 5, 10, 15, 30, 60, 120, 180, 360].find((min) => spanSec / 60 / min <= 4) || 720), marks = [];
+  for (let ago = Math.floor(spanSec / step) * step; ago >= 0; ago -= step)
+    marks.push([!ago ? 'now' : ago % 3600 ? '−' + ago / 60 + '′' : '−' + ago / 3600 + 'h', fr.X(1 - ago / spanSec)]);
+  below(ctx, tok, fr, marks);
   nowEdge(ctx, tok, fr);
 }
 
@@ -297,11 +330,11 @@ export function drawCn0Elev(canvas, tok, sats, showMedian) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
   sats = sats.filter((s) => s.el > 0 && s.cn0 != null);
-  if (!sats.length) { archAbsent(ctx, w, h, tok, 'NO SIGNAL'); return; }
+  if (!sats.length) { say(ctx, w, h, tok, 'NO SIGNAL'); return; }
   const fr = frame(ctx, w, h, tok, { ml: 34 });
   const X = (el) => fr.X(el / 90), Y = (c) => fr.Y(cn0Part(c));
   cn0Ticks(ctx, tok, fr);
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   for (const e of [0, 30, 60, 90]) ctx.fillText(e + '°', X(e), fr.m.t + fr.ih + 4);
   ctx.textAlign = 'left';
   ctx.fillText('dB-Hz', fr.m.l + 4, fr.m.t + 3);
@@ -332,14 +365,14 @@ export function drawCn0Elev(canvas, tok, sats, showMedian) {
 // corner on a time-axis chart (the tick labels own the strip below it); bottom-left on a frameless one.
 function depthNote(ctx, tok, fr, h, note) {
   if (!note) return;
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textBaseline = 'alphabetic';
+  ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textBaseline = 'alphabetic';
   if (fr) { ctx.textAlign = 'right'; ctx.fillText(note, fr.m.l + fr.iw - 6, fr.m.t + fr.ih - 5); }
   else { ctx.textAlign = 'left'; ctx.fillText(note, 8, h - 8); }
 }
 export function drawCn0Time(canvas, tok, series, spanSec, now, note) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  if (!series.some((tr) => tr.pts.some((p) => p.t >= now - spanSec))) { archAbsent(ctx, w, h, tok, 'NO SIGNAL ' + inLast(spanSec)); return; }
+  if (!series.some((tr) => tr.pts.some((p) => p.t >= now - spanSec))) { say(ctx, w, h, tok, 'NO SIGNAL ' + inLast(spanSec)); return; }
   const fr = frame(ctx, w, h, tok, { ml: 34 });
   cn0Ticks(ctx, tok, fr);
   xTimeTicks(ctx, tok, fr, h, spanSec);
@@ -356,12 +389,12 @@ export function drawCn0Time(canvas, tok, series, spanSec, now, note) {
 export function drawPosScatter(canvas, tok, pts, stats, now) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  if (!pts.length) { archAbsent(ctx, w, h, tok, 'NO FIX ' + inLast(stats.span)); return; }
+  if (!pts.length) { say(ctx, w, h, tok, 'NO FIX ' + inLast(stats.span)); return; }
   const cx = w / 2, cy = h / 2;
   const maxR = Math.max((stats.drms || 0) * 1.35, 2.2);
   const scale = (Math.min(w, h) / 2 - 26) / maxR;
   // a few rings, at round distances from the mean
-  ctx.strokeStyle = tok.line; ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left';
+  ctx.strokeStyle = tok.line; ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left';
   const stepM = roundMark(maxR / 2);
   for (let r = stepM; r * scale < Math.min(w, h) / 2 - 8; r += stepM) {
     ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.arc(cx, cy, r * scale, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
@@ -386,7 +419,7 @@ export function drawPosScatter(canvas, tok, pts, stats, now) {
     ctx.strokeStyle = tok.acq;
     ctx.beginPath(); ctx.arc(cx, cy, stats.drms * scale, 0, TAU); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.font = F9;
+    ctx.font = FONT;
     ctx.fillStyle = tok.lock; ctx.textAlign = 'left';
     ctx.fillText('CEP ' + stats.cep.toFixed(2) + ' m', cx + stats.cep * scale * 0.71 + 4, cy - stats.cep * scale * 0.71 - 4);
     ctx.fillStyle = tok.acq;
@@ -406,7 +439,7 @@ export function drawDop(canvas, tok, hist, spanSec, now, note) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
   const from = now - spanSec, shown = since(hist, from), values = shown.flatMap((p) => [p.h, p.p, p.v]).filter((v) => v > 0);
-  if (!values.length) { archAbsent(ctx, w, h, tok, 'NO FIX ' + inLast(spanSec)); return; }
+  if (!values.length) { say(ctx, w, h, tok, 'NO FIX ' + inLast(spanSec)); return; }
   const fr = frame(ctx, w, h, tok, { ml: 30 });
   const most = values.reduce((a, b) => Math.max(a, b)), hi = [4, 10, 20, 50, 100].find((v) => v >= most) || most, lo = values.reduce((a, b) => Math.min(a, b), 0.5);
   const part = (v) => Math.log(v / lo) / Math.log(hi / lo), X = (t) => fr.X((t - from) / spanSec);
@@ -427,7 +460,7 @@ export function drawContinuity(canvas, tok, hist, spanSec, now, firstFix, note) 
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
   const from = now - spanSec, shown = since(hist, from);
-  if (!shown.length) { archAbsent(ctx, w, h, tok, 'NOTHING RECORDED ' + inLast(spanSec)); return; }
+  if (!shown.length) { say(ctx, w, h, tok, 'NOTHING RECORDED ' + inLast(spanSec)); return; }
   const fr = frame(ctx, w, h, tok, { ml: 30, mb: 18 }), X = (t) => fr.X((t - from) / spanSec);
   const bandH = 12;
   // The fix: one bar for as long as it stays the same. A row counts until the next one, or for its own step before a gap.
@@ -443,7 +476,7 @@ export function drawContinuity(canvas, tok, hist, spanSec, now, firstFix, note) 
     if (bar.to > from) { ctx.fillStyle = bar.ink; ctx.fillRect(x, fr.m.t + 3, Math.max(1, end - x), bandH); }
   }
   ctx.globalAlpha = 1;
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillText('FIX', fr.m.l - 26, fr.m.t + 3 + bandH / 2);
   // sats-used steps
   const yBase = fr.m.t + bandH + 8, yh = fr.ih - bandH - 12;
@@ -478,13 +511,11 @@ export function drawPhase(canvas, tok, list, spanSec, now, holdSince) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
   const shown = list.filter((p) => now - p.t <= spanSec), P = pulses(shown);
-  if (!P) { archAbsent(ctx, w, h, tok, shown.length ? 'ONE PULSE' : 'NO PULSE ' + inLast(spanSec)); return; }
-  const fr = frame(ctx, w, h, tok, { ml: 40 });
-  const lim = P.limit, [scale, unit] = lim < 1 ? [1000, 'ns'] : [1, 'µs'], mark = roundMark(lim * scale);
+  if (!P) { say(ctx, w, h, tok, shown.length ? 'ONE PULSE' : 'NO PULSE ' + inLast(spanSec)); return; }
+  const lim = P.limit, [scale, unit] = lim < 1 ? [1000, 'ns'] : [1, 'µs'], mark = roundMark(lim * scale), marks = [-mark, 0, mark];
+  const name = (v) => (v > 0 ? '+' : '') + signed(v), fr = frame(ctx, w, h, tok, { ml: gutter(marks.map(name)) });
   const Y = (us) => fr.Y((us + lim) / (2 * lim)), X = (t) => fr.X(1 - (now - t) / spanSec);
-  yTicks(ctx, tok, fr, [-mark, 0, mark].map((v) => ({ v, f: (v / scale + lim) / (2 * lim) })), (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v));
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.fillText(unit, fr.m.l + 4, fr.m.t + 3);
+  yTicks(ctx, tok, fr, marks.map((v) => ({ v, f: (v / scale + lim) / (2 * lim) })), name);
   xTimeTicks(ctx, tok, fr, h, spanSec);
   // ±1σ band — soft red, the design's signature timing fill
   ctx.fillStyle = tok.led; ctx.globalAlpha = 0.08;
@@ -506,12 +537,12 @@ export function drawPhase(canvas, tok, list, spanSec, now, holdSince) {
     ctx.stroke(); ctx.globalAlpha = 1;
   }
   ctx.restore();
-  ctx.font = F9; ctx.fillStyle = tok.acq; ctx.textAlign = 'right'; ctx.textBaseline = 'top';
-  if (P.odd) ctx.fillText(P.odd + (P.odd > 1 ? ' OUTLIERS' : ' OUTLIER'), fr.m.l + fr.iw - 6, fr.m.t + 6);
+  tag(ctx, tok, fr, 'tl', unit);
+  if (P.odd) tag(ctx, tok, fr, 'tr', P.odd + (P.odd > 1 ? ' OUTLIERS' : ' OUTLIER'), tok.acq);
   if (holdSince) {
     const x = X(holdSince);
-    ctx.globalAlpha = 0.08; ctx.fillRect(x, fr.m.t + 1, fr.m.l + fr.iw - x - 1, fr.ih - 2); ctx.globalAlpha = 1;
-    ctx.fillText('NO PULSE', fr.m.l + fr.iw - 6, fr.m.t + (P.odd ? 18 : 6));
+    ctx.fillStyle = tok.acq; ctx.globalAlpha = 0.08; ctx.fillRect(x, fr.m.t + 1, fr.m.l + fr.iw - x - 1, fr.ih - 2); ctx.globalAlpha = 1;
+    tag(ctx, tok, fr, 'tr', 'NO PULSE', tok.acq, P.odd ? 1 : 0);
   }
 }
 
@@ -524,36 +555,39 @@ export function drawStair(canvas, tok, samples, spanSec, now, tempHist, lastEdge
   const from = now - spanSec, end = Math.min(now, lastEdge || 0);
   const temps = tempHist.filter((p) => p.t >= from), steps = samples.filter((p) => p.t >= from), before = samples.filter((p) => p.t < from).pop();
   if (before && end >= from) steps.unshift({ ...before, t: from });
-  if (!steps.length && !temps.length) { archAbsent(ctx, w, h, tok, 'NO PULSE ' + inLast(spanSec)); return; }
-  const fr = frame(ctx, w, h, tok, { ml: 40 }), X = (t) => fr.X(1 - (now - t) / spanSec), at = (f) => fr.m.t + fr.ih * f;
+  if (!steps.length && !temps.length) { say(ctx, w, h, tok, 'NO PULSE ' + inLast(spanSec)); return; }
+  /// The part of the frame that some values fill: their least and most with a `margin`, and the names of both.
+  const scale = (values, margin, digits, unit) => {
+    const lo = Math.min(...values) - margin, hi = Math.max(...values) + margin;
+    return { lo, hi, names: [hi, lo].map((v) => signed(v, digits) + unit) };
+  };
+  const drift = steps.length ? scale(steps.map((p) => p.ppm), 0.4, 1, '') : null, heat = temps.length ? scale(temps.map((p) => p.temp), 1, 0, '°') : null;
+  const fr = frame(ctx, w, h, tok, { ml: gutter([drift, heat].flatMap((k) => (k ? k.names : []))) }), X = (t) => fr.X(1 - (now - t) / spanSec), at = (f) => fr.m.t + fr.ih * f;
   ctx.strokeStyle = tok.line; ctx.globalAlpha = 0.7;
   ctx.beginPath(); ctx.moveTo(fr.m.l + 1, at(0.65)); ctx.lineTo(fr.m.l + fr.iw - 1, at(0.65)); ctx.stroke();
   ctx.globalAlpha = 1;
-  /// A part of the frame with its own scale: `values` with `margin` around them, marked at both ends.
-  const pane = (values, margin, top, bottom, digits, unit) => {
-    const lo = Math.min(...values) - margin, hi = Math.max(...values) + margin;
-    ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    ctx.fillText(hi.toFixed(digits) + unit, fr.m.l - 4, top + 4); ctx.fillText(lo.toFixed(digits) + unit, fr.m.l - 4, bottom - 4);
+  const pane = ({ lo, hi, names }, top, bottom) => {
+    ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(names[0], fr.m.l - 5, top + 4); ctx.fillText(names[1], fr.m.l - 5, bottom - 4);
     return (v) => bottom - (v - lo) / (hi - lo) * (bottom - top);
   };
-  if (steps.length) {
-    const Y = pane(steps.map((p) => p.ppm), 0.4, at(0), at(0.62), 1, '');
+  if (drift) {
+    const Y = pane(drift, at(0), at(0.62));
     ctx.strokeStyle = tok.led; ctx.lineWidth = 1.4; ctx.beginPath();
     steps.forEach((p, i) => { if (i) ctx.lineTo(X(p.t), Y(steps[i - 1].ppm)); else ctx.moveTo(X(p.t), Y(p.ppm)); ctx.lineTo(X(p.t), Y(p.ppm)); });
     const last = steps[steps.length - 1];
     ctx.lineTo(X(Math.max(last.t, end)), Y(last.ppm));
     ctx.stroke();
   } else {
-    ctx.font = F10; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('NOT MEASURED YET', fr.m.l + fr.iw / 2, at(0.31));
   }
-  if (temps.length) {
-    const Y = pane(temps.map((p) => p.temp), 1, at(0.68), at(0.94), 0, '°');
+  if (heat) {
+    const Y = pane(heat, at(0.68), at(0.94));
     ctx.strokeStyle = tok.acq; ctx.lineWidth = 1; trace(ctx, temps, X, Y, 'temp', 10);
   }
-  ctx.font = F9; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.fillStyle = tok.txt3; ctx.fillText('ppm', fr.m.l + 4, fr.m.t + 3);
-  ctx.fillStyle = tok.acq; ctx.fillText('die °C', fr.m.l + 4, at(0.68) + 2);
+  tag(ctx, tok, fr, 'tl', 'ppm', drift ? tok.led : tok.txt3);
+  tag(ctx, tok, { ...fr, m: { ...fr.m, t: at(0.65) } }, 'tl', 'die °C', tok.acq);
   xTimeTicks(ctx, tok, fr, h, spanSec);
 }
 
@@ -564,27 +598,22 @@ export function drawStair(canvas, tok, samples, spanSec, now, tempHist, lastEdge
 export function drawAdev(canvas, tok, stab, hint) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  const fr = frame(ctx, w, h, tok, { ml: 46, mb: 22 });
   const series = [];
-  if (stab && stab.adev) series.push({ r: stab.adev, color: tok.led, label: 'ADEV', wide: true });
-  if (stab && stab.hdev) series.push({ r: stab.hdev, color: tok.acq, label: 'HDEV', wide: false });
+  if (stab && stab.adev) series.push({ r: stab.adev, color: tok.led, wide: true });
+  if (stab && stab.hdev) series.push({ r: stab.hdev, color: tok.acq, wide: false });
   // keep only published octaves (σ>0); the firmware emits 0 for octaves not yet reduced
   const pts = series.map((s) => ({ ...s, p: s.r.taus.map((t, i) => ({ t, s: s.r.sigmas[i] })).filter((q) => q.s > 0) }))
     .filter((s) => s.p.length);
   if (!pts.length) {
-    // Honest, actionable empty-state per why there's no ladder (the old copy described a warm-up that
-    // never happens when the clock isn't in ADEV mode — reads as fiction). `hint` comes from the caller.
-    ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const msgs = {
-      'no-answer': ['NO $PMADEV REPLY TO adev_dump.', 'FLASH THE CURRENT mk4-time BUILD.'],
-      'waiting': ['σ_y(τ) REQUESTED.', 'FIRST REPLY ≈15 s.'],
-      'sim': ['COMPUTING σ_y(τ) FROM THE VIRTUAL PPS.', 'FIRST τ ≈1 MIN · EACH OCTAVE ≈2× LONGER.'],
-      'standby': ['NO PPS SOURCE.', 'CONNECT A CLOCK OR SIMULATE.'],
-    }[hint] || ['NO σ_y(τ) DATA YET.'];
-    const lh = 14, y0 = h / 2 - (msgs.length - 1) * lh / 2;
-    msgs.forEach((ln, i) => ctx.fillText(ln, w / 2, y0 + i * lh));
+    say(ctx, w, h, tok, {
+      'no-answer': 'NO $PMADEV REPLY TO adev_dump. FLASH THE CURRENT mk4-time BUILD.',
+      'waiting': 'σ_y(τ) REQUESTED. FIRST REPLY ≈15 s.',
+      'sim': 'COMPUTING σ_y(τ) FROM THE VIRTUAL PPS. FIRST τ ≈1 MIN · EACH OCTAVE ≈2× LONGER.',
+      'standby': 'NO CLOCK',
+    }[hint] || 'NO σ_y(τ) DATA YET.');
     return;
   }
+  const fr = frame(ctx, w, h, tok, { ml: 55 });
   // log-log range: x across the emitted octaves, y snapped to whole decades around the data
   const allT = pts.flatMap((s) => s.p.map((q) => q.t)), allS = pts.flatMap((s) => s.p.map((q) => q.s));
   const lx0 = Math.log2(Math.min(...allT)), lx1 = Math.max(Math.log2(Math.max(...allT)), lx0 + 1);
@@ -592,22 +621,22 @@ export function drawAdev(canvas, tok, stab, hint) {
   const X = (t) => fr.X((Math.log2(t) - lx0) / (lx1 - lx0));
   const Y = (s) => fr.Y((Math.log10(s) - ly0) / (ly1 - ly0));
   // decade gridlines + engineering labels (1E-6 …)
-  yTicks(ctx, tok, fr, Array.from({ length: ly1 - ly0 + 1 }, (_, i) => ({ v: ly0 + i, f: i / (ly1 - ly0) })), (v) => '1E' + v);
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  yTicks(ctx, tok, fr, Array.from({ length: ly1 - ly0 + 1 }, (_, i) => ({ v: ly0 + i, f: i / (ly1 - ly0) })), (v) => '1E' + signed(v));
+  const octaves = [];
   for (let k = Math.ceil(lx0); k <= lx1; k += 2) {   // τ ticks every other octave: 1,4,16,64,256,1024 s
-    const t = 2 ** k, x = X(t);
+    const x = X(2 ** k);
     ctx.globalAlpha = 0.4; ctx.strokeStyle = tok.lineSoft || tok.line;
     ctx.beginPath(); ctx.moveTo(x, fr.m.t + 1); ctx.lineTo(x, fr.m.t + fr.ih - 1); ctx.stroke(); ctx.globalAlpha = 1;
-    ctx.fillText(t >= 60 && t % 60 === 0 ? (t / 60) + 'm' : t + 's', x, fr.m.t + fr.ih + 5);
+    octaves.push([2 ** k + 's', x]);
   }
-  ctx.textAlign = 'left'; ctx.fillText('σ_y(τ)', fr.m.l + 4, fr.m.t + 3);
+  below(ctx, tok, fr, octaves);
   // τ^-1/2 white-FM reference slope, anchored on the first point — a guide, not data
   const a0 = pts[0].p[0], tEnd = 2 ** lx1;
   ctx.setLineDash([3, 4]); ctx.strokeStyle = tok.txt3; ctx.globalAlpha = 0.5; ctx.beginPath();
   ctx.moveTo(X(a0.t), Y(a0.s)); ctx.lineTo(X(tEnd), Y(a0.s * Math.sqrt(a0.t / tEnd)));
   ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
-  ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
-  ctx.fillText('τ^-½', fr.m.l + fr.iw - 4, Y(a0.s * Math.sqrt(a0.t / tEnd)) - 2);
+  ctx.font = FONT; ctx.fillStyle = tok.txt3; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+  ctx.fillText('τ^−½', fr.m.l + fr.iw - 5, Math.min(fr.m.t + fr.ih - 3, Y(a0.s * Math.sqrt(a0.t / tEnd)) - 3));
   // the ladders: line + dots, clipped to the frame
   ctx.save(); ctx.beginPath(); ctx.rect(fr.m.l, fr.m.t, fr.iw, fr.ih); ctx.clip();
   for (const s of pts) {
@@ -620,35 +649,26 @@ export function drawAdev(canvas, tok, stab, hint) {
     ctx.globalAlpha = 1;
   }
   ctx.restore();
-  // legend, top-right inside the frame
-  ctx.font = F9; ctx.textBaseline = 'top';
-  let lx = fr.m.l + fr.iw - 6;
-  for (const s of [...pts].reverse()) {
-    ctx.textAlign = 'right'; ctx.fillStyle = s.color;
-    ctx.fillText(s.label + ' · ' + s.p.length + ' τ', lx, fr.m.t + 3);
-    lx -= ctx.measureText(s.label + ' · ' + s.p.length + ' τ').width + 14;
-  }
+  tag(ctx, tok, fr, 'tl', 'σ_y(τ)');
 }
 
 // ---------------------------------------------------------------- ppm vs temp + fit
 export function drawPpmTemp(canvas, tok, samples, fit) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  if (!samples.length) { archAbsent(ctx, w, h, tok, 'NOT MEASURED YET'); return; }
-  const fr = frame(ctx, w, h, tok, { ml: 40 });
+  if (!samples.length) { say(ctx, w, h, tok, 'NOT MEASURED YET'); return; }
   const temps = samples.map((p) => p.temp), ppms = samples.map((p) => p.ppm);
   const tLo = Math.min(...temps) - 1, tHi = Math.max(...temps) + 1;
   const pLo = Math.min(...ppms) - 0.5, pHi = Math.max(...ppms) + 0.5;
-  const X = (t) => fr.X((t - tLo) / (tHi - tLo)), Y = (p) => fr.Y((p - pLo) / (pHi - pLo));
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  const levels = [0.25, 0.5, 0.75].map((f) => ({ v: pLo + (pHi - pLo) * f, f })), fr = frame(ctx, w, h, tok, { ml: gutter(levels.map(({ v }) => signed(v, 1))) });
+  const X = (t) => fr.X((t - tLo) / (tHi - tLo)), Y = (p) => fr.Y((p - pLo) / (pHi - pLo)), degrees = [];
   for (let t = Math.ceil(tLo); t <= tHi; t += Math.max(1, Math.round((tHi - tLo) / 6))) {
-    ctx.fillText(t + '°', X(t), fr.m.t + fr.ih + 4);
+    degrees.push([signed(t) + '°', X(t)]);
     ctx.strokeStyle = tok.line; ctx.globalAlpha = 0.5;
     ctx.beginPath(); ctx.moveTo(X(t), fr.m.t + 1); ctx.lineTo(X(t), fr.m.t + fr.ih - 1); ctx.stroke(); ctx.globalAlpha = 1;
   }
-  yTicks(ctx, tok, fr, [pLo + (pHi - pLo) * 0.25, pLo + (pHi - pLo) * 0.5, pLo + (pHi - pLo) * 0.75].map((v) => ({ v, f: (v - pLo) / (pHi - pLo) })), (v) => v.toFixed(1));
-  ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.fillText('ppm vs die °C', fr.m.l + 4, fr.m.t + 3);
+  below(ctx, tok, fr, degrees);
+  yTicks(ctx, tok, fr, levels, (v) => signed(v, 1));
   for (const p of samples) { ctx.fillStyle = tok.gps; ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.arc(X(p.temp), Y(p.ppm), 2.4, 0, TAU); ctx.fill(); }
   ctx.globalAlpha = 1;
   if (fit.ready) {
@@ -666,11 +686,11 @@ export function drawPpmTemp(canvas, tok, samples, fit) {
         const tx = X(turnT);
         ctx.strokeStyle = tok.txt3; ctx.setLineDash([2, 3]);
         ctx.beginPath(); ctx.moveTo(tx, fr.m.t + 1); ctx.lineTo(tx, fr.m.t + fr.ih - 1); ctx.stroke(); ctx.setLineDash([]);
-        ctx.fillStyle = tok.txt3; ctx.font = F9; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-        ctx.fillText('TURNOVER ' + turnT.toFixed(0) + '°', tx + 3, fr.m.t + 3);
+        tag(ctx, tok, { ...fr, m: { ...fr.m, l: tx }, iw: 0 }, tx < fr.m.l + fr.iw / 2 ? 'bl' : 'br', 'TURNOVER ' + signed(turnT) + '°');
       }
     }
   }
+  tag(ctx, tok, fr, 'tl', 'ppm vs die °C');
 }
 
 // ---------------------------------------------------------------- globe (orthographic, cartographic)
@@ -844,7 +864,7 @@ export function drawGlobe(canvas, tok, g) {
   // the globe centre, scaled out by SAT_ALT (orthographic keeps a sat directly over its
   // sub-point along that same ray). A used sat is brighter/larger than a tracked-but-unused one.
   const SAT_ALT = 1.26;
-  ctx.font = F9; ctx.textAlign = 'left';
+  ctx.font = FONT; ctx.textAlign = 'left';
   for (const sat of g.sats) {
     const g0 = proj(sat.geo.lat, sat.geo.lon); // sub-point on the surface
     if (!g0.vis) continue;
@@ -978,7 +998,7 @@ export function drawMap(canvas, tok, g) {
   }
 
   // satellites at their true sub-points — the overlay the design lacked. Used sats brighter/larger.
-  ctx.font = F9; ctx.textAlign = 'left';
+  ctx.font = FONT; ctx.textAlign = 'left';
   for (const sat of g.sats) {
     if (!sat.geo || !Number.isFinite(sat.geo.lat) || !Number.isFinite(sat.geo.lon)) continue;
     const p = P(sat.geo.lon, sat.geo.lat), col = tok[sat.tok] || tok.txt3;
@@ -1118,7 +1138,7 @@ export function drawDacCurve(canvas, tok, points, dragIdx, o = {}) {
     ctx.restore();
     ctx.fillStyle = tok.led; sq(ctx, lx, ly, 7);
     const right = lx > w - 78;
-    ctx.font = F9; ctx.fillStyle = tok.txtHi;
+    ctx.font = FONT; ctx.fillStyle = tok.txtHi;
     ctx.textAlign = right ? 'right' : 'left'; ctx.textBaseline = 'alphabetic';
     ctx.fillText(Math.round(o.live.adc) + ' → ' + Math.round(o.live.dac), lx + (right ? -9 : 9), Math.max(12, ly - 9));
   }
@@ -1127,31 +1147,39 @@ export function drawDacCurve(canvas, tok, points, dragIdx, o = {}) {
 // ---- pccd flight-recorder archive -----------------------------------------------------------------
 // Rows come from GET /history (server-side decimated CSV parsed in serial.js). Absolute-time x-axis:
 // these charts show a recorded range, so ends are labelled with wall-clock times, not "-30m..now".
-function archAbsent(ctx, w, h, tok, msg) {
-  ctx.font = F10; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(msg, w / 2, h / 2);
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'], DAY = 86400;
+const EVERY = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, ...[1, 2, 4, 7, 14, 28, 56, 112, 224].map((d) => d * DAY)];
+/// The time under a recording, in UTC as the recorder keeps it: round hours, or days, as many as have room.
+function dateTicks(ctx, tok, fr, t0, t1) {
+  const step = EVERY.find((s) => (t1 - t0) / s <= Math.max(1, Math.floor(fr.iw / 68))) || EVERY.at(-1), marks = [];
+  ctx.strokeStyle = tok.lineSoft || tok.line; ctx.lineWidth = 1; ctx.globalAlpha = 0.55; ctx.beginPath();
+  for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
+    const x = fr.X((t - t0) / (t1 - t0)), [, month, day, hour] = new Date(t * 1000).toISOString().match(/-(\d\d)-(\d\d)T(\d\d:\d\d)/);
+    ctx.moveTo(x, fr.m.t + 1); ctx.lineTo(x, fr.m.t + fr.ih - 1);
+    marks.push([t % DAY ? hour : +day + ' ' + MONTHS[month - 1], x]);
+  }
+  ctx.stroke(); ctx.globalAlpha = 1;
+  below(ctx, tok, fr, marks, 34);
+  ctx.textAlign = 'left'; ctx.fillText('UTC', 5, fr.m.t + fr.ih + 5);
 }
-function archXLabels(ctx, tok, fr, h, t0, t1) {
-  const f = (t) => { const d = new Date(t * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
-  const day = (t) => { const d = new Date(t * 1000); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0'); };
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textBaseline = 'top';
-  // ≤20 h: clock time reads unambiguously. Longer spans wrap midnight, so carry the date.
-  const span = t1 - t0;
-  const lab = (t) => span > 172800 ? day(t) : (span > 72000 ? day(t) + ' ' + f(t) : f(t));
-  ctx.textAlign = 'left'; ctx.fillText(lab(t0), fr.m.l, h - 12);
-  ctx.textAlign = 'right'; ctx.fillText(lab(t1), fr.m.l + fr.iw, h - 12);
+/// From the first row to the last one. One row alone is at the left edge.
+const spanOf = (rows) => [rows[0].t, Math.max(rows[rows.length - 1].t, rows[0].t + 1)];
+/// Three marks on a scale of microseconds from `lo` to `hi`: [the marks, how to write one, their unit].
+function usScale(lo, hi) {
+  const ms = Math.max(-lo, hi) >= 1000;
+  return [[0.1, 0.5, 0.9].map((f) => ({ f, v: lo + (hi - lo) * f })), (v) => (ms ? signed(v / 1000, 1) : signed(v)), ms ? 'ms' : 'µs'];
 }
 export function drawArchiveOffset(canvas, tok, rows) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  const fr = frame(ctx, w, h, tok, { ml: 48, mb: 16 });
-  if (!rows || !rows.length) { archAbsent(ctx, w, h, tok, 'NO ARCHIVE DATA IN RANGE'); return; }
-  const t0 = rows[0].t, t1 = rows[rows.length - 1].t || t0 + 1;
+  if (!rows || !rows.length) { say(ctx, w, h, tok, 'NOTHING RECORDED IN THIS TIME'); return; }
+  const [t0, t1] = spanOf(rows);
   let lo = Infinity, hi = -Infinity;
   for (const r of rows) { if (r.off_min < lo) lo = r.off_min; if (r.off_max > hi) hi = r.off_max; }
   const pad = Math.max((hi - lo) * 0.15, 1); lo -= pad; hi += pad;
+  const [marks, name, unit] = usScale(lo, hi), fr = frame(ctx, w, h, tok, { ml: gutter(marks.map(({ v }) => name(v))) });
   const X = (t) => fr.X((t - t0) / (t1 - t0)), Y = (v) => fr.Y((v - lo) / (hi - lo));
-  yTicks(ctx, tok, fr, [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1].map((v) => ({ v, f: (v - lo) / (hi - lo) })), (v) => (Math.abs(v) >= 1000 ? (v / 1000).toFixed(1) + 'ms' : Math.round(v) + 'µs'));
+  yTicks(ctx, tok, fr, marks, name); dateTicks(ctx, tok, fr, t0, t1);
   ctx.fillStyle = 'rgba(255,59,46,0.16)';                        // from the least to the most in each row, up to the next gap
   const step = usualStep(rows);
   for (let i = 0, j; i < rows.length; i = j) {
@@ -1164,49 +1192,46 @@ export function drawArchiveOffset(canvas, tok, rows) {
   }
   ctx.strokeStyle = tok.led; ctx.lineWidth = 1.25; trace(ctx, rows, X, Y, 'off_mean', step);
   if (lo < 0 && hi > 0) { ctx.strokeStyle = tok.line; ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.moveTo(fr.m.l, Y(0)); ctx.lineTo(fr.m.l + fr.iw, Y(0)); ctx.stroke(); ctx.globalAlpha = 1; }
-  archXLabels(ctx, tok, fr, h, t0, t1);
+  tag(ctx, tok, fr, 'tl', unit);
 }
 export function drawArchiveAux(canvas, tok, rows) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  const fr = frame(ctx, w, h, tok, { ml: 48, mb: 16, mr: 44 });
-  if (!rows || !rows.length) { archAbsent(ctx, w, h, tok, 'NO ARCHIVE DATA IN RANGE'); return; }
-  const t0 = rows[0].t, t1 = rows[rows.length - 1].t || t0 + 1;
-  const X = (t) => fr.X((t - t0) / (t1 - t0));
-  /// One of the two lines on its own scale. Its values can be missing (null).
-  const draw = (key, color, width, label) => {
+  if (!rows || !rows.length) { say(ctx, w, h, tok, 'NOTHING RECORDED IN THIS TIME'); return; }
+  const [t0, t1] = spanOf(rows);
+  /// One of the two lines on its own scale, or null: its values can be missing.
+  const scale = (key, digits, unit) => {
     const v = rows.map((r) => r[key]).filter((x) => x != null);
-    if (!v.length) return;
-    const lo = Math.min(...v), hi = Math.max(...v), pad = Math.max((hi - lo) * 0.15, 0.05), at = (f) => lo - pad + (hi - lo + 2 * pad) * f;
-    const Y = (x) => fr.Y((x - at(0)) / (at(1) - at(0)));
-    label(at, Y);
-    ctx.strokeStyle = color; ctx.lineWidth = width; trace(ctx, rows, X, Y, key, usualStep(rows));
+    if (!v.length) return null;
+    const least = Math.min(...v), most = Math.max(...v), pad = Math.max((most - least) * 0.15, 0.05), lo = least - pad, hi = most + pad;
+    return { lo, hi, marks: [0.12, 0.88].map((f) => ({ f, v: lo + (hi - lo) * f })), name: (x) => signed(x, hi - lo < 1 ? 2 : digits) + unit };
   };
-  draw('ppm', tok.led, 1.25, (at) => yTicks(ctx, tok, fr, [0.12, 0.88].map((f) => ({ v: at(f), f })), (x) => x.toFixed(2)));
-  draw('temp', tok.acq, 1, (at, Y) => {
-    ctx.font = F9; ctx.fillStyle = tok.acq; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    for (const f of [0.88, 0.12]) ctx.fillText(at(f).toFixed(1) + '°', fr.m.l + fr.iw + 4, Y(at(f)));
-  });
-  archXLabels(ctx, tok, fr, h, t0, t1);
+  const drift = scale('ppm', 1, ''), heat = scale('temp', 1, '°'), wide = (k) => (k ? gutter(k.marks.map(({ v }) => k.name(v))) : 34);
+  const fr = frame(ctx, w, h, tok, { ml: wide(drift), mr: heat ? wide(heat) : 13 }), X = (t) => fr.X((t - t0) / (t1 - t0));
+  dateTicks(ctx, tok, fr, t0, t1);
+  const draw = (key, k, color, width) => { ctx.strokeStyle = color; ctx.lineWidth = width; trace(ctx, rows, X, (v) => fr.Y((v - k.lo) / (k.hi - k.lo)), key, usualStep(rows)); };
+  if (drift) { yTicks(ctx, tok, fr, drift.marks, drift.name); draw('ppm', drift, tok.led, 1.25); tag(ctx, tok, fr, 'tl', 'ppm', tok.led); }
+  if (heat) {
+    ctx.font = FONT; ctx.fillStyle = tok.acq; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    for (const { v, f } of heat.marks) ctx.fillText(heat.name(v), fr.m.l + fr.iw + 5, fr.Y(f));
+    draw('temp', heat, tok.acq, 1); tag(ctx, tok, fr, 'tr', 'die °C', tok.acq);
+  }
 }
 export function drawArchiveSky(canvas, tok, rows) {
   const { ctx, w, h } = c2d(canvas);
   clear(ctx, w, h, tok);
-  const fr = frame(ctx, w, h, tok, { ml: 40, mb: 16, mr: 48 });
-  if (!rows || !rows.length) { archAbsent(ctx, w, h, tok, 'NO ARCHIVE DATA IN RANGE'); return; }
-  const t0 = rows[0].t, t1 = rows[rows.length - 1].t || t0 + 1;
-  const X = (t) => fr.X((t - t0) / (t1 - t0));
+  if (!rows || !rows.length) { say(ctx, w, h, tok, 'NOTHING RECORDED IN THIS TIME'); return; }
+  const [t0, t1] = spanOf(rows), fr = frame(ctx, w, h, tok, { mr: 34 }), X = (t) => fr.X((t - t0) / (t1 - t0));
   const Yc = (v) => fr.Y(Math.min(v, 56) / 56);                  // C/N0 fixed 0..56 dB-Hz
-  let umax = 1; for (const r of rows) if (r.used > umax) umax = r.used;
-  const Yu = (v) => fr.Y(v / (umax + 2));
-  yTicks(ctx, tok, fr, [{ v: 20, f: 20 / 56 }, { v: 40, f: 40 / 56 }], (v) => v + 'dB');
-  ctx.font = F9; ctx.fillStyle = tok.acq; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText(umax + ' SAT', fr.m.l + fr.iw + 4, Yu(umax));
+  const most = rows.reduce((a, r) => Math.max(a, r.used || 0), 1), Yu = (v) => fr.Y(v / (most + 2));
+  yTicks(ctx, tok, fr, [20, 40].map((v) => ({ v, f: v / 56 })), (v) => v); dateTicks(ctx, tok, fr, t0, t1);
+  ctx.font = FONT; ctx.fillStyle = tok.acq; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(most, fr.m.l + fr.iw + 5, Yu(most));
   // MAX is pccd's (per-bucket strongest sat); the browser log's minute rows keep only the mean.
   ctx.strokeStyle = tok.txt3; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); trace(ctx, rows, X, Yc, 'cn0_max', usualStep(rows)); ctx.setLineDash([]);
   ctx.strokeStyle = tok.led; ctx.lineWidth = 1.25; trace(ctx, rows, X, Yc, 'cn0_mean', usualStep(rows));
   ctx.strokeStyle = tok.acq; trace(ctx, rows, X, Yu, 'used', usualStep(rows));
-  archXLabels(ctx, tok, fr, h, t0, t1);
+  tag(ctx, tok, fr, 'tl', 'dB-Hz'); tag(ctx, tok, fr, 'tr', 'USED', tok.acq);
 }
 
 // ---- SIGNAL PATH — the pccd prefilter explainer ---------------------------------------------------
@@ -1228,8 +1253,7 @@ export function drawSignalPath(canvas, tok, pf, opts) {
   const O = opts || {};
   const ps = pf && pf.perSample, gr = pf && pf.groups, st = pf && pf.stats;
   if (!ps || !ps.length) {
-    ctx.font = F10; ctx.fillStyle = tok.txt3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('NO MODEL STREAM', w / 2, h / 2); return;
+    say(ctx, w, h, tok, 'NO SAMPLES'); return;
   }
   const K = O.K != null ? O.K : 3;
   const win = O.window || 64;
@@ -1244,16 +1268,19 @@ export function drawSignalPath(canvas, tok, pf, opts) {
 
   // marginal reserve: only on a roomy canvas; below ~520px give the series the full width
   const MR = w >= 520 ? Math.max(150, Math.min(184, w * 0.26)) : 0;
-  const fr = frame(ctx, w, h, tok, { ml: 46, mr: MR + (MR ? 12 : 10), mt: 10, mb: 18 });
+  const [marks, name, unit] = usScale(lo, hi), fr = frame(ctx, w, h, tok, { ml: gutter(marks.map(({ v }) => name(v))), mr: MR + 13, mt: MR ? 15 : 8 });
   const Y = (v) => fr.Y((v - lo) / (hi - lo));
   const N = ps.length;
   const X = (i) => fr.X(i / Math.max(1, N - 1));
 
-  yTicks(ctx, tok, fr, [lo + (hi - lo) * 0.12, (lo + hi) / 2, hi - (hi - lo) * 0.12].map((v) => ({ v, f: (v - lo) / (hi - lo) })),
-    (v) => (Math.abs(v) >= 1000 ? (v / 1000).toFixed(1) + 'ms' : Math.round(v) + 'µs'));
+  yTicks(ctx, tok, fr, marks, name);
   if (lo < 0 && hi > 0) { ctx.strokeStyle = tok.line; ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.moveTo(fr.m.l, Y(0)); ctx.lineTo(fr.m.l + fr.iw, Y(0)); ctx.stroke(); ctx.globalAlpha = 1; }
-  ctx.font = F9; ctx.fillStyle = tok.txt3; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText('µs', 3, fr.m.t);
 
+  // The axis below counts pulses.
+  const each = [10, 20, 50, 100, 200, 500, 1000].find((n) => N / n <= (fr.iw < 300 ? 3 : 6)) || 2000;
+  below(ctx, tok, fr, Array.from({ length: Math.floor(N / each) + 1 }, (_, k) => [String(k * each), X(k ? k * each - 1 : 0)]));
+
+  ctx.save(); ctx.beginPath(); ctx.rect(fr.m.l, fr.m.t, fr.iw, fr.ih); ctx.clip();       // the gate can be wider than the pulses
   const latest = ps[nowIdx].gated ? ps[nowIdx] : (() => { for (let i = nowIdx; i >= 0; i--) if (ps[i].gated) return ps[i]; return null; })();
   const med = latest ? latest.med : 0;
 
@@ -1269,13 +1296,6 @@ export function drawSignalPath(canvas, tok, pf, opts) {
     ctx.strokeStyle = tok.line2; ctx.lineWidth = 1;
     for (const edge of ['hi', 'lo']) { ctx.beginPath(); gated.forEach((i, k) => { const x = X(i), y = Y(ps[i][edge]); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
   }
-  // arming region (first samples, gate not yet engaged): faint tag
-  if (!ps[0].gated) {
-    const armEnd = gated.length ? gated[0] : nowIdx;
-    ctx.fillStyle = tok.txt3; ctx.font = F9; ctx.globalAlpha = 0.7; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    ctx.fillText('GATE ARMING', (fr.m.l + X(Math.max(1, armEnd))) / 2, fr.m.t + 3); ctx.globalAlpha = 1;
-  }
-
   // 2 — running median (dashed)
   if (gated.length > 1) {
     ctx.strokeStyle = tok.txt3; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath();
@@ -1292,7 +1312,6 @@ export function drawSignalPath(canvas, tok, pf, opts) {
   let rejVis = 0;
   ctx.fillStyle = tok.led; ctx.strokeStyle = tok.led;
   for (let i = 0; i <= nowIdx; i++) { const p = ps[i]; if (!p.rejected) continue; rejVis++; const x = X(i); const edge = p.raw > p.med ? p.hi : p.lo; ctx.globalAlpha = 0.55; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, Y(p.raw)); ctx.lineTo(x, Y(edge)); ctx.stroke(); ctx.globalAlpha = 1; sq(ctx, x, Y(p.raw), 4); }
-  if (rejVis) { ctx.fillStyle = tok.led; ctx.font = F9; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillText('REJECTED ' + rejVis, fr.m.l + fr.iw - 2, fr.m.t + 3); }
 
   // 5 — group boundary ticks (aggregation cadence)
   ctx.strokeStyle = tok.lineSoft || tok.line; ctx.globalAlpha = 0.6; ctx.lineWidth = 1;
@@ -1314,13 +1333,18 @@ export function drawSignalPath(canvas, tok, pf, opts) {
     ctx.globalAlpha = 0.6; drawEnv(st.rawRms, tok.txt3, [2, 3]); ctx.globalAlpha = 0.9; drawEnv(st.cleanRms, tok.lock, []); ctx.globalAlpha = 1;
   }
 
+  ctx.restore();
+  tag(ctx, tok, fr, 'tl', unit); tag(ctx, tok, fr, 'br', 'pulses');
+  if (rejVis) tag(ctx, tok, fr, 'tr', 'REJECTED ' + rejVis, tok.led);
+  if (!gated.length) tag(ctx, tok, fr, 'bl', 'GATE ARMING');       // the first samples: nothing is rejected yet
+
   // ---- RIGHT marginal: raw vs clean distributions on the SAME Y ruler ----
   if (MR) {
-    const mx0 = fr.m.l + fr.iw + 14, mw = w - 8 - mx0, xs = mx0 + mw * 0.5, half = mw * 0.5 - 6;
+    const mx0 = fr.m.l + fr.iw + 14, mw = w - 14 - mx0, xs = mx0 + mw * 0.5, half = mw * 0.5 - 6;
     const nb = 41, bh = fr.ih / nb;
     ctx.strokeStyle = tok.line2; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xs + 0.5, fr.m.t); ctx.lineTo(xs + 0.5, fr.m.t + fr.ih); ctx.stroke();
     // Both marginals summarise the FULL sets (raw = every sample, clean = every group) so a partial
-    // sweep or a mid-fill FREEZE never compares mismatched populations; the live trace stays gvis.
+    // sweep never compares mismatched populations; the live trace stays gvis.
     const rawB = binCounts(ps.map((p) => p.raw), lo, hi, nb);
     const clnB = binCounts(gr.map((g) => g.clean), lo, hi, nb);
     const rawMax = Math.max(1, ...rawB), clnMax = Math.max(1, ...clnB);
@@ -1336,13 +1360,13 @@ export function drawSignalPath(canvas, tok, pf, opts) {
       ctx.setLineDash([]);
     }
     // headers + σ brackets when there's room
-    ctx.font = F9; ctx.textBaseline = 'top';
-    ctx.fillStyle = tok.txt2; ctx.textAlign = 'center'; ctx.fillText('RAW', xs - half * 0.5, fr.m.t - 1);
-    ctx.fillStyle = tok.lock; ctx.fillText('CLEAN', xs + half * 0.5, fr.m.t - 1);
+    ctx.font = FONT; ctx.textBaseline = 'top';
+    ctx.fillStyle = tok.txt2; ctx.textAlign = 'center'; ctx.fillText('RAW', xs - half * 0.5, 2);
+    ctx.fillStyle = tok.lock; ctx.fillText('FILTERED', xs + half * 0.5, 2);
     if (st && half > 40) {
-      const brk = (x, r, col, lab) => { ctx.strokeStyle = col; ctx.lineWidth = 1; const y0 = Y(med + r), y1 = Y(med - r); ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.moveTo(x - 2, y0); ctx.lineTo(x + 2, y0); ctx.moveTo(x - 2, y1); ctx.lineTo(x + 2, y1); ctx.stroke(); ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.save(); ctx.translate(x, (y0 + y1) / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(lab, 0, -5); ctx.restore(); };
-      brk(xs - half - 2, st.rawRms, tok.txt3, 'σ RAW');
-      brk(xs + half + 2, st.cleanRms, tok.lock, 'σ CLEAN');
+      const brk = (x, r, col, lab, side) => { ctx.strokeStyle = col; ctx.lineWidth = 1; const y0 = Y(med + r), y1 = Y(med - r); ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.moveTo(x - 2, y0); ctx.lineTo(x + 2, y0); ctx.moveTo(x - 2, y1); ctx.lineTo(x + 2, y1); ctx.stroke(); ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.save(); ctx.translate(x, (y0 + y1) / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(lab, 0, 9 * side); ctx.restore(); };
+      brk(xs - half - 2, st.rawRms, tok.txt3, 'σ', -1);
+      brk(xs + half + 2, st.cleanRms, tok.lock, 'σ', 1);
     }
   }
 }
