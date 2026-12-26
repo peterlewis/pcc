@@ -182,7 +182,7 @@ export class M0Plus {
   run(until) {
     const bus = this.bus; this.until = until;
     while (this.cycles < until && !this.stopped) {
-      if (this.cycles >= this.nextEvent) bus.event(this.cycles);
+      if (this.cycles >= this.nextEvent) { bus.event(this.cycles); this.idle.pc = -1; }      // what the loop reads may differ now
       if (this.pending & this.enabled) { const line = this.candidate(); if (line >= 0) this.enter(line, false); }
       if (this.sleeping) { this.cycles = Math.min(until, Math.max(this.cycles + 1, this.nextEvent)); continue; }
       this.step();

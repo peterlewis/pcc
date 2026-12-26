@@ -263,7 +263,7 @@ export class DateBoard {
     const u = this.usart;
     switch (o) {
       case 0: return u.cr1; case 4: return u.cr2; case 8: return u.cr3; case 0x0c: return u.brr;
-      case 0x1c: return u.isr;
+      case 0x1c: return u.isr | (this.receiving ? 0x10000 : 0);         // busy: a byte is on its way in
       case 0x24: u.isr &= ~0x20; return u.rdr;
       default: return u.other[o] ?? 0;
     }
