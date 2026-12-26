@@ -6,6 +6,7 @@ import { DcLite } from './dc-lite.js?v=94';
 import * as ASTRO from './astro-fw.js?v=91';
 import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=9';
+import { kept } from './store.js?v=1';
 import { prepReview, drawReview, tAtX } from './review.js?v=5';
 import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=17';
 import { groundPoint } from './satpass.js?v=4';
@@ -68,9 +69,9 @@ const holdLinkTurn = (el, deg) => { el.style.transform = deg ? `rotate(${deg}deg
 class Component extends DcLite {
   state = {
     phase: 'boot', entryVisible: true, docked: false, drawerOpen: false, hdrPose: 'open',
-    facePose: (typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.facePose')) || 'flat',
+    facePose: (kept.get('pccweb.facePose')) || 'flat',
     // The front of the drawn clock: mitxela's smoked acrylic front, or the bare clock. Not every clock has the front.
-    faceFront: (typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.faceFront')) === 'bare' ? 'bare' : 'acrylic',
+    faceFront: (kept.get('pccweb.faceFront')) === 'bare' ? 'bare' : 'acrylic',
     section: 'display', theme: 'dark',
     watch: DL.START, flashed: null,           // DATALINK: what goes to the watch; how many of its bytes the light has shown
     mode: 'time',
@@ -85,13 +86,14 @@ class Component extends DcLite {
     // The brightness curve that the clock runs: what REVERT TO CLOCK goes back to. null until its file is read.
     deviceCurve: null,
     // The user's own brightness curves, kept in this browser: [{ name, pts: [[adc, dac] x5] }].
-    dacPresets: (() => { try { return (JSON.parse(localStorage.getItem('pccweb.dacPresets') || '[]') || []).filter((p) => p && Array.isArray(p.pts) && p.pts.length === 5); } catch (e) { return []; } })(),
+    dacPresets: (() => { try { return (JSON.parse(kept.get('pccweb.dacPresets') || '[]') || []).filter((p) => p && Array.isArray(p.pts) && p.pts.length === 5); } catch (e) { return []; } })(),
     // The light on the emulator's sensor. It starts with the same value (emu-driver.js).
     ambientAdc: 2600,
     // The editor of config.txt. cfgWrite: may this browser write to the clock's drive? Not before the user says so.
-    cfgName: '', cfgSaid: '', cfgWrite: (typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.cfgWrite') === '1'),
+    cfgName: '', cfgSaid: '', cfgWrite: (kept.get('pccweb.cfgWrite') === '1'),
     // The data sources, kept in this browser. dsMode: how the form for a new one finds the value.
-    dataSources: (() => { try { return JSON.parse(localStorage.getItem('pccweb.dataSources') || '[]'); } catch (e) { return []; } })(),
+    // Only a list of sources is taken. Anything else under the name (an older form, a hand's edit) is no source.
+    dataSources: (() => { try { const v = JSON.parse(kept.get('pccweb.dataSources') || '[]'); return Array.isArray(v) ? v.filter((s) => s && typeof s === 'object' && typeof s.id === 'string') : []; } catch (e) { return []; } })(),
     dsMode: 'json',
     // SIGNAL PATH: the filter's settings, from the recommended ones on; they are not kept. seed gives the model's
     // samples. source follows the state of the app (spSyncSource): 'real' are the samples of pccd, 'model' made-up ones
@@ -138,10 +140,10 @@ class Component extends DcLite {
     this.hwConfig = this.loadHwConfig();   // editable board-furniture positions (calibration overlay)
     this.MM = { W: PANE.x1 - PANE.x0, H: PANE.h, PIN: PIVOT.fromSeam }; // one board in mm (clock-parts.js): 265.365 by 34.56, its pin 6 mm from the seam
     this.globeRot = { lon: -0.0015, lat: 51.4779 };   // Royal Observatory Greenwich — matches the emulator's default observer
-    const savedTheme = localStorage.getItem('pccweb.theme') === 'light' ? 'light' : 'dark';
+    const savedTheme = kept.get('pccweb.theme') === 'light' ? 'light' : 'dark';
     document.documentElement.dataset.theme = savedTheme;
     document.documentElement.dataset.front = this.state.faceFront;   // the link of the hinge takes its material from it
-    const savedSec = localStorage.getItem('pccweb.section');
+    const savedSec = kept.get('pccweb.section');
     this.setState({
       theme: savedTheme,
       section: savedSec && this.SECTIONS.includes(savedSec) ? savedSec : 'display',
@@ -154,7 +156,7 @@ class Component extends DcLite {
     }).catch(() => {});
     Promise.all([import('./clockface.js?v=94'), import('./clockface-svg.js?v=118'), import('./sim.js?v=113'), import('./charts.js?v=117'), import('./realdev.js?v=137'), import('./emu-driver.js?v=57'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
-      try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) localStorage.removeItem(k); } catch (e) {}   // kept by earlier versions, read by nothing now
+      try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) kept.remove(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
       this.realdev = RD.createRealDevice(this.session); // real Mk IV over Web Serial -> same session.S
       // ONE RECORDER: with no pccd recorder behind this connection, the browser keeps the clock's stream
@@ -429,8 +431,8 @@ class Component extends DcLite {
   // Served over https from a real host, in a browser with no loopback carve-out → the local bridge is
   // unreachable from this page whatever the daemon is doing (the probe never leaves the browser).
   bridgeProbeBlocked() { return this.hostedPage() && !(typeof window !== 'undefined' && window.chrome); }
-  localPref() { try { return localStorage.getItem('pcc.openLocal') || 'ask'; } catch (e) { return 'ask'; } }
-  setLocalPref(v) { try { localStorage.setItem('pcc.openLocal', v); } catch (e) {} this.setState(v === 'ask' ? {} : { localBand: null }); }
+  localPref() { try { return kept.get('pcc.openLocal') || 'ask'; } catch (e) { return 'ask'; } }
+  setLocalPref(v) { try { kept.set('pcc.openLocal', v); } catch (e) {} this.setState(v === 'ask' ? {} : { localBand: null }); }
   stayHosted() { try { return /(^|[?&#])hosted(=|&|$)/.test(location.search + location.hash); } catch (e) { return false; } }
   openLocalApp() { try { location.href = LOCAL_APP_URL + '?from=hosted'; } catch (e) {} }
   localHandoff(bridge) {
@@ -474,18 +476,16 @@ class Component extends DcLite {
       dopHist: paint ? S.dopHist.slice(-600) : S.dopHist,
       fixHist: paint ? S.fixHist.slice(-600) : S.fixHist,
     };
-    try { localStorage.setItem(this.SKY_HIST, JSON.stringify(payload)); }
-    catch (e) {
-      // quota: retry without the bulkier histories — the sky trails are the part people miss
-      try { payload.cn0 = []; payload.posHist = []; payload.dopHist = []; payload.fixHist = [];
-        localStorage.setItem(this.SKY_HIST, JSON.stringify(payload)); } catch (e2) {}
-    }
+    if (kept.set(this.SKY_HIST, JSON.stringify(payload))) return;
+    // Not stored, as with a full quota: once more without the bulkier histories. The sky trails are the part people miss.
+    payload.cn0 = []; payload.posHist = []; payload.dopHist = []; payload.fixHist = [];
+    kept.set(this.SKY_HIST, JSON.stringify(payload));
   }
   restoreSkyHistory() {
     const S = this.session && this.session.S;
     if (!S) return;
     let p = null;
-    try { p = JSON.parse(localStorage.getItem(this.SKY_HIST) || 'null'); } catch (e) {}
+    try { p = JSON.parse(kept.get(this.SKY_HIST) || 'null'); } catch (e) {}
     if (!p || p.v !== 2 || p.clock !== (S.portLabel || '')) return;
     if (Date.now() - p.savedAt > 12 * 3600e3) return;   // half a sidereal lap — older sky is stale
     // Adopt the saved observer BEFORE restoring, so the connect-time obs-seed (realdev.js: first
@@ -900,7 +900,7 @@ class Component extends DcLite {
       cfgSaid: rv ? `${clock ? 'SEND and SAVE are' : 'APPLY is'} off in REVIEW.` : st.cfgSaid || (!clock ? 'APPLY restarts the emulator with this text.'
         : ed.from === 'unread' ? 'The clock\'s config.txt is not read. SEND sends only the lines that you edit.'
         : 'SEND changes the clock until it restarts. SAVE writes config.txt, and the clock reads it at once.'),
-      onCfgWriteToggle: () => { const v = !st.cfgWrite; try { localStorage.setItem('pccweb.cfgWrite', v ? '1' : '0'); } catch (e) {} this.setState({ cfgWrite: v }); },
+      onCfgWriteToggle: () => { const v = !st.cfgWrite; try { kept.set('pccweb.cfgWrite', v ? '1' : '0'); } catch (e) {} this.setState({ cfgWrite: v }); },
       cfgMayWrite: st.cfgWrite,
     };
   }
@@ -1224,7 +1224,7 @@ class Component extends DcLite {
     const cur = this.state.facePose;
     if (this._facePoseUser) return cur;
     if (this.MM.H * this.faceScale(avail, 'flat') < this.FACE_MIN_H) return 'stacked';
-    const saved = typeof localStorage !== 'undefined' && localStorage.getItem('pccweb.facePose');
+    const saved = kept.get('pccweb.facePose');
     return cur === 'stacked' && !saved ? 'flat' : cur;
   }
   // The width that the clock has: its frame, less its own borders.
@@ -1341,7 +1341,7 @@ class Component extends DcLite {
     const E = this.els, M = this.MM;
     const wrap = E.dispFoldWrap, inner = E.dispFoldInner, dh = E.dispDateHalf, th = E.dispTimeHalf, bar = E.dispBar;
     this._facePoseUser = true;
-    try { localStorage.setItem('pccweb.facePose', pose); } catch (e) {}
+    try { kept.set('pccweb.facePose', pose); } catch (e) {}
     if (!this.canAnimate() || !wrap || !inner || !dh || !th || !bar || this.state.section !== 'display') {
       this.setState({ facePose: pose }); this.sizeDispBar(); return;
     }
@@ -1914,7 +1914,7 @@ class Component extends DcLite {
     this.drawChart('dacCurve');
   }
   // ---------- named curves (this browser only; never reaches the clock) ----------
-  saveDacPresets() { try { localStorage.setItem('pccweb.dacPresets', JSON.stringify(this.state.dacPresets)); } catch (e) {} }
+  saveDacPresets() { try { kept.set('pccweb.dacPresets', JSON.stringify(this.state.dacPresets)); } catch (e) {} }
   saveDacPreset() {
     const el = this.els.dacPresetName;
     const name = String((el && el.value) || '').trim();
@@ -1946,7 +1946,7 @@ class Component extends DcLite {
     this.setState({ dataSources: this.state.dataSources.map((s) => (s.id === src.id ? { ...s, autoPush: on } : s)) }, () => this.saveDataSources());
     if (on) this.pushDataSource(src);
   }
-  saveDataSources() { try { localStorage.setItem('pccweb.dataSources', JSON.stringify(this.state.dataSources)); } catch (e) {} }
+  saveDataSources() { try { kept.set('pccweb.dataSources', JSON.stringify(this.state.dataSources)); } catch (e) {} }
   startDataSources() {
     if (!this.dsTimers) this.dsTimers = new Map();
     for (const t of this.dsTimers.values()) clearInterval(t);
@@ -2186,7 +2186,7 @@ class Component extends DcLite {
     (this._lastSub = this._lastSub || {})[this.roomOf(sec)] = sec; // remember the sub-tab per room
     this.traverseClock(prevSec, sec);   // measure the source BEFORE the rerender (setState is microtask-coalesced)
     this.setState({ section: sec }, () => { const tab = this.els.tabs && this.els.tabs.querySelector('[aria-current="page"]'); if (tab && tab.scrollIntoView) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); this.drawCharts(); });
-    localStorage.setItem('pccweb.section', sec);
+    kept.set('pccweb.section', sec);
     if (this.els.main) this.els.main.scrollTop = 0;
     if (sec !== 'datalink') this.endFlash();
     // Entering TIMING with a live clock: request the σ_y(τ) ladder now (dump-on-request) so the ADEV
@@ -2304,14 +2304,14 @@ class Component extends DcLite {
   setFaceFront(front) {
     front = front === 'bare' ? 'bare' : 'acrylic';
     if (front === this.state.faceFront) return;
-    try { localStorage.setItem('pccweb.faceFront', front); } catch (e) {}
+    try { kept.set('pccweb.faceFront', front); } catch (e) {}
     document.documentElement.dataset.front = front;
     this.setState({ faceFront: front });
     this.allFaces((f) => f.setFront && f.setFront(front));
   }
   setTheme(t) {
     document.documentElement.dataset.theme = t;
-    localStorage.setItem('pccweb.theme', t);
+    kept.set('pccweb.theme', t);
     this.setState({ theme: t }, () => {
       this.paintBar();
       this.allFaces((f) => f.setTokens(this.faceTokens()));
@@ -2599,13 +2599,13 @@ class Component extends DcLite {
   loadHwConfig() {
     const VER = 8;   // a saved list from before this number is dropped once. 7: places from the drawings, y in mm. 8: the screws of the acrylic front
     let saved = null;
-    try { const s = localStorage.getItem('pccweb.hwConfig'); const p = s && JSON.parse(s); if (Array.isArray(p) && p.length) saved = p; } catch (e) {}
-    let ver = 0; try { ver = +(localStorage.getItem('pccweb.hwConfigVer') || 0); } catch (e) {}
+    try { const s = kept.get('pccweb.hwConfig'); const p = s && JSON.parse(s); if (Array.isArray(p) && p.length) saved = p; } catch (e) {}
+    let ver = 0; try { ver = +(kept.get('pccweb.hwConfigVer') || 0); } catch (e) {}
     if (!saved || ver < VER) {
       // Nothing saved, or a list from before the present places: take the present ones and note the number,
       // so that what a person moves from here on is kept.
       const def = this.defaultHwConfig();
-      try { localStorage.setItem('pccweb.hwConfig', JSON.stringify(def)); localStorage.setItem('pccweb.hwConfigVer', String(VER)); } catch (e) {}
+      try { kept.set('pccweb.hwConfig', JSON.stringify(def)); kept.set('pccweb.hwConfigVer', String(VER)); } catch (e) {}
       return def;
     }
     // A list of the present number: keep what the person moved, and add any part it does not have yet.
@@ -2618,7 +2618,7 @@ class Component extends DcLite {
   onHwMove(id, mm) {
     const it = this.hwConfig.find((f) => f.id === id); if (!it) return;
     it.x = mm.x; it.y = mm.y;
-    if (mm.final) { localStorage.setItem('pccweb.hwConfig', JSON.stringify(this.hwConfig)); this.applyHwToFaces(); this.syncHwJson(); this.setState({}); }
+    if (mm.final) { kept.set('pccweb.hwConfig', JSON.stringify(this.hwConfig)); this.applyHwToFaces(); this.syncHwJson(); this.setState({}); }
   }
   // Mirror the current config into the JSON editor — but never while the user is typing in it.
   syncHwJson() { const el = this.els && this.els.hwJson; if (el && document.activeElement !== el) el.value = JSON.stringify(this.hwConfig, null, 2); }
@@ -2637,7 +2637,7 @@ class Component extends DcLite {
     } catch (e) { parsed = null; }
     if (parsed) {
       this.hwConfig = parsed;
-      localStorage.setItem('pccweb.hwConfig', JSON.stringify(parsed));
+      kept.set('pccweb.hwConfig', JSON.stringify(parsed));
       this.applyHwToFaces();
       if (this._hwJsonErr) { this._hwJsonErr = false; this.setState({}); }
       else this.setState({});   // refresh the mm readout live
@@ -2652,7 +2652,7 @@ class Component extends DcLite {
   }
   resetHwConfig() {
     this.hwConfig = this.defaultHwConfig();
-    localStorage.removeItem('pccweb.hwConfig');
+    kept.remove('pccweb.hwConfig');
     this._hwJsonErr = false;
     this.applyHwToFaces(); this.syncHwJson(); this.setState({});
   }
@@ -3069,7 +3069,7 @@ class Component extends DcLite {
       if (on) this.goOnWithClock();
       else if (this.session.S.real) this.editClock(back);
       if (!this.session.S.real) return;       // gone again, or left, while this waited
-      try { localStorage.setItem('pcc.realDeviceSeen', '1'); } catch (e) { /* private mode */ }
+      try { kept.set('pcc.realDeviceSeen', '1'); } catch (e) { /* private mode */ }
       this.setState({});
       this.readWhenThere();
       if (!this.state.bridgeInfo && this.realdev.transport() === 'bridge') this.askPccd();   // pccd started after the page: its drive now, not at the next question

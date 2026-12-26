@@ -36,6 +36,7 @@ const DEFAULT_RETENTION = 365 * 86400;
 const RAW_RETENTION = 86400;
 
 import { lockState } from './readings.js?v=3';
+import { kept } from './store.js?v=1';
 
 export class TelemetryLog extends EventTarget {
   constructor() {
@@ -49,8 +50,8 @@ export class TelemetryLog extends EventTarget {
     this._pre = [];                   // lines that arrived before the session row (the connect commands)
     this._writeFailed = false;        // a put errored (quota etc.) — stop pretending to record
 
-    this._enabled = localStorage.getItem(LS_LOGGING) !== 'false';
-    const r = parseInt(localStorage.getItem(LS_RETENTION), 10);
+    this._enabled = kept.get(LS_LOGGING) !== 'false';
+    const r = parseInt(kept.get(LS_RETENTION), 10);
     this._retention = Number.isFinite(r) && r > 0 ? r : DEFAULT_RETENTION;
 
     this._ready = this._open();
@@ -64,7 +65,7 @@ export class TelemetryLog extends EventTarget {
   get enabled() { return this._enabled; }
   setEnabled(v) {
     this._enabled = !!v;
-    localStorage.setItem(LS_LOGGING, String(this._enabled));
+    kept.set(LS_LOGGING, String(this._enabled));
     this.dispatchEvent(new CustomEvent('logging', { detail: { enabled: this._enabled } }));
   }
   get retention() { return this._retention; }
@@ -74,7 +75,7 @@ export class TelemetryLog extends EventTarget {
     const s = parseInt(sec, 10);
     if (!Number.isFinite(s) || s <= 0 || s === this._retention) return;
     this._retention = s;
-    localStorage.setItem(LS_RETENTION, String(s));
+    kept.set(LS_RETENTION, String(s));
     await this._prune();
   }
 

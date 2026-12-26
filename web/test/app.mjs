@@ -34,8 +34,10 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     set('location', page);
     const geo = { asked: [], answer: (lat, lon) => geo.asked.splice(0).forEach((q) => q.yes({ coords: { latitude: lat, longitude: lon } })), refuse: () => geo.asked.splice(0).forEach((q) => q.no({ code: 1 })) };
     set('navigator', { geolocation: { getCurrentPosition: (yes, no) => geo.asked.push({ yes, no }) } });
-    set('localStorage', store(local));
+    set('localStorage', store(local || {}));
     set('sessionStorage', store(left ? { 'pcc.left': '1' } : {}));
+    // `local: null`: the browser refuses storage to this site (cookies blocked). The names themselves throw then.
+    if (local === null) for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(globalThis, name, { get() { throw new DOMException('The operation is insecure.', 'SecurityError'); }, configurable: true });
     set('indexedDB', { open: () => ({}) });          // a database that never opens: the browser log stays off
     set('requestAnimationFrame', () => 0);          // no frames by themselves: a test calls app.frame()
     set('cancelAnimationFrame', () => {});

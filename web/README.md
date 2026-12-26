@@ -74,6 +74,7 @@ web/
     ├── satpass.js / land.js / horizon.js    # the point under a satellite, coastlines, the skyline
     ├── prefilter.mjs       # pccd's filter in front of chrony
     ├── telemetrylog.js / streamreplay.js    # the browser's recorder; plays a recording back
+    ├── store.js            # what the app keeps in the browser. A browser that refuses storage keeps nothing
     ├── datasources.js      # REST values for the date row
     └── datalink/           # Timex Datalink (hidden, WIP)
 ```
