@@ -85,6 +85,7 @@ export function createRealDevice(session, opts = {}) {
     let obsAtConnect = null;      // pre-connect observer, restored on disconnect
     let lastHistT = 0;            // last whole-second we sampled POSITION/DOP/continuity history
     let lastRxT = 0;              // uwTick-equivalent: last time ANY line arrived (RX-staleness watchdog)
+    let lookedT = 0, wokeT = 0;   // the watchdog's last look, and the look that followed a time the page did not run
     let rxSeq = 0;                // monotonic id per rx line — survives the 420 front-trim (see log())
 
     /// Push one line into S.nmeaLog with the sim's item shape, capped like sim.
@@ -456,6 +457,7 @@ export function createRealDevice(session, opts = {}) {
         S.bright = null;
         S.fixAgeT = 0; // no fix seen yet this session — FIX AGE dashes until a valid GGA lands
         S.lastRxT = 0; lastRxT = 0;   // watchdog clock starts when the first line arrives
+        lookedT = 0; wokeT = 0;
     }
     /// ...and with every history empty. connect(), a replay's start and a simulation's share it.
     function freshTelemetry() {
@@ -508,8 +510,12 @@ export function createRealDevice(session, opts = {}) {
         // back when the clock does). Self-guards, so it's harmless on the direct path — a genuinely
         // dead direct device deserves the same treatment.
         checkRxStale(nowMs = Date.now()) {
+            // The app looks once a second. A longer gap means that the page did not run: the computer slept. Nothing
+            // arrived in that time, and the clock is not gone for it. The 8 s count from this look.
+            if (lookedT && nowMs - lookedT > 4000) wokeT = nowMs;
+            lookedT = nowMs;
             if (!S.real || !S.connected || !lastRxT) return false;
-            if (nowMs - lastRxT <= 8000) return false;
+            if (nowMs - Math.max(lastRxT, wokeT) <= 8000) return false;
             // The TRANSPORT goes too. The bridge socket does NOT close when the clock unplugs at the daemon host
             // (pccd just retries the port), so leaving it attached means the instant that stream resumes it quietly
             // refills the rooms while the app still says STANDBY. The app connects again (reconnect.js) when pccd

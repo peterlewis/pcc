@@ -157,6 +157,19 @@ test('over pccd: connect asks only for one-time answers, and leaving sends only 
     assert.equal(S.connected, false);
 });
 
+test('a computer that slept has not lost its clock: the silence counts from when the page runs again', async () => {
+    const b = fakeBridge(), S = (await newSession()).S, rd = createRealDevice({ S });
+    await rd.connect();
+    b.line(ALL[1]);
+    const at = Date.now();
+    for (let s = 1; s <= 3; s++) assert.equal(rd.checkRxStale(at + s * 1000), false);        // the app looks once a second
+    const woke = at + 3600e3;                                                              // an hour with the lid closed: nothing ran
+    assert.equal(rd.checkRxStale(woke), false, 'the first look after the sleep');
+    assert.equal(S.real, true);
+    for (let s = 1; s <= 8; s++) assert.equal(rd.checkRxStale(woke + s * 1000), false, 'pccd has 8 s to pass a line on');
+    assert.equal(rd.checkRxStale(woke + 9000), true, 'and a clock that stays silent after that is gone');
+});
+
 test('a lost connection sends nothing', async () => {
     const b = fakeBridge(), S = (await newSession()).S, rd = createRealDevice({ S });
     await rd.connect();
