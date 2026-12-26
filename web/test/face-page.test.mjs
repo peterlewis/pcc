@@ -64,6 +64,17 @@ test('the clock\'s buttons: one step for a press, a key, or a screen reader\'s c
     assert.deepEqual(n, { 1: 2, 2: 2 });
 });
 
+test('a button that is held steps at the times of the clock\'s date board', async (t) => {
+    const app = await withSim(t), n = count(app), one = () => control(app, 'display', 'Button 1');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    pointer(one(), 'pointerdown');
+    const at = []; for (let ms = 10; ms <= 1500; ms += 10) { const was = n[1]; t.mock.timers.tick(10); if (n[1] > was) at.push(ms); }
+    pointer(one(), 'pointerup');
+    assert.deepEqual(at, [120, 840, 1040, 1240, 1440]);
+    t.mock.timers.tick(2000);
+    assert.deepEqual(n, { 1: 5, 2: 0 }, 'and no step for the release');
+});
+
 test('with one mode on, a tap has nowhere to go, and the page says so', async (t) => {
     const app = await withSim(t), row = () => { app.frame(100); return app.emu.frame().dateRow; }, tap = () => control(app, 'display', 'Button 1').fire('click', { detail: 0 });
     const was = row(); tap();

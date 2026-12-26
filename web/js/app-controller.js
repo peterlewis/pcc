@@ -12,7 +12,7 @@ import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './stream
 import { groundPoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=14';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes, withModelOf } from './clock-settings.js?v=5';
-import { SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=5';
+import { PRESS, SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=6';
 import { ownZone, zoneAt } from './zones.js?v=1';
 import { driftFit, filled, fixKind, fixName, lasted, lockState, num, pulses, reach, tiny } from './readings.js?v=3';
 import { SettingsEditor, valueText } from './settings-editor.js?v=6';
@@ -2530,7 +2530,7 @@ class Component extends DcLite {
         this._chord.stage = (this._chord.stage % 3) + 1;
         this.emu.menuEvent(0x93 + this._chord.stage);   // 0x94/95/96
         this.repaintFace();
-      }, 800);
+      }, PRESS.stage);
     }
   }
   onFaceButtonUp(btn) {
@@ -2551,7 +2551,8 @@ class Component extends DcLite {
 
   // The three buttons under the clock: 1, 2, and both, which a pointer cannot hold on the clock itself. They do what the
   // ones on its board do. One that is held steps again and again, and both held roll through the stages of the menu. One
-  // counts at a time (state.btnHeld), and only its own release ends it.
+  // counts at a time (state.btnHeld), and only its own release ends it. The times are those of the date board, which the
+  // steps of the menu's values grow with. Only the menu does not wait: one press of 1 + 2 is both already.
   _again = null;
   extBtnDown(which, e) {
     if (this._reviewing || this.state.btnHeld != null) return;
@@ -2560,11 +2561,12 @@ class Component extends DcLite {
     if (which === 'both') { this.onFaceButtonDown('d-btn-1'); this.onFaceButtonDown('d-btn-2'); return; }
     const id = 'd-btn-' + which, step = () => {
       if (this._chord.active) return;            // the other one is held on the clock: the menu has them now
+      const wait = this._stepped ? PRESS.again : PRESS.hold - PRESS.first;
       this._stepped = true; this.onFaceButton(id);
-      this._again = setTimeout(step, 140);
+      this._again = setTimeout(step, wait);
     };
     this.onFaceButtonDown(id);
-    this._again = setTimeout(step, 420);
+    this._again = setTimeout(step, PRESS.first);
   }
   extBtnUp(which) {
     if (this.state.btnHeld !== which) return;
