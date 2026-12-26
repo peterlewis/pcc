@@ -1750,7 +1750,7 @@ static void cfg_ask(int sfd){
 }
 
 // buf holds one HTTP request INCLUDING a POST /drive body (config.txt is a few KB; 64 KB is the cap).
-typedef struct { int fd; int ws; char buf[65536]; int len; double t0; long unsent; } Client;   // unsent: commands of this tab that were not written to the clock, in a row
+typedef struct { int fd; int ws; char buf[65536]; int len; double t0; long unsent; int more; } Client;   // unsent: commands of this tab that were not written to the clock, in a row. more: frames wait in buf for the next turn
 static Client g_cli[MAXCLI];
 static int g_kids = 0;                                           // child processes writing answers now
 static pid_t g_drv[MAXDRV];                                      // those of them at the clock's drive
@@ -2220,7 +2220,7 @@ static void accept_clients(int lfd){
     if (fd<0) return;
     int one=1; setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&one,sizeof one);   // a line reaches the tab when it is sent
     fcntl(fd,F_SETFD,FD_CLOEXEC); fcntl(fd,F_SETFL,O_NONBLOCK);
-    c->fd=fd; c->ws=0; c->len=0; c->t0=now; c->unsent=0;
+    c->fd=fd; c->ws=0; c->len=0; c->t0=now; c->unsent=0; c->more=0;
   }
 }
 // ---- optional static file server (-w) -------------------------------------------------------------
@@ -2698,14 +2698,20 @@ static void upd_tell(Client *c, const char *msg);
 static void web_progress(Client *cli, const char *msg);
 static int  web_refresh(int dry, Client *cli);
 // Unmask + deliver client->server text frames: each is a command line for the clock's serial port.
+// A turn takes so many frames of a tab: a buffer holds thousands, and the clock's pulse waits for the turn to end.
+#define WS_TURN 32
 static void ws_read(Client *c, int serial_fd){
-  unsigned char *b=(unsigned char*)c->buf;
-  while (c->len >= 2){
+  int at=0;
+  c->more=0;
+  for (int k=0;;k++){
+    unsigned char *b=(unsigned char*)c->buf+at; int have=c->len-at;
+    if (have<2) break;
     int op = b[0] & 0x0F, masked = b[1]&0x80, plen = b[1]&0x7F, off=2;
-    if (plen==126){ if (c->len<4) return; plen=(b[2]<<8)|b[3]; off=4; }
+    if (plen==126){ if (have<4) break; plen=(b[2]<<8)|b[3]; off=4; }
     else if (plen==127){ cli_close(c); return; }                // no 64-bit frames here
     unsigned char *mask = b+off; if (masked) off+=4;
-    if (c->len < off+plen) return;                              // partial frame — wait
+    if (have < off+plen) break;                                 // partial frame — wait
+    if (k==WS_TURN){ c->more=1; break; }
     if (op==0x8){ cli_close(c); return; }                       // close
     if (op==0x9){                                               // ping -> pong, unmasked (a control frame carries <=125 bytes)
       unsigned char pong[125]; int pl = plen>125 ? 125 : plen;
@@ -2729,13 +2735,13 @@ static void ws_read(Client *c, int serial_fd){
             else if (g_web_child>0) web_progress(c,"error busy (a refresh is already running)");
             else { g_web_manual=1; web_progress(c,"started"); }
           }
-          else upd_tell(c,"error unknown-control");
+          else { static const char no[]="pccd:update error unknown-control"; ws_send_text(c,no,sizeof no-1); }   // not in the log: a tab could fill it
         } else cmd_told(c,cmd, serial_fd>=0 && clock_send(serial_fd,cmd)>=0);   // a lost port is seen where it is read
       }
     }
-    memmove(c->buf, c->buf+off+plen, c->len-(off+plen));
-    c->len -= off+plen;
+    at += off+plen;
   }
+  c->len -= at; memmove(c->buf, c->buf+at, (size_t)c->len);
 }
 
 // ---- $PMTXTS ------------------------------------------------------------------------------------
@@ -3326,14 +3332,15 @@ int main(int argc, char **argv){
     pf[np].fd=g_listen; pf[np].events=POLLIN; iLis=np++;
     if (g_listen6>=0){ pf[np].fd=g_listen6; pf[np].events=POLLIN; iLis6=np++; }
     iCli=np;                                              // the clients follow the listeners
-    int cmap[MAXCLI];
-    for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0){ cmap[np-iCli]=i; pf[np].fd=g_cli[i].fd; pf[np].events=POLLIN; np++; }
-    if (poll(pf,np,500)<0){ if (errno==EINTR) continue; break; }   // interrupted: pf still holds what the last wait found
+    int cmap[MAXCLI], more=0;
+    for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0){ cmap[np-iCli]=i; pf[np].fd=g_cli[i].fd; pf[np].events = g_cli[i].more ? 0 : POLLIN; more|=g_cli[i].more; np++; }
+    if (poll(pf,np,more?0:500)<0){ if (errno==EINTR) continue; break; }   // interrupted: pf still holds what the last wait found
 
     // client traffic
     for (int p=iCli;p<np;p++){
-      if (!(pf[p].revents & (POLLIN|POLLHUP|POLLERR))) continue;
       Client *c=&g_cli[cmap[p-iCli]];
+      if (c->more){ ws_read(c,sfd); continue; }           // first what it has sent already
+      if (!(pf[p].revents & (POLLIN|POLLHUP|POLLERR))) continue;
       int r=(int)read(c->fd,c->buf+c->len,sizeof c->buf-1-c->len);
       if (r<0 && (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)) continue;
       if (r<=0){ cli_close(c); continue; }

@@ -33,6 +33,34 @@ with Pccd() as d:
     check("a stop request is obeyed in under a second", d.stop(1.0))
     check("...and is not taken for a lost port", "serial lost" not in d.log(), d.log()[-200:])
 
+# ---- tabs that send as fast as they can ----
+with Pccd() as d:
+    quiet = d.ws(); quiet.lines(0.3); stop = threading.Event(); word = b"pccd:?"
+    many = {"empty frames": b"\x81\x80\0\0\0\0", "commands": b"\x81\x81\0\0\0\0x", "lines that pccd does not know": bytes([0x81, 0x80 | len(word), 0, 0, 0, 0]) + word}
+    def flood(w, what, take):
+        w.s.settimeout(0.2)
+        while not stop.is_set():
+            try:
+                if take:
+                    if not w.s.recv(1 << 20): return
+                else: w.s.sendall(what * 4096)
+            except socket.timeout: pass
+            except OSError: return
+    for name, what in many.items():
+        stop.clear(); ws = [d.ws() for _ in range(16)]; th = [threading.Thread(target=flood, args=(w, what, take)) for w in ws for take in (0, 1)]
+        for t in th: t.start()
+        time.sleep(0.3); size = os.path.getsize(d.logpath); worst = 0
+        for i in range(8):
+            l = sentence("GNTXT,%s,%d" % (name, i)); t0 = time.time(); d.feed(l); quiet.lines(4, until=lambda o: l in o); worst = max(worst, time.time() - t0)
+        size = os.path.getsize(d.logpath) - size; stop.set()
+        for t in th: t.join()
+        for w in ws: w.close()
+        check("16 tabs that send %s hold no line of the clock up" % name, worst < 0.25, "%.0f ms" % (worst * 1e3))
+        check("...and do not fill the log", size < 20000, "%d bytes" % size)
+    one = d.ws(); one.lines(0.3); one.s.sendall(many["lines that pccd does not know"] * 500 + b"\x89\x80\0\0\0\0")
+    got = one.lines(3, until=lambda o: len(o) == 500)
+    check("each of 500 messages at once is answered", got == ["pccd:update error unknown-control"] * 500 and not one.closed, len(got))
+
 # ---- the port is still taken at the start: just after an update, a child of the old program may hold it ----
 s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(); port = s.getsockname()[1]
 with Pccd("-p", str(port), port_dev=False, wait=False) as d:
