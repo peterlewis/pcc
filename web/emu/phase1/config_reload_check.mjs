@@ -10,7 +10,7 @@
 // firmware source and requires every key the parser knows to be accounted for, so a key added
 // later cannot be left out the way these were. With the old code the removal cases FAIL.
 // Run: node config_reload_check.mjs
-process.env.TZ = 'UTC';   // the emulator's mktime follows the host zone; the clock's is UTC (countdown_to)
+process.env.TZ = 'UTC';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 const { default: factory } = await import('../clock-fw.mjs');
 

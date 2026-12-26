@@ -93,9 +93,24 @@ static void (*emu_vec_pps)(void) = 0;
 #undef triggerPendSV
 #define triggerPendSV() SCB->ICSR |= SCB_ICSR_PENDSVSET_Msk;
 
+/* The clock sets no zone, so its mktime() takes the fields as UTC. Here mktime is the computer's, which
+ * takes them as the computer's local time: in New York the emulated clock ran five hours fast. The
+ * firmware is built with this one in its place. Like the clock's it also tidies the fields (the ISO week
+ * row gives it a day number that is out of range); Emscripten's timegm sets only the two day counts.
+ * (host_zone_check.mjs) */
+time_t timegm(struct tm *);
+struct tm *gmtime_r(const time_t *, struct tm *);
+static time_t emu_mktime_utc(struct tm *t){
+  time_t s = timegm(t);
+  struct tm tidy;
+  if (gmtime_r(&s, &tidy)) *t = tidy;
+  return s;
+}
+#define mktime emu_mktime_utc
 #define main fw_main_unused
 #include "main.c"
 #undef main
+#undef mktime
 
 /* ================= emulator API (full in-TU access to main.c internals) ================= */
 /* --- display readout (the firmware's actual latched output) --- */
