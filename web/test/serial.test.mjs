@@ -22,6 +22,37 @@ test('a line that comes in two parts arrives once and whole', async () => {
     assert.deepEqual(lines, ['$GNRMC,120000.00,A*00\r\n']);
 });
 
+test('a device that never ends a line does not fill the memory, and the next whole line still arrives', async () => {
+    const p = fakePort(), c = new Clock(), lines = [];
+    c.addEventListener('line', (e) => lines.push(e.detail));
+    await c.connect();
+    for (let i = 0; i < 64; i++) { p.bytes('x'.repeat(1024)); await tick(); }       // another device on the port that was picked
+    assert.ok(c._buffer.length <= 4096, c._buffer.length + ' characters held');
+    p.bytes('\r\n$GNRMC,120000.00,A*00\r\n'); await tick();
+    assert.equal(lines.at(-1), '$GNRMC,120000.00,A*00\r\n');
+});
+
+test('a port that cannot be closed after it is lost leaves no error behind', async () => {
+    const p = fakePort(), c = new Clock(), loose = [], note = (e) => loose.push(String(e));
+    process.on('unhandledRejection', note);
+    await c.connect();
+    p.port.close = async () => { throw new Error('The device has been lost.'); };
+    p.unplug(); await tick(20);
+    process.off('unhandledRejection', note);
+    assert.deepEqual(loose, []);
+});
+
+test('a socket that pccd shuts before it has said a word is no connection', async () => {
+    const had = globalThis.WebSocket, said = [];
+    globalThis.WebSocket = class { constructor() { setTimeout(() => { this.onopen?.({}); this.onclose?.({}); }); } get readyState() { return 3; } send() {} close() {} };
+    const c = new BridgeClock();
+    c.addEventListener('status', (e) => said.push(e.detail.connected));
+    await assert.rejects(c.connect(), /pccd/);
+    await tick(450);                                         // the wait for a pccd that sends no greeting is over
+    globalThis.WebSocket = had;
+    assert.deepEqual([c.ws, said], [null, []]);
+});
+
 test('the bridge names the port and passes lines on', async () => {
     const s = fakeSocket(), c = new BridgeClock(), lines = [];
     c.addEventListener('line', (e) => lines.push(e.detail));

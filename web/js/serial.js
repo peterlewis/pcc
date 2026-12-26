@@ -99,7 +99,7 @@ export class Clock extends EventTarget {
         this.reader = null;
         try { this.writer && this.writer.releaseLock(); } catch { /* ignore */ }
         this.writer = null;
-        try { this.port && this.port.close(); } catch { /* ignore */ }
+        try { if (this.port) Promise.resolve(this.port.close()).catch(() => { /* a port that is gone cannot be closed */ }); } catch { /* ignore */ }
         this.port = null;
         this.dispatchEvent(new CustomEvent('status', { detail: { connected: false, message } }));
     }
@@ -171,6 +171,9 @@ export class Clock extends EventTarget {
                         this._buffer = this._buffer.slice(newlineIdx + 1);
                         this.dispatchEvent(new CustomEvent('line', { detail: line }));
                     }
+                    // A line of the clock has some 100 characters. More than this without an end is another device
+                    // on the port that was picked: it is not kept, or it would fill the memory.
+                    if (this._buffer.length > 4096) this._buffer = '';
                 }
             } catch (err) {
                 this.dispatchEvent(new CustomEvent('error', { detail: err }));
@@ -398,6 +401,9 @@ export class BridgeClock extends EventTarget {
                 this.dispatchEvent(new CustomEvent('line', { detail: text + '\n' }));
             };
             ws.onclose = () => {
+                // Closed before the greeting, or before the wait for one was over: that is no connection. Without
+                // this the wait ended with the closed socket taken as the clock.
+                if (!settled) { settled = true; reject(new Error('pccd at ' + BridgeClock.authority() + ' closed the connection at once')); return; }
                 const wasOpen = this.ws === ws;
                 this.ws = null;
                 if (wasOpen && !this._closing)
