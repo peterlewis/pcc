@@ -138,5 +138,11 @@ with Pccd() as d:
     n = d.log().count("other.example")
     check("a page that is refused again and again gets one line in the log", got == {403} and n == 1, (got, n, d.log()[-300:]))
 
+# ---- a line from the clock that was damaged on its way: a browser closes a connection that brings it a byte that is not text ----
+with Pccd() as d:
+    w = d.ws(); w.lines(0.2); d.feed("$GNG\xe9A,dam\xffaged*00"); d.feed(sentence("GNTXT,after"))
+    got = w.lines(2, until=lambda o: len(o) > 1)
+    check("a damaged byte from the clock reaches a tab as '?'", got == ["$GNG?A,dam?aged*00", sentence("GNTXT,after")], got)
+
 shutil.rmtree(OUT, ignore_errors=True)
 finish()

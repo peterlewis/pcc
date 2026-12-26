@@ -2173,6 +2173,7 @@ static void ws_send(Client *c, int op, const void *msg, int n){
 static void ws_send_text(Client *c, const char *msg, int n){ ws_send(c,0x1,msg,n); }
 static void broadcast_line(const char *line){
   char msg[600]; int n=snprintf(msg,sizeof msg,"%s",line); if (n<=0) return;
+  for (char *p=msg; *p; p++) if (*p&0x80) *p='?';      // damaged on its way: a browser ends a connection that brings it a byte that is not text
   for (int i=0;i<MAXCLI;i++) if (g_cli[i].fd>=0 && g_cli[i].ws) ws_send_text(&g_cli[i],msg,n);
 }
 // This computer has two addresses for itself, and "localhost" is both: 127.0.0.1 and [::1]. A browser may ask at
