@@ -2921,7 +2921,10 @@ class Component extends DcLite {
     const place = this.placeShown(), own = !real && !rv, bad = st.placeBad || {}, zone = st.tzOverride;
     const one = this.enabledModeKeys().length < 2 && st.mode === 'time' && st.diag === 'off' && !st.standby;       // a tap changes nothing
     const pick = (list, now, set, off = false) => list.map(([k, name]) => ({ k, name, on: k === now, off, pick: () => set(k) }));
-    const later = (change) => { const d = new Date(); change(d); return d.getTime(); };
+    const later = (change) => { const d = new Date(Date.now()); change(d); return d.getTime(); };
+    // So many months on, on the same day of the month, or on the last day of a month that has no such day. (setMonth
+    // alone goes over the end: a month after 31 January it gave 3 March.)
+    const months = (d, n) => { const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); };
     const enter = (act, off) => (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!off) act(); } };       // in a field: what the button beside it does
     const setCd = () => {
       const v = this.els.cdInput && this.els.cdInput.value, t = v ? new Date(v).getTime() : NaN;
@@ -2953,7 +2956,7 @@ class Component extends DcLite {
       speeds: pick([['slow', 'Slow'], ['std', 'Standard'], ['fast', 'Fast']], st.marqueeSpeed, (k) => this.setState({ marqueeSpeed: k })),
       cdVal: st.countdownTo > 0 ? this.msToLocalInput(st.countdownTo) : '',
       onSetCd: setCd, onCdKey: enter(setCd, off),
-      cdPresets: [['+1 week', (d) => d.setDate(d.getDate() + 7)], ['+1 month', (d) => d.setMonth(d.getMonth() + 1)], ['+1 year', (d) => d.setFullYear(d.getFullYear() + 1)], ['New year', (d) => { d.setFullYear(d.getFullYear() + 1, 0, 1); d.setHours(0, 0, 0, 0); }]]
+      cdPresets: [['+1 week', (d) => d.setDate(d.getDate() + 7)], ['+1 month', (d) => months(d, 1)], ['+1 year', (d) => months(d, 12)], ['New year', (d) => { d.setFullYear(d.getFullYear() + 1, 0, 1); d.setHours(0, 0, 0, 0); }]]
         .map(([k, change]) => ({ k, off, set: () => this.setCdTarget(later(change)) })),
       // ---- data sources: what each one says now, and what can be done with it
       dsList: st.dataSources.map((s) => {

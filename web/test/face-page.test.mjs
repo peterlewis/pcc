@@ -2,7 +2,7 @@
 process.env.TZ = 'Europe/London';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inside, run, startApp, until, withClock, withSim } from './app.mjs';
+import { inside, run, setTime, startApp, until, withClock, withSim } from './app.mjs';
 import { all, control, has, name, one, press, pressOn, room, show, words } from './markup.mjs';
 
 const standby = async (more = {}) => inside(await startApp({ clock: false, left: true, ...more }));
@@ -152,6 +152,22 @@ test('DATE ROW: Modes, Text and Countdown are one of three, and nothing without 
     assert.deepEqual([at(), control(app, 'display', 'Count down to').value], [['Countdown'], '2027-01-01T00:00'], 'the field has the target');
     press(app, 'display', 'Clear');
     assert.deepEqual([app.state.text, at()], ['', ['Countdown']]);
+});
+
+test('+1 MONTH and +1 YEAR stay in the month that they name', async (t) => {
+    const app = await withSim(t), field = () => control(app, 'display', 'Count down to').value;
+    try {
+        app.els.cdInput = { value: '', focus() {} };
+        setTime(new Date(2027, 0, 31, 12, 0).getTime());         // the last day of a long month
+        press(app, 'display', '+1 month');
+        assert.equal(field(), '2027-02-28T12:00', 'not the third of March');
+        setTime(new Date(2028, 1, 29, 12, 0).getTime());         // the day that only a leap year has
+        press(app, 'display', '+1 year');
+        assert.equal(field(), '2029-02-28T12:00', 'not the first of March');
+        setTime(new Date(2027, 4, 15, 12, 0).getTime());
+        press(app, 'display', '+1 month');
+        assert.equal(field(), '2027-06-15T12:00', 'and a day that every month has stays');
+    } finally { setTime(null); }
 });
 
 test('the speed of a long text is one of three', async (t) => {
