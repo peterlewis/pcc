@@ -187,3 +187,15 @@ test('in REVIEW the settings are off: nothing on these pages reaches the clock',
     app.exitReview();
     assert.deepEqual(pages.map((p) => controls(app, p).filter((el) => !off(el)).length), live, 'and on again after it');
 });
+
+test('in REVIEW a look at TIMING asks the clock for nothing: its answer would have no place to go', async () => {
+    const app = await withClock();
+    app.go('display');
+    assert.deepEqual(sent(app, () => app.go('timing')), ['adev_dump = on', 'hdev_dump = on'], 'live, it asks for the ladders');
+    app.go('display');
+    const asked = app._adevAsked;
+    app._review = { playT: Date.now() / 1000 - 60, source: 'pccd' }; app._replay = { seek() {}, kind: 'pccd' }; app.enterReview();
+    assert.deepEqual(sent(app, () => app.go('timing')), []);
+    assert.equal(app._adevAsked, asked, 'and it does not count as a question without an answer');
+    app.exitReview();
+});

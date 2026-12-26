@@ -2190,8 +2190,8 @@ class Component extends DcLite {
     if (this.els.main) this.els.main.scrollTop = 0;
     if (sec !== 'datalink') this.endFlash();
     // Entering TIMING with a live clock: request the σ_y(τ) ladder now (dump-on-request) so the ADEV
-    // chart fills at once instead of waiting up to a full poll interval.
-    if (sec === 'timing') {
+    // chart fills at once instead of waiting up to a full poll interval. Not in REVIEW: the answer would be dropped.
+    if (sec === 'timing' && !this._reviewing) {
       const S = this.session && this.session.S;
       if (S && S.real && S.connected && this.realdev) {
         this.realdev.send('adev_dump = on'); this.realdev.send('hdev_dump = on');
@@ -4438,7 +4438,8 @@ class Component extends DcLite {
 
   // ---- REVIEW MODE — the scrub drives the whole app to the playhead time ----
   enterReview() {
-    if (this._reviewing || !this._review || !this._replay) return;
+    // Not while the app connects: the connect empties the live buffers, and REVIEW would give back the ones before it.
+    if (this._reviewing || !this._review || !this._replay || this._connecting) return;
     const S = this.session.S;
     // Snapshot COPIES of every field the replay takes over: projectInto points them at the replay's
     // frame, so exitReview's restore must put back the live buffers exactly as they were.

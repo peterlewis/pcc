@@ -171,3 +171,12 @@ test('REWIND: the player does not leap over the time that the tab was hidden', a
         assert.ok(back <= 30, `back in the tab, it had moved ${back} s`);
     } finally { app.reviewPause(); delete performance.now; globalThis.requestAnimationFrame = own; }
 });
+
+test('REVIEW does not begin while the app connects: the connect starts the live buffers afresh', async () => {
+    const app = await startApp({ left: true, files });
+    const going = app.connectRealDevice();                      // a click on CONNECT; pccd has not answered yet
+    app._review = { playT: Date.now() / 1000 - 60, source: 'pccd' }; app._replay = { seek() {}, prefetch() {}, kind: 'pccd' };
+    app.rv().onReviewDrive();                                   // and a click on REVIEW in that moment
+    await going;
+    assert.deepEqual([!!app._reviewing, !!app._liveSnap, app.session.S.real], [false, false, true]);
+});
