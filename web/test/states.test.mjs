@@ -153,3 +153,21 @@ test('a page that was out of sight for hours paints once when it is seen again',
         assert.equal(waiting.length, 1, 'and it goes on');
     } finally { globalThis.requestAnimationFrame = own; }
 });
+
+test('REWIND: the player does not leap over the time that the tab was hidden', async () => {
+    const app = await withClock(), frames = [], own = globalThis.requestAnimationFrame;
+    let now = 5000;
+    globalThis.requestAnimationFrame = (f) => frames.push(f);
+    performance.now = () => now;
+    try {
+        const from = Math.floor(Date.now() / 1000) - 86400;
+        app._review = { playT: from, tMin: from, tMax: from + 86400, source: 'pccd' }; app._replay = { seek() {}, prefetch() {}, kind: 'pccd' };
+        app.reviewPlay();
+        now += 16; frames.shift()();                          // a frame: 16 ms, played 120 times as fast
+        const frame = app._review.playT - from;
+        now += 60000; frames.shift()();                       // a minute in another tab: the browser ran no frame
+        const back = app._review.playT - from - frame;
+        assert.ok(Math.abs(frame - 1.92) < 0.01, `a frame moved it ${frame} s`);
+        assert.ok(back <= 30, `back in the tab, it had moved ${back} s`);
+    } finally { app.reviewPause(); delete performance.now; globalThis.requestAnimationFrame = own; }
+});

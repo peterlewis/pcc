@@ -4400,7 +4400,8 @@ class Component extends DcLite {
     const SPEED = 120;   // 120× real time
     const step = () => {
       if (!this._reviewPlaying || !this._review) return;
-      const now = performance.now(), dt = (now - last) / 1000; last = now;
+      // A browser runs no frame for a tab that is hidden. The time away is not played: the player goes on where it was.
+      const now = performance.now(), dt = Math.min((now - last) / 1000, 0.25); last = now;
       let t = this._review.playT + dt * SPEED;
       if (t >= this._review.tMax) { t = this._review.tMax; this.reviewPause(); }
       this.reviewSeek(t);   // playback feeds the replay forward: only the new lines
