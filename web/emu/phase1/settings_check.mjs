@@ -130,6 +130,15 @@ check('a choice after a copy was put back is saved', eeCommit() === 1);
 powerCycle();
 check(`...and is the one that the next power-on has (UNIX ${isOn(unix)})`, isOn(unix) === 0);
 
+// (10) the power went in the first microseconds of a record: its first word is still blank, and a bit behind it is not.
+// Such a slot is used. A record that is written over it does not pass its checksum, and the choice is lost.
+const torn = eeNext(); eePoke(torn * 64 + 4, 0x00); ovrClear(); eeLoad();
+record(unix, 1);
+check('a choice after such a record is saved', eeCommit() === 1);
+check(`...in a slot behind it (the next one is ${eeNext()}, it was ${torn})`, eeNext() > torn + 1);
+powerCycle();
+check(`...and the next power-on has it (UNIX ${isOn(unix)})`, isOn(unix) === 1);
+
 let fail = 0;
 for (const r of results) { if (!r.pass) fail++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); }
 console.log(fail ? `\n${fail} FAIL` : `\nALL PASS`);
