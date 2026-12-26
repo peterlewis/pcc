@@ -1349,16 +1349,20 @@ static int volume_is_clock(const char *dev){
 #else
 static int fat_volumes(Vol *v, int max){
   FILE *m=fopen("/proc/mounts","r"); if (!m) return 0;
-  char ln[2048], type[64]; int k=0;
-  while (k<max && fgets(ln,sizeof ln,m)){
-    if (sscanf(ln,"%255s %1023s %63s",v[k].dev,v[k].mp,type)!=3 || (strcmp(type,"vfat") && strcmp(type,"msdos"))) continue;
+  char *ln=NULL; size_t cap=0; int k=0;
+  while (k<max && getline(&ln,&cap,m)>0){
+    // Whoever makes a mount picks its name, and any account may make some. A name that is too long is no name of ours:
+    // cut to fit, its rest would pass for the folder and the type.
+    char *at=ln, *dev=strsep(&at," "), *mp=strsep(&at," "), *type=strsep(&at," ");
+    if (!type || (strcmp(type,"vfat") && strcmp(type,"msdos")) || strlen(dev)>=sizeof v[k].dev || strlen(mp)>=sizeof v[k].mp) continue;
+    strcpy(v[k].dev,dev); strcpy(v[k].mp,mp);
     // /proc/mounts escapes space, tab, newline and backslash as \040 \011 \012 \134 — unescape
     char *w=v[k].mp; for (const char *r=v[k].mp; *r; ){
       if (r[0]=='\\' && r[1]>='0'&&r[1]<='7' && r[2]>='0'&&r[2]<='7' && r[3]>='0'&&r[3]<='7'){ *w++=(char)(((r[1]-'0')<<6)|((r[2]-'0')<<3)|(r[3]-'0')); r+=4; }
       else *w++=*r++; }
     *w=0; k++;
   }
-  fclose(m); return k;
+  free(ln); fclose(m); return k;
 }
 static int volume_is_clock(const char *dev){
   char real[4096], sys[4200];

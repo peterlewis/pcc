@@ -3,7 +3,7 @@
 # The files that Linux describes USB devices with are made here, in mounts that only this test sees; the two disks
 # are real FAT volumes. That takes root. On a Mac it takes the clock itself, so there and without root it is skipped.
 # Run: sudo python3 test/usb_test.py ./pccd
-import os, pty, shutil, subprocess, sys, tempfile, time, tty
+import ctypes, os, pty, shutil, subprocess, sys, tempfile, time, tty
 
 IN = "PCCD_USB_TEST"
 if IN not in os.environ:
@@ -96,5 +96,15 @@ with Pccd(port_dev=None, env={"PCCD_DRIVE": ""}) as d:
     with open(os.path.join(T, "CLOCK", "CONFIG.TXT")) as f: check("the other disk is as it was", f.read() == "not = the clock's\n")
     sh("umount", mine)
     check("without the clock's drive there is none", wait_for(lambda: health()["drive"] is None, 7), health()["drive"])
+    # Whoever makes a mount picks its name, of up to 4 KB. This one's name goes on where the clock's disk would end:
+    # with a folder and "vfat".
+    pick, at = os.path.join(T, "pick"), os.path.join(T, "at"); os.mkdir(pick); os.mkdir(at)
+    with open(os.path.join(pick, "config.txt"), "w") as f: f.write("picked = by the mount's name\n")
+    wide = lambda folder, name, n: folder + "/" * (n - len(folder + name)) + name
+    name = wide("/dev", os.path.basename(ours), 255) + wide(T, "pick", 1023) + "vfat"
+    made = ctypes.CDLL(None).mount(name.encode(), at.encode(), b"tmpfs", 0, None)     # mount(8) takes no such name, the kernel does
+    with open("/proc/self/mounts") as f: check("(the kernel lists such a name)", made == 0 and any(l.startswith(name + " ") for l in f))
+    check("a mount's name does not make a folder the clock's drive", not wait_for(lambda: health()["drive"], 7), health()["drive"][-40:] if health()["drive"] else "")
+    sh("umount", at)
 sh("umount", os.path.join(T, "CLOCK"))
 finish()
