@@ -18,7 +18,7 @@ const off = (keys) => Object.fromEntries(keys.map((k) => [k, 'off']));
 /// cfg_defaults, and what it resets on each load. null: no serial line brings the key back to that.
 export const POWER_ON = Object.freeze({
     text: '', zone_override: 'auto', zone2: '', countdown_to: '1970-01-01T00:00:01Z',
-    ...off(MODES), ...off(SWITCHES), page_ms: '0', fake_longitude: '0', fake_latitude: '0', nmea: 'on', cuckoo: 'off',
+    ...off(MODES), ...off(SWITCHES), page_ms: '0', fake_longitude: '', fake_latitude: '', nmea: 'on', cuckoo: 'off',
     seg_balance: 'off', colon_balance: 'off', colon_full_at: '2048', colon_floor: '20',
     tc_t0: '40', tc_engage_s: '2', tc_max_ppm: '100', tc_hse_b: 'nan', tc_hse_c: 'nan', tc_lse_a: 'nan', tc_lse_b: 'nan', tc_lse_c: 'nan',
     tc_seed_lo: '0', tc_seed_hi: '0', star_max_mag: '6',
@@ -41,15 +41,17 @@ const COLONS = ['slowfade', 'heartbeat', 'sawtooth', 'alt_sawtooth', 'toggle', '
 
 const int = (v) => parseInt(v, 10) || 0;  // atoi
 
-/// A `brightness` value as a fraction of full, or null for automatic (the light sensor). `0.5` is a
-/// fraction; without the point in second place it is a raw step of 4095, so `1` is almost dark.
+/// A `brightness` value as a fraction of full, or null for automatic (the light sensor), which is also what a word is.
+/// `0.5` is a fraction; without a point it is a raw step of 4095, so `1` is almost dark.
 export function brightnessOf(value) {
-    const v = String(value ?? '');
-    if (!v || /^[+-]?(nan|inf)/i.test(v)) return null;
-    const b = parseFloat(v) || 0;
-    if (b < 0 || b > 4095) return null;
-    return b <= 1 && v[1] === '.' ? b : b / 4095;
+    const v = String(value ?? ''), b = parseFloat(v);
+    if (!(b >= 0 && b <= 4095)) return null;
+    return b <= 1 && v.includes('.') ? b : b / 4095;
 }
+// Has the calendar such a moment? The clock passes over a date that is none.
+const inCalendar = (y, mo, d, h, mi, s) => y >= 1970 && y <= 9999 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h <= 24 && mi <= 59 && s <= 60;
+// One number of the fixed position, or null: past the pole or the date line, or no number.
+const degrees = (v, max) => { const d = parseFloat(v); return Math.abs(d) <= max ? d : null; };
 // One end of a brightness curve point, in the same notation, as a step.
 const step = (v) => { const b = brightnessOf(v); return b == null ? null : Math.round(b * 4095); };
 
@@ -73,9 +75,12 @@ export function meaning(key, value) {
         case 'page_ms': return Math.min(65535, Math.max(0, int(v))) || 5500;      // 0 is the built-in time
         case 'countdown_to': {
             const m = /^(\d+)-(\d+)-(\d+)(?:T(\d+)(?::(\d+)(?::(\d+))?)?)?/.exec(v);
-            return m && +m[1] <= 9999 ? Date.UTC(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)) : undefined;
+            const [y, mo, d, h, mi, s] = m ? m.slice(1).map((x) => +(x || 0)) : [];
+            return m && inCalendar(y, mo, d, h, mi, s) ? Date.UTC(y, mo - 1, d, h, mi, s) : undefined;
         }
         case 'text': case 'zone2': return v;
+        case 'fake_latitude': return degrees(v, 90);
+        case 'fake_longitude': return degrees(v, 180);
         default: break;
     }
     if (/^tolerance_time_/.test(k)) return int(v) > 0 ? int(v) : Infinity;        // 0 is never

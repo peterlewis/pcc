@@ -10,7 +10,7 @@ import factory from '../emu/clock-fw.mjs?v=19';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
 import { Pulses, cycles, temperature } from './crystals.js?v=2';
 import { createSatTracker } from './sat-tracker.js?v=5';
-import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=5';
+import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=6';
 import { ownZone } from './zones.js?v=1';
 
 const SEG = [0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f]; // 0-9 seven-seg
@@ -397,7 +397,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // renderer, so it reconstructs exactly what the physical clock shows, with its REAL fix. This
     // is the elegant half of "one renderer": swap the virtual GPS for the real serial stream. ---
     setLive(on) { if (state.live === !!on) return; state.live = !!on; applyTz(); if (on) { told = {}; tell(); } },   // the virtual GPS stops; the zone is no longer that of a place set by hand
-    feedLine(nmea) { if (nmea) { E.feedNmea(nmea); drain(); } },   // one raw $Gx sentence from the device
+    feedLine(nmea) { if (nmea) { E.feedNmea(nmea.trimEnd() + '\r\n'); drain(); } },   // one raw $Gx sentence from the device, with the end that it has on the wire
     // One pulse, as a line of the clock told of it `ago` ms before now. (A page that draws seldom comes to it up to a second late.)
     pulsePps(ago = 0) { E.pps(); drain(); tell(); pulsed = true; held = 0; since = Math.max(1000, ago); },
     reported(what) { told = what; },                               // see tell(): from the next pulse on

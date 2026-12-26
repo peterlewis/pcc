@@ -1081,7 +1081,7 @@ const char* emu_cfg_row_key(int i){ (void)i; return ""; }
 double emu_cfg_peek(const char* n){
   #define P(name, expr) if (!strcmp(n, name)) return (double)(expr);
   P("pps", pps_ts_enabled) P("nmea", nmea_cdc_level) P("page_ms", config.page_ms) P("text_len", strlen(textDisplay))
-  P("latitude", latitude) P("longitude", longitude) P("fake_longitude", config.fake_long) P("fake_latitude", config.fake_lat) P("countdown_to", (double)config.countdown_to)
+  P("fake_position", fake_position()) P("latitude", latitude) P("longitude", longitude) P("fake_longitude", config.fake_long) P("fake_latitude", config.fake_lat) P("countdown_to", (double)config.countdown_to)
   P("brightness", config.brightness_override) P("tolerance_1ms", config.tolerance_1ms)
   P("colon_mode", colonModeCivil) P("zone_lat", zone_lat) P("new_position", new_position)
   P("zone2_set", loadedZone2[0] != 0) P("matrix", matrix_freq_hz)

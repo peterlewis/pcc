@@ -14,7 +14,7 @@
 
 import { Clock, BridgeClock } from './serial.js?v=29';
 import { ClockSession } from './clock-session.js?v=3';
-import { fromBytes, toBytes } from './clock-settings.js?v=5';
+import { fromBytes, toBytes } from './clock-settings.js?v=6';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=5';
 import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=19';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';

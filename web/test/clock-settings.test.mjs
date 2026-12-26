@@ -81,7 +81,8 @@ test('brightness', () => {
     assert.equal(brightnessOf('1.0'), 1);
     assert.equal(brightnessOf(''), null);
     assert.equal(brightnessOf('-1'), null);
-    assert.equal(brightnessOf('auto'), 0, 'the firmware reads a word as 0, which is dark');
+    assert.deepEqual(['auto', 'on', 'nan', '4096'].map(brightnessOf), [null, null, null, null], 'no number: the sensor sets it');
+    assert.deepEqual(['.5', '0.', '1.', '+0.5'].map(brightnessOf), [0.5, 0, 1, 0.5], 'any number up to 1 with a point in it is a fraction');
     assert.equal(meaning('brightness', '2047.5'), meaning('brightness', '0.5'));
 });
 
@@ -129,7 +130,7 @@ test('the bytes of a file come back as they were, whatever they are', () => {
 });
 
 // ---- the firmware -------------------------------------------------------------------------------
-const PEEKS = ['pps', 'nmea', 'page_ms', 'text_len', 'fake_longitude', 'fake_latitude', 'countdown_to', 'brightness', 'tolerance_1ms', 'colon_mode', 'zone2_set', 'matrix',
+const PEEKS = ['pps', 'nmea', 'page_ms', 'text_len', 'fake_longitude', 'fake_latitude', 'fake_position', 'countdown_to', 'brightness', 'tolerance_1ms', 'colon_mode', 'zone2_set', 'matrix',
     'BS2_in', 'BS2_out', 'seg_balance', 'colon_balance', 'colon_full_at', 'colon_floor', 'cuckoo', 'tc_learn', 'tc_apply', 'tc_rtc', 'significance_fade', 'tc_t0', 'tc_engage_s',
     'tc_max_ppm', 'tc_hse_b', 'tc_lse_a', 'tc_seed', 'tc_seed_lo', 'tc_persist', 'brightness_report', 'watchdog', 'freq_hold', 'loop_diag', 'config_write', 'zone_gate', 'ms_align',
     ...Object.keys(POWER_ON).filter((k) => /^MODE_/.test(k)).map((k) => 'MODE:' + (k === 'MODE_FIRMWARE_CRC' ? 'MODE_FIRMWARE_CRC_T' : k))];
@@ -144,12 +145,23 @@ test('the firmware reads the messy file and the tidy one to the same settings', 
     assert.deepEqual(state(await loaded(MESSY)), state(await loaded(TIDY)));
 });
 
+test('values that the clock does not expect mean to the app what they mean to the firmware', async () => {
+    const same = async (key, values, peek, want) => { for (const v of values) { const c = await loaded(`${key} = ${v}\n`); assert.equal(c.peek(peek), want(meaning(key, v)), `${key} = ${v}`); } };
+    await same('brightness', ['auto', '.5', '0.', '1.', '1', '0', '2000', '4096', '-1', 'nan', '50%'], 'brightness', (m) => (m == null ? -1 : Math.fround(4095 - Math.fround(m * 4095))));
+    await same('countdown_to', ['2030-01-01', '2028-2-29T12:00:00Z', '2026-13-01', '2026-12-32', '2026-0-10', '1969-1-1', '10000-1-1', '2025-1-1T24:00:00Z', '2025-1-1T25:00:00Z', '2025-1-1T0:60:00Z', 'soon'], 'countdown_to', (m) => (m === undefined ? 0 : m / 1000 - 1));
+    for (const [lat, lon] of [['51.4779', '0'], ['0', '32.5'], ['0', '0'], ['91', '10'], ['10', '181'], ['x', '10'], ['-90', '-180']]) {
+        const c = await loaded(`fake_latitude = ${lat}\nfake_longitude = ${lon}\n`), [a, b] = [meaning('fake_latitude', lat), meaning('fake_longitude', lon)];
+        assert.deepEqual([c.peek('fake_position'), a == null, b == null], [+(a != null && b != null && (a !== 0 || b !== 0)), c.peek('fake_latitude') === 0 && lat !== '0', c.peek('fake_longitude') === 0 && lon !== '0'], `${lat}, ${lon}`);
+        if (c.peek('fake_position')) assert.deepEqual([c.peek('latitude'), c.peek('longitude')], [Math.fround(a), Math.fround(b)], `${lat}, ${lon}`);
+    }
+});
+
 test('after the lines for the changes, the clock runs as if it had loaded the other file', async () => {
     const FULL = TIDY + ['MODE_ISO8601_STD = off', 'MODE_UNIX = on', 'MODE_STANDBY = on', 'MODE_FIRMWARE_CRC = on', 'cuckoo = trust', 'seg_balance = on', 'colon_balance = 80', 'colon_full_at = 1500',
         'colon_floor = 40', 'significance_fade = on', 'tc_learn = on', 'tc_apply = on', 'tc_t0 = 33', 'tc_engage_s = 5', 'tc_max_ppm = 50', 'tc_hse_b = 0.002', 'tc_lse_a = 15.3',
         'tc_seed_lo = 26', 'tc_seed = on', 'freq_hold = on', 'loop_diag = on', 'brightness_report = on', 'watchdog = on', 'fake_longitude = -0.0015', 'fake_latitude = 51.4779',
         'countdown_to = 2030-01-01T00:00:00Z', 'zone2 = +05:30', 'MATRIX_FREQUENCY = 40000', 'config_write = on', 'zone_gate = on', 'ms_align = on'].join('\n') + '\n';
-    const files = { DEFAULT_CONFIG, TIDY, FULL, 'one mode': 'MODE_MOON = on\nMATRIX_FREQUENCY = 20000\n', 'no mode': 'MATRIX_FREQUENCY = 20000\n' };
+    const files = { DEFAULT_CONFIG, TIDY, FULL, 'one mode': 'MODE_MOON = on\nMATRIX_FREQUENCY = 20000\n', 'half a position': 'fake_latitude = 10\nMATRIX_FREQUENCY = 20000\n', 'no mode': 'MATRIX_FREQUENCY = 20000\n' };
     for (const [a, A] of Object.entries(files)) for (const [b, B] of Object.entries(files)) {
         if (a === b) continue;
         const clock = await loaded(A), { send, needFile } = commandsFor(changes(A, B));

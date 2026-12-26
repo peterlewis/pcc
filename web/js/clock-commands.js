@@ -1,5 +1,5 @@
 // clock-commands.js: the serial lines that a control on the page stands for. No page and no clock in here.
-import { POWER_ON, effective, plainText } from './clock-settings.js?v=5';
+import { POWER_ON, effective, plainText } from './clock-settings.js?v=6';
 
 /// When the clock's date board counts a button that is held, in ms after the press: the first step, the second, and then
 /// one after another. Both together: the first stage of the menu, and the time from one stage to the next.
