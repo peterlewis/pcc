@@ -35,6 +35,7 @@ DEFS=(-DSTM32L476xx -DUSE_HAL_DRIVER -DUSE_FULL_LL_DRIVER)
 EXPORTS='["_emu_boot","_emu_boot_cold","_emu_tick","_emu_poll","_emu_now","_emu_mode","_emu_mode_id",
 "_emu_button1","_emu_button2","_emu_enable_mode","_emu_set_pos","_emu_set_adc","_emu_set_dac",
 "_emu_daterow","_emu_bufb","_emu_bufc_low","_emu_bufc_high","_emu_MODE_LST","_emu_MODE_SOLAR",
+"_emu_link_start","_emu_link_log","_emu_link_length","_emu_link_clear","_emu_link_receive","_emu_main_pass","_emu_colon_level","_emu_rowbuf","_emu_set_vbat","_emu_set_die_temp",
 "_emu_feed_nmea","_emu_pps","_emu_pendsv","_emu_pendsv_pending","_emu_force_holdover","_emu_force_holdover2",
 "_emu_set_vbus","_emu_config_line","_emu_set_tz_offset","_emu_tz_offset",
 "_emu_colon_mode","_emu_colon_civil","_emu_colon_alt","_emu_colon_step",
@@ -48,6 +49,8 @@ CFLAGS=("${INCS[@]}" "${DEFS[@]}" -O2 -Wno-implicit-function-declaration)
 
 # Optional firmware features (-DEMU_HAS_*), probed from the source. Shared with the native twin.
 . ./fw_features.sh
+. ./fw_bodies.sh
+fw_bodies .
 CFLAGS+=(${FW_FEATURES[@]+"${FW_FEATURES[@]}"})   # the guard: an empty array under set -u on bash 3.2
 
 echo "[1/3] compile firmware + shim objects from source"

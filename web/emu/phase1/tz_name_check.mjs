@@ -20,7 +20,7 @@ const reg = w('emu_register_file', 'void', ['string', 'number', 'number']);
 const rules = readFileSync(new URL('../tzrules.bin', import.meta.url));
 { const p = M._malloc(rules.length); M.HEAPU8.set(rules, p); reg('/TZRULES.BIN', p, rules.length); }
 const boot = w('emu_boot_cold', 'void', ['number']), serial = w('emu_config_line', 'void', ['string']), loadZone = w('emu_load_zone', 'number', ['string']);
-const render = w('emu_render_mode', 'void', ['number']), row = w('emu_daterow', 'number');
+const render = w('emu_render_mode', 'void', ['number']), row = w('emu_rowbuf', 'number');
 const TZ_NAME = w('emu_mode_id', 'number', ['string'])('MODE_SHOW_TZ_NAME'), TEXT = w('emu_mode_id', 'number', ['string'])('MODE_TEXT');
 const RELOAD_TEXT = 0x92, T0 = 1783627200;                    // a time with (t % 4) = 0
 

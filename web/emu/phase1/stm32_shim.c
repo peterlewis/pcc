@@ -14,3 +14,4 @@ RCC_TypeDef shim_RCC;
 EXTI_TypeDef shim_EXTI;
 PWR_TypeDef shim_PWR;
 DMA_TypeDef shim_DMA1, shim_DMA2;
+uint16_t shim_ts_cal1 = 1034, shim_ts_cal2 = 1377;   /* TS_CAL1 at 30 degC, TS_CAL2 at 110 degC */

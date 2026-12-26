@@ -18,7 +18,7 @@ const M = await factory();
 const w = (n, r = 'void', a = []) => M.cwrap(n, r, a);
 w('emu_boot_cold', 'void', ['number'])(1718971200);
 const serial = w('emu_config_line', 'void', ['string']), render = w('emu_render_mode', 'void', ['number']);
-const TEXT = w('emu_mode_id', 'number', ['string'])('MODE_TEXT'), row = w('emu_daterow', 'number');
+const TEXT = w('emu_mode_id', 'number', ['string'])('MODE_TEXT'), row = w('emu_rowbuf', 'number');
 const LOAD_TEXT = 0x90, RELOAD_TEXT = 0x92;
 
 /// The frame that sendDate hands to the UART for this text: [the text's bytes, the bytes after them up to the end].

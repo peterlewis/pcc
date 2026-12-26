@@ -36,6 +36,8 @@ addToLibrary({
   HAL_RTC_GetDate: function(){ return 0; },
   HAL_RTC_GetTime: function(){ return 0; },
   HAL_RTC_Init: function(){ return 0; },
+  HAL_RTC_SetDate: function(){ return 0; },
+  HAL_RTC_SetTime: function(){ return 0; },
   HAL_TIM_Base_Init: function(){ return 0; },
   HAL_TIM_Base_Start: function(){ return 0; },
   HAL_TIM_ConfigClockSource: function(){ return 0; },
@@ -47,7 +49,6 @@ addToLibrary({
   HAL_TIM_PWM_Start: function(){ return 0; },
   HAL_TIM_PWM_Stop: function(){ return 0; },
   HAL_TIMEx_MasterConfigSynchronization: function(){ return 0; },
-  HAL_UART_AbortTransmit: function(){ return 0; },
   HAL_UART_Init: function(){ return 0; },
   HAL_UART_Receive_DMA: function(){ return 0; },
   // HAL_UART_Transmit and HAL_UART_Transmit_DMA are in C (main_wrap.c): a check can make the UART busy

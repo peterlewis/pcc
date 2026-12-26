@@ -109,15 +109,49 @@ static time_t emu_mktime_utc(struct tm *t){
   if (gmtime_r(&s, &tidy)) *t = tidy;
   return s;
 }
+/* The latch is one byte that the firmware writes straight to the UART. The emulated register is plain memory: say it. */
+static void emu_link_latch(void);
+#undef sendLatch
+#define sendLatch() { huart2.Instance->TDR = 0xFE; emu_link_latch(); }
+
 #define mktime emu_mktime_utc
 #define main fw_main_unused
 #include "main.c"
 #undef main
 #undef mktime
+/* The picture of a connected clock shows what that clock has told of itself (see told_state below): not the coin cell of
+ * the emulator, and not the Allan deviations of its pulses. */
+static void emu_measure_vbat(void);
+static void emu_adev_display(void);
+#define measure_vbat() emu_measure_vbat()
+#define adev_display_update() emu_adev_display()
+#include "fw_bodies.h"          /* the main loop's body and two handlers, out of the same source */
+#undef measure_vbat
+#undef adev_display_update
 
 /* ================= emulator API (full in-TU access to main.c internals) ================= */
 /* --- display readout (the firmware's actual latched output) --- */
-unsigned char* emu_daterow(void){ return &uart2_tx_buffer[0]; }   /* [1..10] ASCII date row */
+/* The date row as the date board has it, from [1] on, ended by a line feed. The board fills its own buffer while the text
+ * comes in. A row that ends with a line feed waits there for the latch at the pulse, one that ends with 0x92 is shown at
+ * once. The board has one place for a point: the last one of the text counts. (mk4-date main.c, parseByte) */
+static unsigned char emu_row[40] = {CMD_LOAD_TEXT, 10}, emu_row_next[40]; static int emu_row_waits = 0;
+unsigned char* emu_daterow(void){ return emu_row; }
+unsigned char* emu_rowbuf(void){ return &uart2_tx_buffer[0]; }   /* the bytes that go out: the next row, from .900 on */
+static void emu_row_latch(void){ if (emu_row_waits) { memcpy(emu_row, emu_row_next, sizeof emu_row); emu_row_waits = 0; } }
+static void emu_row_clear(void){ emu_row[1] = 10; emu_row_waits = 0; }
+static void emu_row_sent(const uint8_t *d, unsigned n){
+  unsigned char text[32]; unsigned count = 0, point = 0, i = 1;
+  for (; i < n && d[i] != '\n' && d[i] && !(d[i] & 0x80); i++) {
+    if (d[i] == '.') point = count;
+    else if (count < sizeof text) text[count++] = d[i];
+  }
+  unsigned char *p = emu_row_next; *p++ = d[0];
+  for (unsigned k = 0; k < count; k++) { if (point && k == point) *p++ = '.'; *p++ = text[k]; }
+  if (point && point == count) *p++ = '.';
+  *p = 10;
+  emu_row_waits = 1;
+  if (i < n && d[i] == CMD_RELOAD_TEXT) emu_row_latch();
+}
 /* Render an arbitrary display mode's date row through the REAL sendDate(), for tests. Clears the
  * latch guard so the paint always happens; the row bytes land in uart2_tx_buffer[1..i]. */
 void emu_render_mode(int m){ waitingForLatch = 0; displayMode = (uint8_t)m; sendDate(1); }
@@ -146,6 +180,8 @@ double emu_holdover_u_us(void){ return 0; }
  * the clock reports ($PMTXTS, tc_dump, adev_dump), and the firmware's own steps go on from there: the rows of TEMP COMP and
  * ALLAN DEV, and how long the digits stay lit without GPS. What it has not reported counts as not measured. */
 static char told_state = 0;        /* the letter of its TEMP COMP row; 0: no clock is connected */
+static void emu_measure_vbat(void){ if (told_state) vbat = 0; else measure_vbat(); }
+static void emu_adev_display(void){ if (!told_state) adev_display_update(); }
 #if EMU_HAS_TEMPCOMP
 void emu_told_state(int c){ told_state = (char)c; }
 void emu_told_temp(int t){ die_temp_c = (int16_t)t; }
@@ -290,13 +326,7 @@ void emu_poll(void){
    * same pass. The main zone is the app's (emu_load_zone / emu_set_tz_offset), so a pending
    * ZONE_OVERRIDE is held back rather than loaded over it. */
   if (delayedLoadZone2) { _Bool held = delayedLoadRules; delayedLoadRules = 0; checkDelayedLoadRules(); delayedLoadRules = held; }
-#if EMU_HAS_ASTRO
-  if (displayMode==MODE_SUN || displayMode==MODE_SUN_AZEL || displayMode==MODE_MOON
-      || displayMode==MODE_GRID || displayMode==MODE_LATLON || displayMode==MODE_DARK) astro_update();
-#endif
-#if EMU_HAS_ALT
-  alt_update();
-#endif
+  fw_display();            /* the firmware's own lines for its modes: what they calculate, and the turn of their pages */
 #if EMU_HAS_CUCKOO
   cuckoo_poll();             /* scheduler + the 10 ms animation tick (main-loop work) */
 #endif
@@ -305,9 +335,6 @@ void emu_poll(void){
 #endif
 #if EMU_HAS_BRIT
   brightness_report_poll();   /* $PMBRIT once a second (brightness_report) — same main-loop hook */
-#endif
-#if EMU_HAS_STAR
-  if (displayMode == MODE_STAR) star_update();   /* refresh the transit list, like astro_update */
 #endif
 #if EMU_HAS_TEMPCOMP
   /* What tc_housekeeping does for the display, once a second: the numbers of TEMP COMP, the steering without GPS, and
@@ -615,7 +642,18 @@ const char* emu_star_name(int i){ (void)i; return ""; }
 static uint32_t emu_adc = 2048;
 void emu_set_adc(unsigned int v){ emu_adc = v; ADC1->DR = v; }   /* the dimmer loop and $PMBRIT read the register itself */
 void emu_set_dac(unsigned int v){ dac_target = (float)v; }   /* rail level: 4095 = dimmest (segbal tests) */
-uint32_t HAL_ADC_GetValue(ADC_HandleTypeDef* h){ (void)h; return emu_adc; }
+/* The third converter measures the coin cell or the chip's own temperature, whichever switch the firmware has closed. */
+static double emu_vbat_v = 3.0, emu_die_t = 30.0;
+void emu_set_vbat(double v){ emu_vbat_v = v; }
+void emu_set_die_temp(double t){ emu_die_t = t; }
+uint32_t HAL_ADC_GetValue(ADC_HandleTypeDef* h){
+  if (h == &hadc3 && (ADC123_COMMON->CCR & ADC_CCR_VBATEN)) return (uint32_t)(emu_vbat_v / 3.0 / 3.29 * 4095.0 + 0.5);
+  if (h == &hadc3 && (ADC123_COMMON->CCR & ADC_CCR_TSEN)) {
+    double at3v0 = shim_ts_cal1 + (emu_die_t - TEMPSENSOR_CAL1_TEMP) * (shim_ts_cal2 - shim_ts_cal1) / (double)(TEMPSENSOR_CAL2_TEMP - TEMPSENSOR_CAL1_TEMP);
+    return (uint32_t)(at3v0 * 3000.0 / 3300.0 + 0.5);
+  }
+  return emu_adc;
+}
 
 /* ================= PHASE 2 — virtual GPS: feed the REAL NMEA parser + PPS =================
  * A synthetic GPS (sim.js) delivers NMEA sentences and PPS edges. We drive them into the
@@ -677,6 +715,7 @@ void emu_boot_cold(unsigned int t){
   emu_disp_on = 1;
   /* ZONE 2 globals are .data on silicon — power-on restores their initialisers. Mirror that. */
   loadedZone2[0] = 0; offset2 = 0; zone2_fixed = 0; delayedLoadZone2 = 0; preloadZone2[0] = 0;
+  emu_row_clear(); waitingForLatch = 0; time_till_first_fix = 0; uwTick = 0; vbat = 0;
   delayedLoadRules = 0;   /* likewise a ZONE_OVERRIDE that emu_poll held back: power-on drops it */
   for (int i=0;i<SV_COUNT;i++) satview[i] = 255;   /* nothing in view yet */
   satview_stale = 0;
@@ -828,6 +867,9 @@ void emu_cuckoo_set(int anim, int op){
 int emu_colon_step(void){
   return !colon_dma_ran ? -1 : colon_dma_ms >= 2000u ? 199 : (int)(colon_dma_ms / 10u);
 }
+/* The display test sets the colons itself, left and right in turn, at a steady level. 0 to 300, or -1: they run through
+ * their table. */
+int emu_colon_level(int right){ return displayMode == MODE_DISPLAYTEST ? (int)(right ? TIM2->CCR2 : TIM2->CCR1) : -1; }
 #if EMU_HAS_ALT
 int emu_colon_civil(void){ return colonModeCivil; }
 int emu_colon_alt(void){ return colonModeAlt; }
@@ -875,14 +917,57 @@ uint8_t CDC_Copy_Transmit(uint8_t* buf, uint16_t Len){
  * the next blocking sends busy and count the frames of each kind. (date_link_check.mjs) */
 static int emu_u2_busy = 0;
 static unsigned emu_u2_freq = 0, emu_u2_bal = 0;
+
+/* With the link on, the line itself is there too: a byte takes 95.4 us (115200 baud, eight bits, parity, stop), a send by
+ * DMA keeps the UART busy until its last byte is out, and a blocking send takes its time. What goes on the line is kept
+ * with its time for the date board's own firmware (dateboard/clock.mjs): kind, bytes, microseconds, the bytes.
+ * Kinds: 1 a send by DMA, 2 a blocking send, 3 the send is given up, 4 the latch. */
+#define EMU_LINK_BYTE_US 95.4
+static unsigned char emu_link_buf[16384];
+static unsigned emu_link_used = 0;
+static int emu_link_on = 0;
+static double emu_link_us = 0, emu_link_done = 0;      /* now, within this pass; when the DMA is through */
+static double emu_link_now(void){ double t = uwTick * 1000.0; if (emu_link_us < t) emu_link_us = t; return emu_link_us; }
+static void emu_link_put(int kind, const uint8_t *d, unsigned n){
+  if (!emu_link_on || emu_link_used + 6 + n > sizeof emu_link_buf) return;
+  uint32_t us = (uint32_t)emu_link_now(); unsigned char *p = emu_link_buf + emu_link_used;
+  p[0] = kind; p[1] = n; memcpy(p + 2, &us, 4); if (n) memcpy(p + 6, d, n);
+  emu_link_used += 6 + n;
+}
+static void emu_link_latch(void){ uint8_t b = 0xFE; emu_link_put(4, &b, 1); emu_row_latch(); }
+static void emu_link_through(void){ if (emu_link_on && huart2.gState == HAL_UART_STATE_BUSY_TX && emu_link_now() >= emu_link_done) huart2.gState = HAL_UART_STATE_READY; }
+HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef *h){
+  if (h == &huart2 && emu_link_on) { emu_link_through(); if (h->gState != HAL_UART_STATE_READY) { emu_link_put(3, 0, 0); h->gState = HAL_UART_STATE_READY; } }
+  return HAL_OK;
+}
+void           emu_link_start(void){ emu_link_on = 1; emu_link_used = 0; emu_link_us = 0; huart2.Instance = USART2; huart2.gState = HAL_UART_STATE_READY; }
+unsigned char* emu_link_log(void){ return emu_link_buf; }
+unsigned       emu_link_length(void){ return emu_link_used; }
+void           emu_link_clear(void){ emu_link_used = 0; }
+/* A byte from the date board, through the firmware's own handler. */
+void HAL_UART_IRQHandler(UART_HandleTypeDef *h){ (void)h; }
+void emu_link_receive(int byte){ USART2->RDR = byte & 0xff; USART2->ISR = USART_ISR_RXNE; fw_usart2(); USART2->ISR = USART_ISR_TXE | USART_ISR_TC; }
+/* One pass of the firmware's own main loop, and its own PendSV handler. */
+void emu_main_pass(void){ emu_link_through(); fw_main_pass(); }
 HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *h, uint8_t *d, uint16_t n, uint32_t timeout){
   (void)timeout;
   if (h != &huart2) return HAL_OK;
   if (emu_u2_busy > 0) { emu_u2_busy--; return HAL_BUSY; }
+  if (emu_link_on) {
+    emu_link_through();
+    if (h->gState != HAL_UART_STATE_READY) return HAL_BUSY;
+    emu_link_put(2, d, n); emu_link_us += n * EMU_LINK_BYTE_US;
+  }
   if (n && d[0] == CMD_SET_FREQUENCY) emu_u2_freq++;
   return HAL_OK;
 }
 HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *h, uint8_t *d, uint16_t n){
+  if (h == &huart2 && emu_link_on) {
+    emu_link_through();
+    if (h->gState != HAL_UART_STATE_READY) return HAL_BUSY;
+    emu_link_put(1, d, n); emu_link_done = emu_link_now() + n * EMU_LINK_BYTE_US; h->gState = HAL_UART_STATE_BUSY_TX;
+  }
+  if (h == &huart2 && n && (d[0] == CMD_LOAD_TEXT || d[0] == CMD_SHOW_CRC)) emu_row_sent(d, n);
 #ifdef CMD_SET_SEG_BALANCE
   if (h == &huart2 && n == 10 && d[0] == CMD_SET_SEG_BALANCE) emu_u2_bal++;
 #else
@@ -1464,18 +1549,8 @@ void emu_pps(void){
 #endif
 }
 
-/* The per-second engine (PendSV body: re-evaluate precision + age the sat view). RTC write and
- * countdown-latch edge case are elided — invisible in the emulator. */
-void emu_pendsv(void){
-  setPrecision();
-  if (resendDate || countMode == COUNT_HIDDEN) { sendDate(1); resendDate = 0; }
-  if (satview_stale > 3){
-    satview[SV_GPS_L1]=255; satview[SV_GPS_UNKNOWN]=255;
-    satview[SV_GLONASS_L1]=255; satview[SV_GLONASS_UNKNOWN]=255;
-    satview[SV_GALILEO_E1]=255; satview[SV_GALILEO_UNKNOWN]=255;
-    satview[SV_BEIDOU_B1]=255; satview[SV_BEIDOU_UNKNOWN]=255;
-  } else satview_stale++;
-}
+/* Once a second: the firmware's own PendSV handler. */
+void emu_pendsv(void){ emu_link_through(); fw_pendsv(); }
 /* True (and self-clears) when the firmware requested PendSV since the last check. */
 int emu_pendsv_pending(void){
   if (SCB->ICSR & SCB_ICSR_PENDSVSET_Msk){ SCB->ICSR &= ~SCB_ICSR_PENDSVSET_Msk; return 1; }

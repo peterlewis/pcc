@@ -36,6 +36,7 @@ design_handoff_pcc_return/
 # (the 12 MB ZoneDetect map is committed via Git LFS — see .gitattributes)
 web/emu/phase1/*.o
 web/emu/phase1/*.wasm
+web/emu/phase1/fw_bodies.h
 web/emu/phase1/conform/*.snap
 web/emu/phase1/conform/conform_native
 web/emu/phase1/conform/*.o

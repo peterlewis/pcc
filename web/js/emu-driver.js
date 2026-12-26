@@ -44,6 +44,18 @@ export const DEFAULT_CONFIG = [
   'zone2 = UTC',                   // give the second-zone mode a real target (else it shows dashes)
 ].join('\n');
 
+// The text of the date row, from the firmware's buffer. A row ends with a line feed or with a command byte (0x92: show
+// it now). What follows is an older row. The date board has ten digits, and a point takes none.
+export function readRow(bytes, at) {
+  let row = '';
+  for (let i = 1, cells = 0; i < 31; i++) {
+    const c = bytes[at + i];
+    if (c === 0x0a || c === 0 || c >= 0x80 || (c !== 0x2e && ++cells > 10)) break;
+    row += c >= 32 && c < 127 ? String.fromCharCode(c) : ' ';
+  }
+  return row;
+}
+
 // sats: false = no CelesTrak constellation (a private instance fed recorded NMEA, e.g. REVIEW's).
 export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = DEFAULT_CONFIG, sats = true } = {}) {
   const M = await factory();
@@ -335,11 +347,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // ladder still blanks them, but that's carried by the segment bytes, not this intensity).
     const smallFade = state.holdoverFade ? [E.digitFade(0) / 255, E.digitFade(1) / 255, E.digitFade(2) / 255] : [1, 1, 1];
     const dpFade = state.holdoverFade ? E.digitFade(3) / 255 : 1;
-    const p = E.daterow(); let dateRow = '';
-    // A row ends with a line feed or with a command byte (0x92: show it now). What follows is an older row. The
-    // date board has ten digits, and a point takes none.
-    for (let i=1, cells=0;i<31;i++){ const c=M.HEAPU8[p+i]; if(c===0x0a||c===0||c>=0x80||(c!==0x2e&&++cells>10)) break; dateRow += (c>=32&&c<127)?String.fromCharCode(c):' '; }
-    dateRow = ownRow(dateRow);
+    const dateRow = ownRow(readRow(M.HEAPU8, E.daterow()));
     // The colons run through their table once for each pulse and stop at its end, which is dark in every mode but
     // solid. Before the first pulse they are dark too (-1).
     const colonStep = E.colonStep();

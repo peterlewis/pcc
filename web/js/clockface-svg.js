@@ -58,7 +58,7 @@ export function createClockFaceSVG(container, opts = {}) {
   const {
     SEG_POLYS, GLYPH, GEO, segOn,
     DP_DIA, DP_OFF_X, DP_OFF_Y, DASH,
-    dateGlyph, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
+    dateCells, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
     DEFAULT_TOKENS,
   } = CLOCKFACE_CORE;
 
@@ -545,7 +545,7 @@ export function createClockFaceSVG(container, opts = {}) {
     const row = layout.rows[0];
     if (!row) return out;
     if (row.type === 'date') {
-      const { byte, dp } = dateCells(model.dateRow || '');
+      const { byte, dp } = dateCells(model.dateRow || '', state.inverted);
       for (let i = 0; i < 10; i++) {
         const segs = new Array(7).fill(0);
         for (let s = 0; s < 7; s++) if (byte[i] >= 0 && segOn(byte[i], s)) segs[s] = 1;
@@ -641,24 +641,8 @@ export function createClockFaceSVG(container, opts = {}) {
     }
   }
 
-  // What the date board shows of a string, by place on the board. A '.' takes no place: it lights a decimal point.
-  // The board is drawn in the frame of the folded clock, where it hangs upside down. state.inverted says that it
-  // is turned (the clock is open), which stands its digits upright. As on the clock (mk4-date main.c): upright, a
-  // point is the lamp of the digit before it. Upside down it is the lamp of the digit after it, which is the same
-  // gap at the top of the row, and after the tenth digit there is no lamp.
-  function dateCells(str) {
-    const byte = new Array(10).fill(0), dp = new Array(10).fill(false), upright = state.inverted;
-    let n = 0;
-    for (const ch of str) {
-      if (ch === '.') { const digit = upright ? n - 1 : n; if (n > 0 && digit < 10) dp[upright ? 9 - digit : digit] = true; continue; }
-      if (n >= 10) break;
-      byte[upright ? 9 - n : n] = dateGlyph(ch, upright); n++;
-    }
-    return { byte, dp };
-  }
-
   function renderDateRow(ri, row, str) {
-    const { byte, dp } = dateCells(str), rowCells = cellEls[ri];
+    const { byte, dp } = dateCells(str, state.inverted), rowCells = cellEls[ri];
     for (let i = 0; i < 10; i++) paintGlyph(rowCells[i], byte[i], dp[i]);
   }
 

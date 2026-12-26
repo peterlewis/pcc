@@ -49,6 +49,22 @@ const dateGlyph = (ch, inv) => {
   return i < 0 || i > 94 ? 0 : (inv ? LUT_DATE_INV : LUT_DATE)[i];
 };
 
+// What the date board shows of a string, by place on the board. A '.' takes no place: it lights a decimal point.
+// The board is drawn in the frame of the folded clock, where it hangs upside down. `upright` says that it is turned
+// (the clock is open), which stands its digits upright. As on the clock (mk4-date main.c): upright, a point is the
+// lamp of the digit before it. Upside down it is the lamp of the digit after it, which is the same gap at the top of
+// the row, and after the tenth digit there is no lamp.
+function dateCells(str, upright) {
+  const byte = new Array(10).fill(0), dp = new Array(10).fill(false);
+  let n = 0;
+  for (const ch of str) {
+    if (ch === '.') { const digit = upright ? n - 1 : n; if (n > 0 && digit < 10) dp[upright ? 9 - digit : digit] = true; continue; }
+    if (n >= 10) break;
+    byte[upright ? 9 - n : n] = dateGlyph(ch, upright); n++;
+  }
+  return { byte, dp };
+}
+
 // ----------------------------------------------------------------------------------------
 // 2. GEOMETRY  (normalised to digit-cell-height H = 1.0 = 34.2 mm, RevD; from colons.scad)
 // ----------------------------------------------------------------------------------------
@@ -595,6 +611,6 @@ export function createClockFace(canvas, opts = {}) {
 export const CLOCKFACE_CORE = {
   SEG_POLYS, GLYPH, GEO, SEG, segOn,
   DP_DIA, DP_OFF_X, DP_OFF_Y, COLON_W, SMALL_SCALE, ROW_GAP, DASH,
-  dateGlyph, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
+  dateGlyph, dateCells, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
   TIME_SLOTS, BOARD, CHROME, DEFAULT_TOKENS,
 };

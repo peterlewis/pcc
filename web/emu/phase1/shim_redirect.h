@@ -57,4 +57,10 @@ extern DMA_TypeDef shim_DMA1, shim_DMA2;
 #define PWR (&shim_PWR)
 #define DMA1 (&shim_DMA1)
 #define DMA2 (&shim_DMA2)
+/* The factory's calibration of the temperature sensor is in the chip's system memory: here two typical words. */
+extern uint16_t shim_ts_cal1, shim_ts_cal2;
+#undef TEMPSENSOR_CAL1_ADDR
+#undef TEMPSENSOR_CAL2_ADDR
+#define TEMPSENSOR_CAL1_ADDR (&shim_ts_cal1)
+#define TEMPSENSOR_CAL2_ADDR (&shim_ts_cal2)
 #endif

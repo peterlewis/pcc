@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const emu = dirname(fileURLToPath(import.meta.url)), LIMIT = 60;                       // seconds
 const words = process.argv.slice(2);
-const suites = ['phase1', 'phase1/conform']
+const suites = ['phase1', 'phase1/conform', 'dateboard']
   .flatMap((dir) => readdirSync(join(emu, dir)).map((file) => join(dir, file)))
   .filter((file) => /_check\.(mjs|sh)$|\/(phase2_smoke|adev_ref|hw_anchor|run)\.mjs$/.test(file))
   .filter((file) => !words.length || words.some((word) => file.includes(word)));

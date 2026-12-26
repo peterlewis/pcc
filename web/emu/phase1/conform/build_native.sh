@@ -34,6 +34,8 @@ CFLAGS=(-O2 -Wno-implicit-function-declaration -Wno-format -std=gnu11)
 # The same optional-feature flags the WASM build gets, probed from the same source.
 . "$P1/fw_features.sh"
 DEFS+=(${FW_FEATURES[@]+"${FW_FEATURES[@]}"})
+. "$P1/fw_bodies.sh"
+fw_bodies "$P1"
 
 echo "[native] compiling firmware + shim"
 clang -c "$P1/main_wrap.c"    -o main_native.o   "${INCS[@]}" "${DEFS[@]}" "${CFLAGS[@]}"
