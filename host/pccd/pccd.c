@@ -2428,7 +2428,8 @@ static int hist_export(Client *c, const char *series, const char *format, double
 // A posted body: where it starts and how long it says it is (-1: it does not say, or it cannot fit).
 static long req_body(const Client *c, size_t *at){
   const char *he=strstr(c->buf,"\r\n\r\n"); *at = he ? (size_t)(he-c->buf)+4 : 0;
-  char v[24]; long cl = req_header(c->buf,"Content-Length",v,sizeof v) ? atol(v) : -1;
+  char v[24]; size_t n = req_header(c->buf,"Content-Length",v,sizeof v) ? strspn(v,"0123456789") : 0;
+  long cl = n && !v[n] && n<sizeof v-1 ? atol(v) : -1;
   return (!he || cl<0 || cl > (long)(sizeof c->buf - *at - 1)) ? -1 : cl;
 }
 // 1 while part of it is still on its way (the 8 s limit on a request bounds the wait).
@@ -2445,7 +2446,7 @@ static void drive_request(Client *c, const char *method, const char *want, const
     char o[200]; req_header(c->buf,"Origin",o,sizeof o);
     if (!o[0] || !origin_ok(o)){ http_say(c,"403 Forbidden","cross-origin write rejected\n"); return; }   // the loop has turned it away already, and said so
     if (strcasecmp(want,"config.txt")){ http_say(c,"403 Forbidden","only config.txt is writable\n"); return; }
-    if ((cl=req_body(c,&hl))<0){ http_say(c,"413 Payload Too Large","config.txt body too large\n"); return; }
+    if ((cl=req_body(c,&hl))<0){ http_say(c,"413 Payload Too Large","config.txt: its length is missing, or too large\n"); return; }
     drive_lock();
   }
   if (drive_resolve(want,full,sizeof full)!=0){ http_say(c,"404 Not Found","no such file on the clock drive\n"); return; }

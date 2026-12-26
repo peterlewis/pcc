@@ -151,5 +151,13 @@ with Pccd() as d:
     w.s.sendall(frame(0x01, b"page_ms = 2") + frame(0x80, b"000")); w.lines(0.5)
     check("a part of a command is not sent to the clock", b"page_ms" not in d.commands()[n:] and w.closed, (d.commands()[n:], w.closed))
 
+# ---- a body whose length is not a number, and a time before there were recordings ----
+with Pccd() as d:
+    wait_for(lambda: b'"mounted":"' in d.get("/drive").body, 7); cfg = os.path.join(d.drive, "config.txt")
+    ask = lambda n: d.request("POST /drive?file=config.txt HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nOrigin: http://127.0.0.1:%d\r\nContent-Length: %s\r\n\r\n" % (d.port, d.port, n), body=b"x = 1").status
+    got = {n: ask(n) for n in ("five", "", "-5", "5x", "0x5", "0" * 30 + "5", "99999999999999999999")}
+    check("a length that is not a number saves nothing", set(got.values()) == {413} and text(cfg) == "page_ms = 2000\n", (got, text(cfg)))
+    check("...and one that is saves the text", ask("5") == 200 and text(cfg) == "x = 1", text(cfg))
+
 shutil.rmtree(OUT, ignore_errors=True)
 finish()
