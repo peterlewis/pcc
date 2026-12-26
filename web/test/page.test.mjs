@@ -13,6 +13,13 @@ test('every button and field is connected', () => {
     assert.deepEqual(loose.map((m) => `line ${line(m.index)}: ${m[0].slice(0, 80)}`), []);
 });
 
+test('no field for a time or a number starts with a name of the page as its value', () => {
+    // The browser reads the page before the app does. Such a field then gets "{{name}}" as its value, which is no time
+    // and no number, and the browser says so in the console at each load. defaultValue is no attribute of HTML.
+    const typed = [...html.matchAll(/<input\b[^>]*\btype="(?:time|date|datetime-local|month|week|number|color)"[^>]*>/g)].filter((m) => /\svalue="[^"]*\{\{/.test(m[0]));
+    assert.deepEqual(typed.map((m) => `line ${line(m.index)}: ${m[0].slice(0, 90)}`), []);
+});
+
 /// What the app works out for the page, in Standby and with a recorder.
 async function values() {
     const recorder = { history: { from: '2026-12-23', days: 2, bytes: 1000, retain: 365, stream: { from: '2026-12-23T23', hours: 2, bytes: 1000, retain: 30 } } };

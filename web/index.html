@@ -774,7 +774,7 @@
                     <div class="group" role="group" aria-label="Alarm">
                       <button class="switch" role="switch" aria-checked="{{dl_alarm}}" onClick="{{onDlAlarm}}">Set an alarm</button>
                       <div class="line">
-                        <label class="fld">At<input class="inp" type="time" value="{{dl_at}}" disabled="{{dlNoAlarm}}" onInput="{{onDlAt}}"></label>
+                        <label class="fld">At<input class="inp" type="time" defaultValue="{{dl_at}}" disabled="{{dlNoAlarm}}" onInput="{{onDlAt}}"></label>
                         <label class="fld">Label<input class="inp inp--1" type="text" maxlength="8" value="{{dl_label}}" disabled="{{dlNoAlarm}}" onInput="{{onDlLabel}}"></label>
                         <button class="switch" role="switch" aria-checked="{{dl_audible}}" disabled="{{dlNoAlarm}}" onClick="{{onDlAudible}}">It sounds</button>
                       </div>
