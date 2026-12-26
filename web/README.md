@@ -45,6 +45,7 @@ web/
 ├── emu/                # the firmware emulator
 │   ├── firmware/       #   clock4 submodule (@ rollup) — the real C source
 │   ├── phase1/         #   emscripten shim (main_wrap.c + HAL stubs) + build.sh + the suites
+│   ├── dateboard/      #   the date board: the image that is flashed, in an emulated STM32L010, joined to the time board
 │   ├── sim-gps.mjs     #   the virtual GPS of a simulation
 │   ├── test.mjs        #   runs every suite
 │   └── clock-fw.mjs    #   compiled WASM (gitignored; built from source)
