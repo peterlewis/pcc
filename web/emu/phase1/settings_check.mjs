@@ -116,6 +116,20 @@ check(`commit into recovered file works`, ovrValid() === 1 && eeCommit() === 1);
 powerCycle();
 check(`0x00-provisioned card persists after first-use erase (seg=${segBal()})`, segBal() === 1);
 
+// (9) a copy of SETTINGS.BIN is put back in the place it came from, over a store that has begun again. The copy's
+// records have higher generations than the store's own. The next choice has to be newer than they are, or the
+// power-on after it takes the copy's.
+const record = w('emu_record_mode', 'void', ['number', 'number']), isOn = w('emu_mode_enabled', 'number', ['number']), unix = w('emu_mode_id', 'number', ['string'])('MODE_UNIX');
+for (let i = 0; i < 6; i++) { record(unix, i & 1); eeCommit(); }             // the last one: on
+const copy = Array.from({ length: 16384 }, (_, i) => eePeek(i));
+w('emu_factory_reset', 'void')(); w('emu_cw_take_reload', 'number')();   // the main loop has read config.txt again
+check('a factory reset takes the choice', isOn(unix) === 0 && ovrValid() === 0);
+copy.forEach((v, i) => eePoke(i, v)); hostWr(0, 0, 0);                       // the computer writes the copy
+record(unix, 1); record(unix, 0);
+check('a choice after a copy was put back is saved', eeCommit() === 1);
+powerCycle();
+check(`...and is the one that the next power-on has (UNIX ${isOn(unix)})`, isOn(unix) === 0);
+
 let fail = 0;
 for (const r of results) { if (!r.pass) fail++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); }
 console.log(fail ? `\n${fail} FAIL` : `\nALL PASS`);
