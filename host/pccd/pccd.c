@@ -2713,6 +2713,7 @@ static void ws_read(Client *c, int serial_fd){
     if (have < off+plen) break;                                 // partial frame — wait
     if (k==WS_TURN){ c->more=1; break; }
     if (op==0x8){ cli_close(c); return; }                       // close
+    if (!(b[0]&0x80) || !op){ cli_close(c); return; }           // a part of a message: no browser cuts one this short, and half a command is another command
     if (op==0x9){                                               // ping -> pong, unmasked (a control frame carries <=125 bytes)
       unsigned char pong[125]; int pl = plen>125 ? 125 : plen;
       for (int i=0;i<pl;i++) pong[i] = masked ? (unsigned char)(b[off+i]^mask[i&3]) : b[off+i];

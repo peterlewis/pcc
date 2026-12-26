@@ -144,5 +144,12 @@ with Pccd() as d:
     got = w.lines(2, until=lambda o: len(o) > 1)
     check("a damaged byte from the clock reaches a tab as '?'", got == ["$GNG?A,dam?aged*00", sentence("GNTXT,after")], got)
 
+# ---- a command in two frames ----
+frame = lambda first, text: bytes([first, 0x80 | len(text), 0, 0, 0, 0]) + text
+with Pccd() as d:
+    n = len(d.commands()); w = d.ws(); w.lines(0.2)
+    w.s.sendall(frame(0x01, b"page_ms = 2") + frame(0x80, b"000")); w.lines(0.5)
+    check("a part of a command is not sent to the clock", b"page_ms" not in d.commands()[n:] and w.closed, (d.commands()[n:], w.closed))
+
 shutil.rmtree(OUT, ignore_errors=True)
 finish()
