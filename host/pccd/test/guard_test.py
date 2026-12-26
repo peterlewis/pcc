@@ -158,6 +158,7 @@ with Pccd() as d:
     got = {n: ask(n) for n in ("five", "", "-5", "5x", "0x5", "0" * 30 + "5", "99999999999999999999")}
     check("a length that is not a number saves nothing", set(got.values()) == {413} and text(cfg) == "page_ms = 2000\n", (got, text(cfg)))
     check("...and one that is saves the text", ask("5") == 200 and text(cfg) == "x = 1", text(cfg))
+    r = d.get("/history?to=-1e19"); check("a time before 1970 has no history", r.status == 404 and d.health()[0], (r.status, r.body[:60]))
 
 shutil.rmtree(OUT, ignore_errors=True)
 finish()

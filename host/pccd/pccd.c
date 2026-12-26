@@ -1140,7 +1140,7 @@ static char *hist_query(const char *qs, size_t *blen){
   if (from <= 0) from = to - 21600;
   double span_max = (double)(opt_retain>0?opt_retain:400) * 86400.0;
   if (to - from > span_max) from = to - span_max;
-  if (to<=from || points<2) return NULL;
+  if (to<=from || to<0 || points<2) return NULL;
   if (points>4000) points=4000;
   if (!strcmp(series,"sats")) return hist_pass('S',5,"t,sats",from,to,points,blen);                       // past S,t,fix,used,hdop
   if (!strcmp(series,"pos"))  return hist_pass('P',2,"t,lat,lon,alt,hdop,pdop,vdop,fix,used",from,to,points,blen);   // past P,t
