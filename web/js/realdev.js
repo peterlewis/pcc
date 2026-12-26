@@ -258,6 +258,8 @@ export function createRealDevice(session, opts = {}) {
             else log(`pccd writes to the clock again. Commands not sent: ${said[2]}.`, false, 'tx');
             return;
         }
+        // Only a line that begins $G is from the GPS module, and only that one has its checksum tested here. Its values
+        // are read below under the same condition.
         const fromGnss = text[0] === '$' && text[1] === 'G', damaged = fromGnss && !sentenceOK(text);
         log(text, damaged);   // the monitor always shows raw traffic — that part is honest either way
         // Telemetry only flows while we are actually CONSUMING a real device. The bridge WebSocket can
@@ -278,7 +280,7 @@ export function createRealDevice(session, opts = {}) {
         if (news) showSky(lastRxT, news === 'list');
 
         // GGA — position + fix quality → S.fix
-        if (/GGA/.test(text) && text.startsWith('$')) {
+        if (/GGA/.test(text) && fromGnss) {
             const g = parseGGA(text);
             if (g) {
                 if (Number.isFinite(g.fix) && g.fix > 0 &&
@@ -344,7 +346,7 @@ export function createRealDevice(session, opts = {}) {
         // both); the per-second DOP history above reads these back. Emitted by
         // u-blox by default; if the module is configured silent, PDOP/VDOP simply
         // stay null and the DOP chart shows only the HDOP trace from GGA.
-        if (/GSA/.test(text) && text.startsWith('$')) {
+        if (/GSA/.test(text) && fromGnss) {
             const a = parseGSA(text);
             if (a && a.fixType > 1) {                      // without a fix the receiver writes 99.99 for each
                 if (Number.isFinite(a.pdop)) S.fix.pdop = a.pdop;
@@ -356,7 +358,7 @@ export function createRealDevice(session, opts = {}) {
 
         // RMC — authoritative UTC date+time. Stash the epoch for the clock-face
         // mirror; do NOT drive the face from here.
-        if (/RMC/.test(text) && text.startsWith('$')) {
+        if (/RMC/.test(text) && fromGnss) {
             const r = parseRMC(text);
             if (r && r.active && r.utc instanceof Date && Number.isFinite(r.utc.getTime())) {
                 S.deviceTimeMs = r.utc.getTime();
@@ -365,7 +367,7 @@ export function createRealDevice(session, opts = {}) {
             return;
         }
 
-        if (/GSV/.test(text) && text.startsWith('$')) return;     // the satellites: `sky` has it
+        if (/GSV/.test(text) && fromGnss) return;     // the satellites: `sky` has it
 
         // $PMTXTS — per-PPS timing record → S.pps (drives the Timing room)
         if (text.startsWith('$PMTXTS,')) {

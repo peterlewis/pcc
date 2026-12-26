@@ -8,7 +8,7 @@ import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=9';
 import { kept } from './store.js?v=1';
 import { prepReview, drawReview, tAtX } from './review.js?v=5';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=17';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=18';
 import { groundPoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=14';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes, withModelOf } from './clock-settings.js?v=5';
@@ -154,7 +154,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=95'), import('./clockface-svg.js?v=119'), import('./sim.js?v=113'), import('./charts.js?v=117'), import('./realdev.js?v=137'), import('./emu-driver.js?v=58'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=95'), import('./clockface-svg.js?v=119'), import('./sim.js?v=114'), import('./charts.js?v=117'), import('./realdev.js?v=138'), import('./emu-driver.js?v=58'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) kept.remove(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();

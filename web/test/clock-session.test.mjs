@@ -1,7 +1,7 @@
 // What a visit of the app changes on the clock, and what it puts back when it leaves.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { frame, fakeBridge, fakePort, newSession, tick } from './fakes.mjs';
+import { frame, fakeBridge, fakePort, gsa, newSession, tick } from './fakes.mjs';
 import { ClockSession } from '../js/clock-session.js';
 import { createRealDevice } from '../js/realdev.js';
 
@@ -142,6 +142,18 @@ test('a text that the clock shows by itself comes back', () => {
 });
 
 // ---- the same through the whole connection, on both transports ----
+
+test('a line whose first characters are damaged is no GPS line, so its values are not taken', async (t) => {
+    const b = fakeBridge(), S = (await newSession()).S, rd = createRealDevice({ S });
+    await rd.connect(); t.after(() => rd.disconnect());
+    const at = () => [S.fix.lat, S.fix.lon, S.fix.pdop, S.deviceTimeMs].map((v) => (typeof v === 'number' ? +v.toFixed(4) : v));
+    const good = [frame('GNRMC,120000.00,A,5128.67400,N,00000.09000,W,0.0,,241226,,,A,V'), frame('GNGGA,120000.00,5128.67400,N,00000.09000,W,1,12,0.72,46.0,M,45.3,M,,'), gsa(1, [2, 5, 7, 9])];
+    for (const l of good) b.line(l);
+    const was = at(); assert.equal(was[0], 51.4779);
+    // The second character is wrong, and so are the values: the checksum would tell, and it was not asked.
+    for (const l of ['$NNRMC,180000.00,A,1128.67400,N,01000.09000,W,0.0,,250926,,,A,V*00', '$NNGGA,180000.00,1128.67400,N,01000.09000,W,1,12,0.72,46.0,M,45.3,M,,*00', '$NNGSA,A,3,02,05,07,09,,,,,,,,,9.5,8.5,7.5,1*00']) b.line(l);
+    assert.deepEqual(at(), was);
+});
 
 test('over pccd: connect asks only for one-time answers, and leaving sends only the way back', async () => {
     const b = fakeBridge(), S = (await newSession()).S, rd = createRealDevice({ S });
