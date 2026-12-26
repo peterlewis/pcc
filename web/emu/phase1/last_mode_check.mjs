@@ -43,12 +43,13 @@ const cases = {
     return { ok: none === 0 && c.modes() > 0 && c.layer() === 0, none, after: c.modes() };
   },
 };
-if (process.argv[2]) { console.log(JSON.stringify(await cases[process.argv[2]]())); process.exit(0); }
-
-let fail = 0;
-for (const [name, what] of [['crc', 'FW CRC as the only mode is not switched off: the menu says LASt'], ['crcOfMore', 'FW CRC beside another mode is switched off, both parts'], ['reset', 'a button between a factory reset and the reading of config.txt comes back']]) {
-  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), name], { timeout: 5000, encoding: 'utf8' });
-  const got = r.status === 0 ? JSON.parse(r.stdout.trim().split('\n').pop()) : { ok: false, why: r.error?.code === 'ETIMEDOUT' ? 'it did not come back in 5 s' : r.stderr.slice(-300) };
-  if (!got.ok) fail++; console.log(`${got.ok ? 'PASS' : 'FAIL'}  ${what}${got.ok ? '' : '   ' + JSON.stringify(got)}`);
+if (process.argv[2]) console.log(JSON.stringify(await cases[process.argv[2]]()));
+else {
+  let fail = 0;
+  for (const [name, what] of [['crc', 'FW CRC as the only mode is not switched off: the menu says LASt'], ['crcOfMore', 'FW CRC beside another mode is switched off, both parts'], ['reset', 'a button between a factory reset and the reading of config.txt comes back']]) {
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), name], { timeout: 5000, encoding: 'utf8' });
+    const got = r.status === 0 ? JSON.parse(r.stdout.trim().split('\n').pop()) : { ok: false, why: r.error?.code === 'ETIMEDOUT' ? 'it did not come back in 5 s' : r.stderr.slice(-300) };
+    if (!got.ok) fail++; console.log(`${got.ok ? 'PASS' : 'FAIL'}  ${what}${got.ok ? '' : '   ' + JSON.stringify(got)}`);
+  }
+  console.log(fail ? `\n${fail} FAIL` : '\nALL PASS'); process.exitCode = fail ? 1 : 0;
 }
-console.log(fail ? `\n${fail} FAIL` : '\nALL PASS'); process.exitCode = fail ? 1 : 0;

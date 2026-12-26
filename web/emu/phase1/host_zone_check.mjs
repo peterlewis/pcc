@@ -49,4 +49,4 @@ for (const zone of ['UTC', 'Europe/London', 'America/New_York', 'Asia/Kolkata', 
 const bad = results.filter((r) => !r.pass);
 for (const r of results) console.log((r.pass ? 'ok   ' : 'FAIL ') + r.n);
 console.log(bad.length ? `${bad.length} FAILED` : `ALL PASS (${results.length})`);
-process.exit(bad.length ? 1 : 0);
+process.exitCode = bad.length ? 1 : 0;
