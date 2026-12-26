@@ -6,7 +6,7 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=18';
+import factory from '../emu/clock-fw.mjs?v=19';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
 import { Pulses, cycles, temperature } from './crystals.js?v=2';
 import { createSatTracker } from './sat-tracker.js?v=5';
@@ -99,7 +99,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     satcount: w('emu_satcount','number'),
     colonMode: w('emu_colon_mode','number'),
     colonStep: w('emu_colon_step','number'),
-    daterow: w('emu_daterow','number'),
+    daterow: w('emu_daterow','number'), colonLevel: w('emu_colon_level','number',['number']), calibrated: w('emu_calibrated','void',['number']),
     bufb: w('emu_bufb','number',['number']),
     bufcLo: w('emu_bufc_low','number',['number']),
     bufcHi: w('emu_bufc_high','number',['number']),
@@ -254,8 +254,8 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // its power-on value comes first.
     E.clearMenu();
     readFile(Object.entries(POWER_ON).filter(([, v]) => v != null).map(([k, v]) => `${k} = ${v}`).join('\n'));
+    E.setPos(-9999, -9999);                        // the receiver's sentences bring the place, or the file has one
     loadConfig(text);
-    E.setPos(-9999, -9999);                        // the receiver's sentences bring the place
     E.setAdc(state.adc);
     E.setVbus(state.vbus ? 1 : 0);
     E.poll();
@@ -279,7 +279,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // A pulse of the receiver, with the firmware's report of it.
   function pulse() {
     const flags = E.flags();
-    E.toldTemp(Math.round(temperature(gps.t))); E.setDwt(cycles(gps.t)); E.pps(); drain();
+    E.toldTemp(Math.round(temperature(gps.t))); E.setDwt(cycles(gps.t)); E.pps(); E.calibrated(0); drain();
     send(pulses.report(gps.t, flags));
   }
   function send(line) { if (line) sent.push([gps.t, line.trim()]); }
@@ -339,7 +339,9 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   function frame() {
     const big = [E.bufb(0)>>2, E.bufb(1)>>2, E.bufb(2)>>2, E.bufb(3)>>2, E.bufb(4)>>2, E.bufcLo(0)].map(decode);
     const small = [E.bufcLo(1), E.bufcLo(2), E.bufcLo(3)].map(decode);
-    const dp = (E.bufcHi(0) & 0x10) !== 0;
+    // The segments as they are, for what is no digit (the plus of UTC OFFSET has two), and the point of each of the last four.
+    const bigSeg = [0, 1, 2, 3, 4].map((i) => E.bufb(i) >> 2 & 0x7f).concat(E.bufcLo(0) & 0x7f), smallSeg = [1, 2, 3].map((i) => E.bufcLo(i) & 0x7f);
+    const points = [0, 1, 2, 3].map((i) => (E.bufcHi(i) & 0x10) !== 0), dp = points[0];
     // Holdover-fade per-digit intensity 0..1 for the three sub-second digits [ds, cs, ms] + the
     // decimal point. 1 = fully significant/lit; <1 = fading as it loses significance in holdover.
     // The real display fades by PWM dwell (invisible to a latched-segment read), so read it explicitly.
@@ -351,7 +353,9 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // The colons run through their table once for each pulse and stop at its end, which is dark in every mode but
     // solid. Before the first pulse they are dark too (-1).
     const colonStep = E.colonStep();
-    return { dateRow: dateRow.replace(/\s+$/,''), time: { mode:'cells', big, small, dp, smallFade, dpFade, colonsOn: colonStep >= 0, colonStep: Math.max(0, colonStep) } };
+    // The display test holds one of them at a steady level.
+    const level = E.colonLevel(0), colons = level < 0 ? null : [level, E.colonLevel(1)].map((v) => Math.min(1, v / 300));
+    return { dateRow: dateRow.replace(/\s+$/,''), time: { mode:'cells', big, small, bigSeg, smallSeg, points, colons, dp, smallFade, dpFade, colonsOn: colonStep >= 0, colonStep: Math.max(0, colonStep) } };
   }
 
   return {

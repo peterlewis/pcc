@@ -120,7 +120,7 @@ test('the app hands the clock\'s report to the picture, now and in REVIEW', asyn
     app.showMode('tempcomp');
     const seen = new Set();
     let at = Math.floor(Date.now() / 1000);
-    for (let i = 0; i < 12; i++) { at = run(app, 1, { from: at, temp: 27 }); seen.add(app._frame.dateRow); }
+    for (let i = 0; i < 13; i++) { at = run(app, 1, { from: at, temp: 27 }); if (i) seen.add(app._frame.dateRow); }      // the report comes with the first pulse
     assert.deepEqual([...seen].sort(), ['HSE -0.25', 'n  7421 L', 'rtC  19.02', 'tC  27C']);
     assert.equal(app.emu.precision().level, 'P3');
     // Without pulses it sends no temperature: the last one goes after ten seconds.

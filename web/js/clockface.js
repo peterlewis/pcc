@@ -65,6 +65,19 @@ function dateCells(str, upright) {
   return { byte, dp };
 }
 
+// The segments of a digit of the time row (-1: none), and is its point lit? A frame of the emulated firmware has the
+// segments as they are. Others say a digit, 'DASH' or 'BLANK', and have one point.
+function timeByte(tm, cell) {
+  const small = cell.role === 'small', raw = small ? tm.smallSeg : tm.bigSeg;
+  if (raw) return raw[cell.src] || -1;
+  const val = (small ? tm.small : tm.big)[cell.src];
+  return val === 'BLANK' ? -1 : val === 'DASH' ? DASH : LUT_TIME[val] ?? -1;
+}
+function timePoint(tm, cell) {
+  if (!tm.points) return !!(cell.dp && tm.dp);
+  return !!tm.points[cell.role === 'small' ? cell.src + 1 : cell.src === 5 ? 0 : 9];
+}
+
 // ----------------------------------------------------------------------------------------
 // 2. GEOMETRY  (normalised to digit-cell-height H = 1.0 = 34.2 mm, RevD; from colons.scad)
 // ----------------------------------------------------------------------------------------
@@ -611,6 +624,6 @@ export function createClockFace(canvas, opts = {}) {
 export const CLOCKFACE_CORE = {
   SEG_POLYS, GLYPH, GEO, SEG, segOn,
   DP_DIA, DP_OFF_X, DP_OFF_Y, COLON_W, SMALL_SCALE, ROW_GAP, DASH,
-  dateGlyph, dateCells, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
+  dateGlyph, dateCells, timeByte, timePoint, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
   TIME_SLOTS, BOARD, CHROME, DEFAULT_TOKENS,
 };

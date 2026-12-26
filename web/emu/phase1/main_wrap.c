@@ -791,6 +791,9 @@ void emu_force_holdover(unsigned secs){
   if (significance_fade) computeHoldoverFade();   /* refresh digit_bright[] at the forced age */
 #endif
 }
+/* The clock measures its 32 kHz crystal for 63 seconds out of 64 while the pulses come. The emulator has no such crystal:
+ * the app says when the last measurement ended. It is what the tenths rest on after the hundredths have gone. */
+void emu_calibrated(unsigned ago){ rtc_last_calibration = (uint32_t)currentTime - ago; }
 /* Two-axis holdover: age the PPS and the RTC calibration INDEPENDENTLY. The precision ladder is
  * asymmetric — P3/P2 gate on last_pps_time, but P1 gates on rtc_last_calibration — so this is
  * needed to exercise the P1 branch's distinct dependence (a swapped/broken RTC comparison). */

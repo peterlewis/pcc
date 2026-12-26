@@ -135,7 +135,7 @@ test('the satellite display keeps its numbers from one list of the clock to the 
         to((start + i) * 1000 + 8 + (i * 7) % 11);                             // a line comes some milliseconds after its pulse
         [...second(start + i), ...(i % 5 ? [] : sky)].forEach((l) => app.bridge.line(l));
         to((start + i) * 1000 + 950);
-        seen.push([app.emu.state().sats, app.emu.frame().dateRow.trim()].join());
+        if (i) seen.push([app.emu.state().sats, app.emu.frame().dateRow.trim()].join());        // the first list is on the row with the next pulse
     }
     assert.deepEqual([...new Set(seen)], ['4,GPS 4 -']);
 });

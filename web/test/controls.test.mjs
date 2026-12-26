@@ -48,7 +48,7 @@ test('a long text from before does not scroll on a clock that has just connected
     type(app, 'textInput', 'A LONG TEXT FROM BEFORE');
     app.rv().onSendText();
     app._mq = 0; app.marqueeTick();
-    assert.equal(row(app), '. LONG TEXT');               // the point holds the space, and is not drawn
+    assert.equal(row(app), ' LONG TEXT');                // a point holds the space, and there is no lamp for it
     app.rv().onConnectReal();
     await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects');
     assert.deepEqual(sent(app, () => { for (let i = 0; i < 5; i++) { app._mq = 0; app.marqueeTick(); } }), []);

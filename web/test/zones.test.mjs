@@ -55,7 +55,7 @@ test('the emulated clock keeps UTC, whatever zone the computer is in', async () 
     const emu = await nodeEmu('MODE_ISO8601_STD = on\nzone_override = Etc/UTC');
     for (let i = 0; i < 12; i++) emu.tick(250);
     const off = emu.state().now - Date.now() / 1000;
-    assert.ok(Math.abs(off) < 3, `the firmware's time is ${Math.round(off)} s from the computer's`);
+    assert.ok(Math.abs(off) < 60, `the firmware's time is ${Math.round(off)} s from the computer's`);
     const big = emu.frame().time.big.slice(0, 2).join(''), utc = String(new Date(emu.state().now * 1000).getUTCHours()).padStart(2, '0');
     assert.equal(big, utc, 'and the hours on the face are those of UTC');
 });

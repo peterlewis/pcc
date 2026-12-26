@@ -6,7 +6,7 @@
 // in the firmware's own H-units, the browser rasterizes at native resolution: always crisp,
 // no dpr / backing-store bookkeeping.
 
-import { CLOCKFACE_CORE } from './clockface.js?v=94';
+import { CLOCKFACE_CORE } from './clockface.js?v=95';
 import { COLON, DIGITS_X0, HEAD, HOLE, MODULE, PANE, RECTS, SHEET, partList } from './clock-parts.js?v=3';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -58,7 +58,7 @@ export function createClockFaceSVG(container, opts = {}) {
   const {
     SEG_POLYS, GLYPH, GEO, segOn,
     DP_DIA, DP_OFF_X, DP_OFF_Y, DASH,
-    dateCells, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
+    dateCells, timeByte, timePoint, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
     DEFAULT_TOKENS,
   } = CLOCKFACE_CORE;
 
@@ -556,20 +556,16 @@ export function createClockFaceSVG(container, opts = {}) {
     for (let k = 0; k < row.cells.length; k++) {
       const cell = row.cells[k];
       if (cell.kind === 'colon') {
-        const b = (tm.mode !== 'off' && tm.colonsOn !== false) ? colonTbl[cell.which][step] : 0;
+        const b = tm.mode === 'off' ? 0 : tm.colons ? tm.colons[cell.which === 'L' ? 0 : 1] : tm.colonsOn !== false ? colonTbl[cell.which][step] : 0;
         out[k] = { a: b, b };
         continue;
       }
       if (tm.mode === 'off') { out[k] = { segs: new Array(7).fill(0), dp: 0 }; continue; }
-      const val = cell.role === 'small' ? tm.small[cell.src] : tm.big[cell.src];
-      let byte;
-      if (val === 'BLANK') byte = -1;
-      else if (val === 'DASH') byte = DASH;
-      else byte = LUT_TIME[val] ?? -1;
+      const byte = timeByte(tm, cell);
       const fade = (cell.role === 'small' && tm.smallFade) ? (tm.smallFade[cell.src] ?? 1) : 1;
       const segs = new Array(7).fill(0);
       for (let s = 0; s < 7; s++) if (byte >= 0 && segOn(byte, s)) segs[s] = fade;
-      const dpOn = !!(cell.dp && tm.dp);
+      const dpOn = timePoint(tm, cell);
       out[k] = { segs, dp: dpOn ? (tm.dpFade != null ? tm.dpFade : 1) : 0 };
     }
     return out;
@@ -661,16 +657,12 @@ export function createClockFaceSVG(container, opts = {}) {
       const cell = row.cells[k];
       const desc = rowCells[k];
       if (cell.kind === 'colon') {
-        const b = litColon ? colonTbl[desc.which][step] : 0;
+        const b = tm.colons ? tm.colons[desc.which === 'L' ? 0 : 1] : litColon ? colonTbl[desc.which][step] : 0;
         setColon(desc, b);
         continue;
       }
-      const val = cell.role === 'small' ? tm.small[cell.src] : tm.big[cell.src];
-      let byte;
-      if (val === 'BLANK') byte = -1;
-      else if (val === 'DASH') byte = DASH;
-      else byte = LUT_TIME[val] ?? -1;
-      const dpOn = !!(cell.dp && tm.dp);
+      const byte = timeByte(tm, cell);
+      const dpOn = timePoint(tm, cell);
       // Holdover-significance fade (emulator/device frames only): the sub-second digits dim toward
       // black per digit_bright[], the DP by dpFade. Absent (standby / no fade) → 1, i.e. no change.
       const fade = (cell.role === 'small' && tm.smallFade) ? (tm.smallFade[cell.src] ?? 1) : 1;
