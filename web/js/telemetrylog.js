@@ -399,15 +399,19 @@ export class TelemetryLog extends EventTarget {
     return this._persistAsk;
   }
 
-  // --- clear (keeps the sessions list; wipes the telemetry) ----------------
+  // --- clear ---------------------------------------------------------------
+  // The stream, the summaries and the sessions go. A session's row holds the place of its clock, so it does not
+  // stay when the log is cleared. The row of the session that is open stays: its next minutes belong to it.
   async clear() {
     this._minAccum = null; this._lastT = -1; this._chunk = null; this._pre = [];
     await this._ready;
     if (!this._db) return;
+    const ended = (await this.sessions()).filter((s) => s.sessionId !== this._sid);
     await new Promise((resolve) => {
-      const tx = this._db.transaction([STORE_LINES, STORE_MINUTE], 'readwrite');
+      const tx = this._db.transaction([STORE_LINES, STORE_MINUTE, STORE_SESSIONS], 'readwrite');
       tx.objectStore(STORE_LINES).clear();
       tx.objectStore(STORE_MINUTE).clear();
+      for (const s of ended) tx.objectStore(STORE_SESSIONS).delete(s.sessionId);
       tx.oncomplete = resolve; tx.onerror = resolve;
     });
     this.dispatchEvent(new CustomEvent('cleared', {}));
@@ -446,15 +450,18 @@ export class TelemetryLog extends EventTarget {
   _put(store, row) {
     if (!this._db || this._writeFailed) return;
     try {
-      const rq = this._db.transaction(store, 'readwrite').objectStore(store).put(row);
-      rq.onerror = (e) => {
+      const tx = this._db.transaction(store, 'readwrite');
+      const failed = (e) => {
         // Quota exhaustion (or any write error) must stop the illusion of recording: flag it so
         // record() stops counting and the UI can surface that persistence stalled, rather than the
         // sample counter climbing while nothing lands.
+        if (this._writeFailed) return;                    // an error at the request ends its transaction as well
         this._writeFailed = true;
         console.warn('TelemetryLog write failed (recording stopped):', (e && e.target && e.target.error) || 'unknown');
         this.dispatchEvent(new CustomEvent('writefailed', {}));
       };
+      tx.objectStore(store).put(row).onerror = failed;
+      tx.onabort = failed;                                // a full disk can show only here, when the browser stores the row
     } catch (err) { this._writeFailed = true; console.warn('TelemetryLog put threw:', err); }
   }
 
@@ -476,7 +483,9 @@ export class TelemetryLog extends EventTarget {
       // carry disconnectAt; sessions orphaned by a tab-close (endSession never fired) have
       // disconnectAt === null, so fall back to connectedAt — otherwise orphans (and their minute
       // rows) accumulate forever and stretch the scrub timeline back to the first-ever orphan.
+      // The session that is open has no disconnectAt either. It is not old, however long ago it began.
       const olds = (await this.sessions()).filter((s) => {
+        if (s.sessionId === this._sid) return false;
         const last = s.disconnectAt != null ? s.disconnectAt : s.connectedAt;
         return last != null && last / 1000 < cutoff;
       });
