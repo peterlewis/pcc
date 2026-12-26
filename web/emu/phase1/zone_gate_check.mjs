@@ -151,6 +151,36 @@ else {
   check('... for two seconds, no longer', passes(1700) === 0 && passes(600) > 0);
 }
 
+// ---- 5. a lookup that gave way to the computer is tried again --------------------------------------
+// A lookup in progress is given up at the computer's first read. With GPS the next fix starts another one
+// a second later. A clock with fake_latitude and fake_longitude has no next fix: its position is given
+// once, when config.txt is read. Such a clock kept the rules it had (none, after power-on) until the file
+// was read again. The lookup that gave way is now due again, two seconds after the computer has stopped.
+const gaveWay = w('emu_zone_lookup_gave_way', 'number');
+if (hostIo(0, 0) === -1 || gaveWay() === -1) console.log('this firmware does not say why a lookup stopped: part 5 skipped');
+else {
+  const passes = (ms) => { let yes = 0; for (let i = 0; i < ms; i++) { tick(); poll(); if (due() === 1) yes++; } return yes; };   // no fix arrives
+  start(); hostIo(0, 0); passes(2500);
+  cfg('fake_latitude = 51.4779'); cfg('fake_longitude = -0.0015');
+  check('a fake position: the lookup is due once the file is read', due() === 1);
+  hostIo(1, 0); gaveWay();                               // the computer reads the drive while the lookup runs
+  check('the lookup gave way: nothing is due while the computer reads', passes(3000) === 0);
+  hostIo(0, 0);
+  const soon = passes(1900), later = passes(400);
+  check(`... nor for two seconds after it stops (${soon} passes found it due)`, soon === 0);
+  check(`... then the lookup is due again, with no new fix and no new read of the file (${later} passes found it due)`, later > 0 && due() === 1);
+  run(1);
+  check('once it has loaded its rules, nothing more is due', passes(3000) === 0);
+  // The read can be over before the main loop looks at the drive again: the two seconds still hold.
+  cfg('fake_latitude = 51.4779');
+  hostIo(1, 0); gaveWay(); hostIo(0, 0);
+  const early = passes(1900), then = passes(400);
+  check(`a read that is over at once: still two quiet seconds first (${early} passes found it due)`, early === 0 && then > 0);
+  // A lookup that failed for another reason (no map, rules not found) is not repeated on every pass.
+  run(0);
+  check('a lookup that failed for another reason waits for the next read of the file', passes(3000) === 0);
+}
+
 let fail = 0;
 for (const r of results) { if (!r.pass) fail++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.n}`); }
 console.log(fail ? `\n${fail} FAIL` : `\nALL PASS`);

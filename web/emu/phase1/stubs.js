@@ -50,8 +50,8 @@ addToLibrary({
   HAL_UART_AbortTransmit: function(){ return 0; },
   HAL_UART_Init: function(){ return 0; },
   HAL_UART_Receive_DMA: function(){ return 0; },
-  HAL_UART_Transmit: function(){ return 0; },
-  HAL_UART_Transmit_DMA: function(){ return 0; },
+  // HAL_UART_Transmit and HAL_UART_Transmit_DMA are in C (main_wrap.c): a check can make the UART busy
+  // and count the frames that go to the date board.
   MX_FATFS_Init: function(){ return 0; },
   MX_USB_DEVICE_Init: function(){ return 0; },
   MX_USB_Stop: function(){ return 0; },

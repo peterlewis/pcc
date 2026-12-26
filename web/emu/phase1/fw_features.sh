@@ -95,3 +95,7 @@ fi
 if fw_has "zone_host_busy"; then
   FW_FEATURES+=(-DEMU_HAS_ZONE_HOST=1)
 fi
+# A lookup that gave way to a computer says so, and the main loop tries it again.
+if fw_has "zd_for_host"; then
+  FW_FEATURES+=(-DEMU_HAS_ZONE_RETRY=1)
+fi

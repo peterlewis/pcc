@@ -179,7 +179,7 @@ Tolerance_time_100ms = 100000
 significance_fade = off
 
 # on: without GPS, hold the oscillator frequency measured while GPS was present.
-# The clock needs 48 seconds of GPS first. Recommended: on.
+# The clock needs one minute of GPS first. Recommended: on.
 freq_hold = off
 
 # Temperature compensation. With GPS, tc_learn measures how the oscillators

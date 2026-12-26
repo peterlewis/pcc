@@ -136,7 +136,7 @@ test('the app hands the clock\'s report to the picture, now and in REVIEW', asyn
     }
     assert.ok([...rows].every((r) => /^(tC  #C|HSE -#\.#|rtC  #\.#|n  # L)$/.test(r)), [...rows].join(' | '));
     // A clock that does not say how far its crystal is off.
-    app.bridge.line('# freq_hold: ---- (needs 48 s of GPS lock)');
+    app.bridge.line('# freq_hold: ---- (needs 59 s of GPS lock)');
     assert.equal(S.tc.offset, null);
 });
 

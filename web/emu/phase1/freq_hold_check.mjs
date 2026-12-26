@@ -42,7 +42,8 @@ fresh(true);
 lock([10]);                                           // switched on while running: the first edge only establishes that edges are consecutive
 lock(rep(10, WARM + 32));
 check('two blocks: no estimate yet', blocks() === 2 && estimate() === NONE);
-check(`... and tc_dump says what it needs ("${dumpLine()}")`, /needs 48 s/.test(dumpLine()));
+// The line names the lock that the first estimate takes: the WARM edges that are skipped, then three blocks.
+check(`... and tc_dump says what it needs ("${dumpLine()}")`, new RegExp(`needs ${WARM + 48} s of GPS lock`).test(dumpLine()));
 lock(rep(10, 16));
 check('three blocks of +10 ticks/s: estimate is 160 sixteenths', blocks() === 3 && estimate() === 160);
 check(`locked: the HSE row shows the measured offset (${dispPpm().toFixed(4)} ppm)`, Math.abs(dispPpm() - 0.125) < 1e-6);

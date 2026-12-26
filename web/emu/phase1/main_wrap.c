@@ -70,6 +70,9 @@
 #ifndef EMU_HAS_ZONE_HOST
 #  define EMU_HAS_ZONE_HOST 0
 #endif
+#ifndef EMU_HAS_ZONE_RETRY
+#  define EMU_HAS_ZONE_RETRY 0
+#endif
 #include "shim_redirect.h"
 
 #ifdef EMU_NATIVE64
@@ -867,6 +870,31 @@ uint8_t CDC_Copy_Transmit(uint8_t* buf, uint16_t Len){
   emu_pmtxts_buf[n] = 0;
   return 0;  /* USBD_OK */
 }
+/* The UART to the date board. A row and the balance table go out by DMA, a new refresh rate by a
+ * blocking send, which the HAL refuses (HAL_BUSY) while another send is under way. A check can make
+ * the next blocking sends busy and count the frames of each kind. (date_link_check.mjs) */
+static int emu_u2_busy = 0;
+static unsigned emu_u2_freq = 0, emu_u2_bal = 0;
+HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *h, uint8_t *d, uint16_t n, uint32_t timeout){
+  (void)timeout;
+  if (h != &huart2) return HAL_OK;
+  if (emu_u2_busy > 0) { emu_u2_busy--; return HAL_BUSY; }
+  if (n && d[0] == CMD_SET_FREQUENCY) emu_u2_freq++;
+  return HAL_OK;
+}
+HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *h, uint8_t *d, uint16_t n){
+#ifdef CMD_SET_SEG_BALANCE
+  if (h == &huart2 && n == 10 && d[0] == CMD_SET_SEG_BALANCE) emu_u2_bal++;
+#else
+  (void)h; (void)d; (void)n;
+#endif
+  return HAL_OK;
+}
+void     emu_u2_busy_next(int n){ emu_u2_busy = n; }
+unsigned emu_u2_freq_sent(void){ return emu_u2_freq; }
+unsigned emu_u2_bal_sent(void){ return emu_u2_bal; }
+void     emu_delayed_freq_run(void){ if (delayedDisplayFreq) setDisplayFreq(delayedDisplayFreq); }   /* the main loop's own line */
+
 /* Drive one $PMTXTS emit from the values captured at the last emu_pps() edge; return the sentence
  * (with trailing CR/LF), or "" if no record is pending. */
 const char* emu_pmtxts_line(void){
@@ -922,13 +950,26 @@ int emu_host_io(int reading, int writing){
 #else
 int emu_host_io(int reading, int writing){ (void)reading; (void)writing; return -1; }
 #endif
+/* A lookup that the computer's read cut short (zone_gate_check): the main loop took the position, the
+ * lookup gave way (zonedetect.c sets zd_for_host: mk4-time/test/zone_host_test.c checks that half), and the
+ * main loop finishes it as one that loaded nothing. -1: this firmware does not say why a lookup stopped. */
+#if EMU_HAS_ZONE_RETRY && EMU_HAS_ZONE_GATE
+int emu_zone_lookup_gave_way(void){ new_position = 0; zd_for_host = 1; zone_lookup_done(latitude, longitude, 0); return 0; }
+#else
+int emu_zone_lookup_gave_way(void){ return -1; }
+#endif
 /* The main loop's timezone lookup (zone_gate_check). emu_zone_lookup_due is the firmware's own test
  * of whether it runs this pass; emu_zone_lookup_run takes the fix as the main loop does and finishes
  * the way the lookup did (loaded = its rules loaded; 0 = cut short, no map, or rules not found). */
 #if EMU_HAS_ZONE_GATE
 int  emu_zone_lookup_due(void){ return (int)zone_lookup_due(); }
-void emu_zone_lookup_run(int loaded){ new_position = 0; zone_lookup_done(latitude, longitude, loaded != 0); }
-void emu_zone_looked_up(double lat, double lon){ new_position = 0; zone_lookup_done(lat, lon, 1); }   /* as the main loop leaves it after a timezone lookup */
+#if EMU_HAS_ZONE_RETRY
+#  define EMU_LOOKUP_STARTS() (new_position = 0, zd_for_host = 0)   /* as the main loop starts one */
+#else
+#  define EMU_LOOKUP_STARTS() (new_position = 0)
+#endif
+void emu_zone_lookup_run(int loaded){ EMU_LOOKUP_STARTS(); zone_lookup_done(latitude, longitude, loaded != 0); }
+void emu_zone_looked_up(double lat, double lon){ EMU_LOOKUP_STARTS(); zone_lookup_done(lat, lon, 1); }   /* as the main loop leaves it after a timezone lookup */
 void emu_new_fix(double lat, double lon){ latitude = (float)lat; longitude = (float)lon; data_valid = 1; new_position = 1; }   /* as the NMEA parser leaves a fix */
 void emu_override_fail(void){ strcpy(preloadRulesString, "Nowhere/Nonesuch"); delayedLoadRules = 1; checkDelayedLoadRules(); }   /* a zone_override that names no zone */
 int  emu_cuckoo_holds_lookup(void){ return (int)cuckoo_holds_lookup(); }
