@@ -26,6 +26,14 @@ const at = () => `${peek('latitude')} ${peek('longitude')}`, home = at(); let mo
 for (let i = 7; i < RMC.length - 2; i++) for (const bit of [1, 4, 16]) { n++; feed(RMC.slice(0, i) + String.fromCharCode(RMC.charCodeAt(i) ^ bit) + RMC.slice(i + 1)); if (at() !== home) moved++; }
 check(`${n} damaged RMC sentences move the clock nowhere`, moved === 0 && Math.abs(peek('latitude') - 51.4779) < 1e-4, `${moved} did`);
 
+// A sentence that ends early lies in the buffer in front of the rest of the one before it.
+let cuts = 0, taken = 0;
+for (let s = 0; s < 60; s++) {
+  const other = nmea(`GNRMC,1200${String(s).padStart(2, '0')}.00,A,5228.67400,N,00100.09000,W,0.004,,210626,,,A,V`);
+  for (let i = 24; i < other.length - 5; i++) { feed(RMC); cuts++; feed(other.slice(0, i) + '\n'); if (at() !== home) taken++; }
+}
+check(`${cuts} RMC sentences that end early move the clock nowhere`, taken === 0, `${taken} did`);
+
 let fail = 0;
 for (const [t, ok, detail] of results) { if (!ok) fail++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${t}${ok ? '' : `   [${detail}]`}`); }
 console.log(fail ? `\n${fail} FAIL` : '\nALL PASS'); process.exitCode = fail ? 1 : 0;
