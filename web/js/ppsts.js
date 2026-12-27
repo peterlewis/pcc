@@ -115,6 +115,7 @@ export const noPulses = () => ({
     tempHist: [], tempT: 0,              // { t, temp } every ten seconds, and when the last was kept
     lastEdge: 0, seq: null, dropped: 0,  // the last pulse, the clock's count of them, and how many did not arrive
     temp: null, ppm: null, calerr: null, // the last of each; `calerr`: the last calibration as the clock counts it
+    calibrated: null,                    // when that was, in the clock's own seconds. 0: never
     phaseRef: null, msFolds: 0,          // foldPhase1ms: the phase before, and how often it had to act
 });
 

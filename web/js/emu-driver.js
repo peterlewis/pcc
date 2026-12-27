@@ -6,7 +6,7 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=23';
+import factory from '../emu/clock-fw.mjs?v=24';
 import dateImage from '../emu/date-fw.mjs?v=1';
 import { DateRow, rowText, withText } from './date-board.js?v=2';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
@@ -103,7 +103,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // What a connected clock reports of itself (see tell()).
     toldState: w('emu_told_state', 'void', ['number']), toldTemp: w('emu_told_temp', 'void', ['number']),
     toldHse: w('emu_told_hse', 'void', Array(6).fill('number')), toldLse: w('emu_told_lse', 'void', Array(7).fill('number')),
-    toldCrystal: w('emu_told_crystal', 'void', Array(3).fill('number')), toldAdev: w('emu_told_adev', 'void', Array(3).fill('number')),
+    toldCrystal: w('emu_told_crystal', 'void', Array(3).fill('number')), toldAdev: w('emu_told_adev', 'void', Array(3).fill('number')), toldCalibration: w('emu_told_calibration', 'void', ['number']),
   };
 
   const state = { lat, lon, signal: true, vbus: true, adc: 2600, geo: 'default',
@@ -210,16 +210,17 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   let ran = 0;
   const loop = () => { E.pass(); drain(); carry(); };
   const comesBy = () => { if (++ran % 8 === 0) loop(); };
-  // What a connected clock has reported of itself: { temp, cal, light, tc, adev }, as realdev.js reads it from $PMTXTS,
+  // What a connected clock has reported of itself: { temp, cal, calibrated, light, tc, adev }, as realdev.js reads it from $PMTXTS,
   // $PMBRIT, tc_dump and adev_dump. The firmware's own steps go on from its numbers. An Allan value belongs to a pulse,
   // so all of it is told again with each one.
   let told = {};
   function tell() {
-    const { temp, tc, adev } = told, { hse: H, lse: L, die, t0, state: letter, offset, wander } = tc || {};
+    const { temp, calibrated, tc, adev } = told, { hse: H, lse: L, die, t0, state: letter, offset, wander } = tc || {};
     if (temp != null) E.toldTemp(temp);
     E.toldHse(H && H.valid ? 1 : 0, ...(H ? [H.b, H.c, H.tmin, H.tmax, H.n] : [0, 0, 0, 0, 0]));
     E.toldLse(L && L.valid ? 1 : 0, ...(L ? [L.a, L.b, L.c] : [0, 0, 0]), ...(die || [-40, 125]), t0 ?? 40);
     E.toldCrystal(offset ?? NaN, ...(wander ? [wander.level, wander.windows] : [0, 0]));
+    E.toldCalibration(calibrated ?? 0);
     E.toldState((letter || '-').charCodeAt(0));
     if (adev) adev.sigmas.forEach((s, k) => E.toldAdev(adev.sigmas.length, k, s));
   }
@@ -536,7 +537,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
         return { level, since, hadPps, uUs: Math.round(E.uUsFade()), digitsTo,
           t1: state.tol.t1, t100: state.tol.t100, signal: state.signal, fade: true };
       }
-      const { t1, t10, t100 } = state.tol, tenths = state.live ? since : E.sinceCal() >>> 0;
+      const { t1, t10, t100 } = state.tol, tenths = E.sinceCal() >>> 0;
       let level, digitsTo;
       if (!hadPps) { level = 'P0'; digitsTo = 'whole seconds'; }
       else if (since < t1) { level = 'P3'; digitsTo = 'milliseconds'; }

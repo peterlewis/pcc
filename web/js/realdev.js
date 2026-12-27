@@ -16,7 +16,7 @@ import { Clock, BridgeClock } from './serial.js?v=30';
 import { ClockSession } from './clock-session.js?v=3';
 import { fromBytes, toBytes } from './clock-settings.js?v=6';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=5';
-import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=19';
+import { parsePMTXTS, parsePMTXTC, centrePhase, foldPhase1ms, noPulses } from './ppsts.js?v=20';
 import { parsePMSTAR, parsePMADEV, parsePMBRIT } from './pmext.mjs?v=2';
 import { groundPoint } from './satpass.js?v=4';
 
@@ -228,7 +228,7 @@ export function createRealDevice(session, opts = {}) {
             P.samples.push({ t: ts - r.sincecal, temp: r.temp, ppm: r.ppm });
             if (P.samples.length > 1500) P.samples.shift();   // a day of them
         }
-        lastCal = calibrated;
+        lastCal = P.calibrated = calibrated;
 
         // The receiver can send pulses before it knows the time. The clock does not set itself by those.
         if (!r.valid) return true;

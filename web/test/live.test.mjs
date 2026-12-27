@@ -44,11 +44,51 @@ for (const step of [16, 130, 333, 500, 1000]) test(`a page that draws every ${st
     assert.ok(off.length <= seen.length * 0.1, `${off.length} of ${seen.length} frames show another second, such as ${JSON.stringify(off[0])}`);
 });
 
-test('three hours without a pulse: the panel of a connected clock still counts the tenths', async () => {
-    const emu = await nodeEmu('MODE_ISO8601_STD = enabled\n');
-    watch(emu, 100, { seconds: 20 });
-    for (let i = 0; i < 180; i++) emu.tick(60e3);
-    assert.equal(emu.precision().level, 'P1');
+// Without pulses the tenths rest on the last calibration of the clock's 32 kHz crystal, and $PMTXTS tells when that was.
+const LIMITS = 'MODE_ISO8601_STD = on\nTolerance_time_1ms = 10\nTolerance_time_10ms = 20\nTolerance_time_100ms = 100\n';
+const digits = (emu) => emu.frame().time.small.filter((d) => typeof d === 'number').length;
+/// `next(i)` draws the second `i`: how many digits are lit behind the point, and from which second on. The panel says the same.
+function goOut(emu, seconds, next) {
+    const steps = []; let differ = 0;
+    for (let i = 1; i <= seconds; i++) {
+        next(i);
+        if (steps.at(-1)?.[0] !== digits(emu)) steps.push([digits(emu), i]);
+        if (emu.precision().level !== 'P' + digits(emu)) differ++;
+    }
+    assert.ok(differ <= steps.length, `the panel says something else ${differ} times`);       // the digits follow with the next second
+    return steps;
+}
+
+test('without pulses a connected clock keeps its tenths for as long as its last calibration allows', async () => {
+    for (const [what, report, want] of [
+        ['30 seconds before', { calibrated: T0 - 30 }, [[2, 10], [1, 20], [0, 50]]],
+        ['none yet', { calibrated: 0 }, [[2, 10], [0, 20]]],
+        ['not reported', {}, [[2, 10], [0, 20]]],
+    ]) {
+        const emu = await nodeEmu(LIMITS);
+        watch(emu, 100, { seconds: 20, report });                                      // the last pulse is a second old then
+        const steps = goOut(emu, 60, () => emu.tick(1000));
+        assert.equal(steps[0][0], 3, what);
+        assert.deepEqual(steps.slice(1).map(([lit]) => lit), want.map(([lit]) => lit), what);
+        for (const [k, [, at]] of want.entries()) assert.ok(Math.abs(steps[k + 1][1] - at) <= 2, `${what}: ${want[k][0]} digits from ${steps[k + 1][1]} s on, not ${at}`);
+    }
+});
+
+test('and the app takes the time of it from the clock\'s own lines, in REVIEW too', async (t) => {
+    let now = T0; setTime(now * 1000); t.after(() => setTime(null));
+    const app = inside(await startApp({ files: { 'config.txt': LIMITS } }));
+    await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock', 'the clock connects');
+    const go = (opts) => { setTime(++now * 1000); run(app, 1, { from: now, seq: now - T0, ...opts }); };
+    for (let i = 0; i < 40; i++) go({ sincecal: 10 + i });                              // calibrated ten seconds before the first
+    const S = app.session.S;
+    assert.equal(S.pps.calibrated, T0 + 1 - 10);
+    const steps = goOut(app.emu, 70, () => go({ fix: false }));
+    assert.deepEqual(steps.map(([lit]) => lit), [3, 2, 1, 0]);
+    assert.ok(Math.abs(steps[3][1] - 51) <= 2, `after ${steps[3][1]} s`);
+    const emu = await nodeEmu(''), end = T0 + 500, lines = [4, 3, 2, 1].flatMap((ago) => second(end - ago).map((text) => ({ t: (end - ago) * 1000 + 60, dir: 'rx', text })));
+    assert.ok(app.seedReviewEmu(emu, { nmeaLog: lines, pps: { ...S.pps, calibrated: end - 40 } }, end * 1000));
+    for (let i = 0; i < 30; i++) emu.tick(1000);
+    assert.equal(digits(emu), 1);
 });
 
 // What a clock says of itself: its temperature with each pulse, the rest when it is asked (tc_dump, adev_dump).

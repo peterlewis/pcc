@@ -8,7 +8,7 @@ import * as DS from './datasources.js?v=90';
 import { TelemetryLog } from './telemetrylog.js?v=10';
 import { kept } from './store.js?v=1';
 import { prepReview, drawReview, tAtX } from './review.js?v=5';
-import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=18';
+import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=19';
 import { groundPoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=15';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes, withModelOf } from './clock-settings.js?v=6';
@@ -154,7 +154,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=96'), import('./clockface-svg.js?v=120'), import('./sim.js?v=114'), import('./charts.js?v=117'), import('./realdev.js?v=138'), import('./emu-driver.js?v=62'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=96'), import('./clockface-svg.js?v=120'), import('./sim.js?v=115'), import('./charts.js?v=117'), import('./realdev.js?v=139'), import('./emu-driver.js?v=63'), import('./ppsts.js?v=20'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) kept.remove(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -580,7 +580,7 @@ class Component extends DcLite {
   }
   /// What the clock of session `S` has reported of itself, as far as it still holds at `now` (ms), for the emulator that
   /// draws its picture. Without pulses it sends no temperature.
-  selfReport(S, now) { return { temp: S.pps.lastEdge && now / 1000 - S.pps.lastEdge < 10 ? S.pps.temp : null, cal: S.pps.calerr, light: lightOf(S, now), tc: S.tc, adev: S.stab && S.stab.adev }; }
+  selfReport(S, now) { return { temp: S.pps.lastEdge && now / 1000 - S.pps.lastEdge < 10 ? S.pps.temp : null, cal: S.pps.calerr, calibrated: S.pps.calibrated, light: lightOf(S, now), tc: S.tc, adev: S.stab && S.stab.adev }; }
   driveEmu() {
     if (this._reviewing) {   // REVIEW: the face shows the firmware at the playhead, else its wall-clock time
       // The live emulator keeps time behind REVIEW (no lines reach it: realdev holds them), so exit finds

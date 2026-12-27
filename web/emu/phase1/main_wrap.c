@@ -229,6 +229,8 @@ void emu_told_temp(int t){ (void)t; }
 void emu_told_hse(int valid, double b, double c, int lo, int hi, double n){ (void)valid; (void)b; (void)c; (void)lo; (void)hi; (void)n; }
 void emu_told_lse(int valid, double a, double b, double c, int lo, int hi, int t0){ (void)valid; (void)a; (void)b; (void)c; (void)lo; (void)hi; (void)t0; }
 #endif
+/* When that clock last calibrated its 32 kHz crystal, in its own seconds. 0: never, or it has not said. */
+void emu_told_calibration(unsigned at){ emu_move_calibration(at); }
 /* The processor crystal's offset in ppm (NAN: not measured), and how much it wanders, in 1e-12 per root-second. */
 void emu_told_crystal(double ppm, double wander, int windows){
 #if EMU_HAS_FREQ_HOLD
