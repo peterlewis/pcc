@@ -44,6 +44,13 @@ for (const step of [16, 130, 333, 500, 1000]) test(`a page that draws every ${st
     assert.ok(off.length <= seen.length * 0.1, `${off.length} of ${seen.length} frames show another second, such as ${JSON.stringify(off[0])}`);
 });
 
+test('three hours without a pulse: the panel of a connected clock still counts the tenths', async () => {
+    const emu = await nodeEmu('MODE_ISO8601_STD = enabled\n');
+    watch(emu, 100, { seconds: 20 });
+    for (let i = 0; i < 180; i++) emu.tick(60e3);
+    assert.equal(emu.precision().level, 'P1');
+});
+
 // What a clock says of itself: its temperature with each pulse, the rest when it is asked (tc_dump, adev_dump).
 const REPORT = {
     temp: 27,

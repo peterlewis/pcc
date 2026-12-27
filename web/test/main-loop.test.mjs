@@ -107,12 +107,48 @@ test('and without GPS the last one stays, until there are 63 seconds in a row ag
     run(100e3); assert.equal(row(), 'rtc ' + measured(emu).at(-1));
 });
 
-// The firmware's TEMP COMP can learn from it. The simulated clock does not.
-test('TEMP COMP does not take the measurement up', async (t) => {
-    const { emu, run } = await sim(t, 'MODE_TEMPCOMP = on\npage_ms = 1300\ntc_learn = on\n'), rows = new Set();
-    run(400e3, () => rows.add(emu.frame().dateRow));
-    const own = [...rows].filter((r) => r.startsWith('rtC'));
-    assert.ok(own.length && own.every((r) => /^rtC +(----|0\.00)$/.test(r)), own.join());
+test('TEMP COMP learns how far the simulated crystal is off', async (t) => {
+    const { emu, run } = await sim(t, 'MODE_TEMPCOMP = on\npage_ms = 1300\ntc_learn = on\n'), rows = [];
+    measured(emu);
+    run(1500e3, () => { const { dateRow } = emu.frame(); if (dateRow.startsWith('rtC') && rows.at(-1) !== dateRow) rows.push(dateRow); });
+    assert.match(rows[0], /^rtC +----$/, 'nothing before it has measured');
+    // A cycle more or less in 63 seconds is half a ppm, and the row says the mean of what was measured.
+    const ppm = measured(emu).filter(Boolean).map((n) => n * 1e6 / (32768 * 63)), learned = rows.slice(1).map((r) => +r.slice(3));
+    assert.ok(learned.length, 'it has learned something: ' + rows);
+    assert.ok(learned.every((v) => v >= Math.min(...ppm) - 0.01 && v <= Math.max(...ppm) + 0.01), `${learned}, and it measured ${Math.min(...ppm)} to ${Math.max(...ppm)}`);
+});
+
+/// Without GPS from now on: after how many seconds there are fewer digits behind the point, and does the panel say the same?
+function goOut(emu, run, seconds) {
+    const steps = []; let differ = 0;
+    emu.setSignal(false);
+    for (let i = 0; i < seconds * 10; i++) {
+        run(100);
+        const lit = emu.frame().time.small.filter((d) => typeof d === 'number').length;
+        if (steps.at(-1)?.[0] !== lit) steps.push([lit, Math.round(i / 10)]);
+        if (emu.precision().level !== 'P' + lit) differ++;
+    }
+    assert.ok(differ <= 10 * steps.length, `the panel says something else ${differ} times`);      // the digits follow with the next second
+    return steps;
+}
+const LIMITS = 'MODE_ISO8601_STD = on\nTolerance_time_1ms = 10\nTolerance_time_10ms = 20\nTolerance_time_100ms = 100\n';
+
+test('without GPS the tenths stay for as long as the last measurement of the crystal allows', async (t) => {
+    const { emu, run } = await sim(t, LIMITS), ago = () => +emu.usb().filter(([, line]) => line.startsWith('$PMTXTS')).at(-1)[1].split(',')[7];
+    run(150e3); while (ago() !== 40) run(1000);
+    const [all, two, one, none] = goOut(emu, run, 90), near = ([lit, at], n, s) => assert.ok(lit === n && Math.abs(at - s) <= 2, `${lit} digits after ${at} s, not ${n} after ${s}`);
+    assert.equal(all[0], 3); near(two, 2, 10); near(one, 1, 20); near(none, 0, 60);
+});
+
+test('in the time-lapse the digits go one by one, whenever the last measurement was', async (t) => {
+    const { emu, run } = await sim(t, LIMITS), ago = () => +emu.usb().filter(([, line]) => line.startsWith('$PMTXTS')).at(-1)[1].split(',')[7];
+    emu.setTimelapse(true); run(150e3); while (ago() !== 40) run(1000);
+    assert.deepEqual(goOut(emu, run, 24).map(([lit]) => lit), [3, 2, 1, 0]);
+});
+
+test('and a clock that has not measured it yet has no tenths when the hundredths are gone', async (t) => {
+    const { emu, run } = await sim(t, LIMITS);
+    assert.deepEqual(goOut(emu, run, 40).map(([lit]) => lit), [3, 2, 0]);
 });
 
 test('the simulated chip has its temperature from the start, and without GPS too', async (t) => {

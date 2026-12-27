@@ -195,23 +195,22 @@ void emu_told_temp(int t){
   die_temp_c = (int16_t)t;
   for (emu_die_raw = 1; emu_die_raw < 4095 && __HAL_ADC_CALC_TEMPERATURE(3300, emu_die_raw, ADC_RESOLUTION_12B) < t; ) emu_die_raw++;
 }
-/* The pulses of a connected clock come here with the time of their message, so they teach nothing about its crystals.
- * TEMP COMP of the simulated clock does not learn from the 32 kHz crystal that emu_set_lptim feeds: the app moves the
- * stamp of the last measurement at every pulse (emu_calibrated), and each move would count as a new one. */
-static _Bool emu_lse_fed = 0, emu_lse_measured = 0;
+/* The pulses of a connected clock come here with the time of their message, so they teach nothing about its crystals. */
 static void emu_housekeeping(void){
-  if (!told_state) {
-    int error = debug_rtc_val;
-    if (emu_lse_fed && error) emu_lse_measured = 1;
-    if (emu_lse_measured) debug_rtc_val = 1 << 20;      /* tc_lse_learn() leaves out what is that far off */
-    tc_housekeeping();
-    debug_rtc_val = error;
-    return;
-  }
+  if (!told_state) { tc_housekeeping(); return; }
   _Bool learn = tc_learn; tc_learn = 0;
   tc_housekeeping();
   tc_learn = learn;
   if (!tc_steer_on) tc_disp_state = told_state;
+}
+/* Another time for the last measurement of the 32 kHz crystal, though nothing was measured. TEMP COMP takes a sample
+ * whenever that time moves. So it gets what the firmware has measured itself first, and then sees the new time with an
+ * error that is too large for a sample. */
+static void emu_move_calibration(uint32_t to){
+  int error = debug_rtc_val;
+  if (tc_learn) tc_lse_learn();
+  rtc_last_calibration = to;
+  debug_rtc_val = 1 << 20; tc_lse_learn(); debug_rtc_val = error;
 }
 /* Its two models, in ppm about t0. It does not report how far its processor's model is off: that counts as nothing here. */
 void emu_told_hse(int valid, double b, double c, int lo, int hi, double n){
@@ -224,6 +223,7 @@ void emu_told_lse(int valid, double a, double b, double c, int lo, int hi, int t
   tc_lse_tmin = (int16_t)lo; tc_lse_tmax = (int16_t)hi; tc_t0 = (int16_t)t0; tc_lse_valid = valid != 0;
 }
 #else
+static void emu_move_calibration(uint32_t to){ rtc_last_calibration = to; }
 void emu_told_state(int c){ told_state = (char)c; }
 void emu_told_temp(int t){ (void)t; }
 void emu_told_hse(int valid, double b, double c, int lo, int hi, double n){ (void)valid; (void)b; (void)c; (void)lo; (void)hi; (void)n; }
@@ -731,7 +731,7 @@ static void emu_pwr_restore(void){
 }
 void emu_boot_cold(unsigned int t){
   huart2.Instance = USART2;   /* see emu_boot: keep sendLatch()'s huart2.Instance->TDR off NULL */
-  currentTime = (time_t)t; last_pps_time = 0; rtc_last_calibration = 0;
+  currentTime = (time_t)t; last_pps_time = 0; emu_move_calibration(0);
   had_pps = 0; data_valid = 0; rtc_good = 0; new_position = 1;
   decisec = centisec = millisec = 0;    /* its first second begins now */
   displayMode = MODE_ISO8601_STD; countMode = COUNT_NORMAL;
@@ -747,7 +747,7 @@ void emu_boot_cold(unsigned int t){
    * itself, 32 bits of the time. At a time whose lower 32 bits are 0 it begins one, and has its value of a power-on. */
   _Static_assert(sizeof(time_t) == 8, "the time has more than 32 bits");
   currentTime = (time_t)1 << 32; calibrateRTC(); currentTime = (time_t)t;
-  debug_rtc_val = 0; LPTIM1_high = 0; LPTIM1->CNT = 0; emu_lse_fed = 0;
+  debug_rtc_val = 0; LPTIM1_high = 0; LPTIM1->CNT = 0;
   delayedLoadRules = 0;   /* likewise a ZONE_OVERRIDE that emu_poll held back: power-on drops it */
   for (int i=0;i<SV_COUNT;i++) satview[i] = 255;   /* nothing in view yet */
   satview_stale = 0;
@@ -816,7 +816,7 @@ void emu_tc_refit(void){}
  * state the firmware reaches after `secs` real seconds with no PPS. */
 void emu_force_holdover(unsigned secs){
   last_pps_time = (uint32_t)currentTime - secs;
-  rtc_last_calibration = (uint32_t)currentTime - secs;
+  emu_move_calibration((uint32_t)currentTime - secs);
   had_pps = 1;
   setPrecision();
 #if EMU_HAS_TEMPCOMP
@@ -826,15 +826,16 @@ void emu_force_holdover(unsigned secs){
 /* The clock measures its 32 kHz crystal for 63 seconds out of 64 while the pulses come: calibrateRTC(), in the handler of
  * the pulse, reads LPTIM1. This is what that counter has at the next pulse, by the crystal of the simulated clock
  * (js/crystals.js). Without it the counter is empty, and the firmware throws the measurement away. */
-void emu_set_lptim(unsigned count){ LPTIM1_high = count >> 16; LPTIM1->CNT = count & 0xFFFF; emu_lse_fed = 1; }
-/* The app says when the last measurement ended. It is what the tenths rest on after the hundredths have gone. */
-void emu_calibrated(unsigned ago){ rtc_last_calibration = (uint32_t)currentTime - ago; }
+void emu_set_lptim(unsigned count){ LPTIM1_high = count >> 16; LPTIM1->CNT = count & 0xFFFF; }
+/* The seconds since the last measurement. The tenths rest on it after the hundredths have gone. */
+unsigned emu_since_cal(void){ return (uint32_t)currentTime - rtc_last_calibration; }
+void emu_calibrated(unsigned ago){ emu_move_calibration((uint32_t)currentTime - ago); }
 /* Two-axis holdover: age the PPS and the RTC calibration INDEPENDENTLY. The precision ladder is
  * asymmetric — P3/P2 gate on last_pps_time, but P1 gates on rtc_last_calibration — so this is
  * needed to exercise the P1 branch's distinct dependence (a swapped/broken RTC comparison). */
 void emu_force_holdover2(unsigned pps_secs, unsigned cal_secs){
   last_pps_time = (uint32_t)currentTime - pps_secs;
-  rtc_last_calibration = (uint32_t)currentTime - cal_secs;
+  emu_move_calibration((uint32_t)currentTime - cal_secs);
   had_pps = 1;
   setPrecision();
 #if EMU_HAS_TEMPCOMP

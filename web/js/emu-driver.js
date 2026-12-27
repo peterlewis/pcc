@@ -6,7 +6,7 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=22';
+import factory from '../emu/clock-fw.mjs?v=23';
 import dateImage from '../emu/date-fw.mjs?v=1';
 import { DateRow, rowText, withText } from './date-board.js?v=2';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
@@ -89,7 +89,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     colonPreview: w('emu_colon_preview','number'),   // §3.5 preview (0xFF = none)
     brightnessOvr: w('emu_brightness','number'), setBrightnessOvr: w('emu_set_brightness','void',['number']),  // config.brightness_override (<0 = AUTO)
     colonScale: w('emu_colon_scale','number',['number']),   // the 2-anchor colon curve at any rail
-    hadPps: w('emu_had_pps','number'), sincePps: w('emu_since_pps','number'), subms: w('emu_subms','number'),
+    hadPps: w('emu_had_pps','number'), sincePps: w('emu_since_pps','number'), sinceCal: w('emu_since_cal','number'), subms: w('emu_subms','number'),
     satcount: w('emu_satcount','number'),
     colonMode: w('emu_colon_mode','number'),
     colonStep: w('emu_colon_step','number'),
@@ -326,9 +326,12 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // A pulse of the receiver, with the firmware's report of it.
   function pulse() {
     const flags = E.flags();
-    E.setSystick(left(gps.t)); E.setDwt(cycles(gps.t)); E.setLptim(counted(gps.t)); E.pps(); E.calibrated(0); drain();
+    E.setSystick(left(gps.t)); E.setDwt(cycles(gps.t)); E.setLptim(counted(gps.t)); E.pps(); drill(); drain();
     send(pulses.report(gps.t, flags));
   }
+  // The tenths rest on the last measurement of the 32 kHz crystal, which was up to a minute before the last pulse. That is
+  // nothing beside a day, but more than all of the time-lapse: there it counts as made with the last pulse.
+  function drill() { if (state.lapse && !state.live && E.hadPps()) E.calibrated(E.sincePps()); }
   function send(line) { if (line) sent.push([gps.t, line.trim()]); }
   const warm = (t) => E.toldTemp(Math.round(temperature(t)));        // the simulated chip
   await initTzEngine();   // register /TZRULES.BIN before the first applyTz (best-effort)
@@ -533,19 +536,19 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
         return { level, since, hadPps, uUs: Math.round(E.uUsFade()), digitsTo,
           t1: state.tol.t1, t100: state.tol.t100, signal: state.signal, fade: true };
       }
-      const { t1, t10, t100 } = state.tol;
+      const { t1, t10, t100 } = state.tol, tenths = state.live ? since : E.sinceCal() >>> 0;
       let level, digitsTo;
       if (!hadPps) { level = 'P0'; digitsTo = 'whole seconds'; }
       else if (since < t1) { level = 'P3'; digitsTo = 'milliseconds'; }
       else if (since < t10) { level = 'P2'; digitsTo = 'centiseconds'; }
-      else if (since < t100) { level = 'P1'; digitsTo = 'deciseconds'; }
+      else if (tenths < t100) { level = 'P1'; digitsTo = 'deciseconds'; }
       else { level = 'P0'; digitsTo = 'whole seconds'; }
       const uUs = hadPps && Number.isFinite(t1) ? Math.round(1000 * since / t1) : null;  // µs; = 1 ms at the P3->P2 boundary
       return { level, since, hadPps, uUs, digitsTo, t1, t100, signal: state.signal };
     },
     // Compress the ladder thresholds so holdover degradation is watchable in seconds (a labelled
     // time-lapse — the same firmware path, just faster to reveal the honesty). Off restores real.
-    setTimelapse(on) { state.lapse = !!on; follow(); setLimits(); },
+    setTimelapse(on) { state.lapse = !!on; follow(); setLimits(); drill(); },
     timelapseOn() { return state.lapse; },
     // --- SIGNIFICANCE FADE (significance_fade): the firmware computes a live time-interval-error bound
     // from the disciplining residual + temperature model, and fades each sub-second digit out as it
