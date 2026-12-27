@@ -4,6 +4,9 @@
 # Result: the FW_FEATURES array.
 FW_FEATURES=()
 
+# The checksum that FW CRC shows: the last word of the image that is flashed, the build of this source.
+FW_FEATURES+=(-DEMU_APP_CRC="$(node -e 'console.log("0x" + require("fs").readFileSync(process.argv[1]).subarray(-4).reverse().toString("hex"))' "$FW/../qspi/output/fwt.bin")")
+
 # Does this firmware have a feature? main.c is split into sections under Core/Src/main_parts/ (still
 # one translation unit, included by main.c), so a probe looks in all of them. A branch from before
 # the split has only main.c, and the unmatched glob is then just a file grep cannot open (-s).

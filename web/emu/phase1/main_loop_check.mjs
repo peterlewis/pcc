@@ -7,7 +7,7 @@
 //   5. The picture of a connected clock keeps the models which that clock has reported.
 // Run: node main_loop_check.mjs   (from phase1/, after build.sh)
 import factory from '../clock-fw.mjs';
-import { Pulses, cycles, left, temperature } from '../../js/crystals.js';
+import { Pulses, counted, cycles, left, temperature } from '../../js/crystals.js';
 
 const results = [];
 const check = (n, pass) => results.push({ n, pass: !!pass });
@@ -46,7 +46,7 @@ async function clock(...lines) {
 
 // The simulated clock: its receiver gives a pulse each second, in place of the last millisecond's tick.
 function pulse(c, t) {
-  c.temp(Math.round(temperature(t))); c.w('emu_set_dwt', 'void', ['number'])(cycles(t)); c.w('emu_set_systick', 'void', ['number'])(left(t)); c.w('emu_pps')(); c.step();
+  c.temp(Math.round(temperature(t))); c.w('emu_set_dwt', 'void', ['number'])(cycles(t)); c.w('emu_set_systick', 'void', ['number'])(left(t)); c.w('emu_set_lptim', 'void', ['number'])(counted(t)); c.w('emu_pps')(); c.step();
 }
 const fix = (c, t) => { const d = new Date(t * 1000).toISOString(); c.w('emu_feed_nmea', 'void', ['string'])(`$GNRMC,${d.slice(11, 19).replaceAll(':', '')}.00,A,5128.67400,N,00000.09000,W,0.010,,${d.slice(8, 10)}${d.slice(5, 7)}${d.slice(2, 4)},,,A,V*00\r\n`); };
 
@@ -54,7 +54,7 @@ const fix = (c, t) => { const d = new Date(t * 1000).toISOString(); c.w('emu_fee
 {
   const c = await clock('pps = on', 'tc_learn = on'), report = new Pulses(), flags = c.w('emu_flags', 'number'); c.w('emu_usb_host', 'void', ['number'])(1);
   let same = 0, first = '', n = 0;
-  const own = (line) => (line || '').trim().replace(/^(\$PMTXTS),\d+,(.*?),-?\d+,\d+,(-?\d+,\d+)\*..$/, '$1,$2,$3');      // without the number of the pulse, and the calibration of the 32 kHz crystal, which the app keeps
+  const own = (line) => (line || '').trim().replace(/^(\$PMTXTS),\d+,(.*)\*..$/, '$1,$2');      // without the number of the pulse
   c.ms(999);
   for (let t = AT + 1; t <= AT + 9000; t++) {
     const f = flags(); c.taken(); pulse(c, t);

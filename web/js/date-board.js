@@ -14,6 +14,8 @@ const SETTLED = 7000;                                           // us after the 
 const LIT = 5.5e-3;                                             // s: the slowest scan, and the deepest balance, come back to a digit after 5 ms
 
 const rowAt = (bytes) => bytes.findIndex((b) => b === LOAD || b === CRC);
+// The board takes a moment to write its checksum. A row that stops that one can come too early, and is lost: is line[i] so?
+const early = (line, i) => line[i - 1]?.kind === CUT && line[i - 2]?.bytes[0] === CRC;
 
 /// The text of a row on the line. It ends with a line feed (show it at the latch) or with 0x92 (show it now). The board
 /// has ten digits and one place for a point, that of the last one. null: these bytes are no row.
@@ -35,6 +37,7 @@ export const withText = (bytes, text) => Uint8Array.from([LOAD, ...Array.from(te
 /// an open one. A face takes the lamps of the one that is in its pose.
 export class DateRow {
     constructor(image) {
+        this.sum = 'd ' + Array.from(image.slice(-4), (b) => b.toString(16).padStart(2, '0')).join('');      // the row that the board writes itself: its checksum
         this.boards = [true, false].map((folded) => { const b = new DateBoard(image); b.turn(folded); return b; });
         this.start();
     }
@@ -48,7 +51,10 @@ export class DateRow {
     put(sent) {
         this.line.push(sent);
         if (sent.kind === LATCH) this.text = this.next;
-        else if (sent.kind !== CUT && rowAt(sent.bytes) >= 0) { this.next = rowText(sent.bytes); if (sent.bytes.at(-1) === SHOW) this.text = this.next; }
+        else if (sent.kind !== CUT && rowAt(sent.bytes) >= 0) {
+            this.next = sent.bytes[rowAt(sent.bytes)] === CRC ? this.sum : rowText(sent.bytes);
+            if (sent.bytes.at(-1) === SHOW) this.text = this.next;
+        }
         if (this.line.length > 256) this.trim();
     }
     /// What is lit: [folded, open], each { byte, dp } as dateCells() has them. `text` is the row in words.
@@ -79,21 +85,22 @@ export class DateRow {
     // all day. Keeps what they have after it: `row` is lit, `next` waits for the latch or is the same.
     news() {
         let news = false, { has } = this;
-        for (const { kind, bytes } of this.line) {
+        for (const [i, { kind, bytes }] of this.line.entries()) {
             const at = kind === CUT || kind === LATCH ? -1 : rowAt(bytes);
             if (kind === CUT) { news = true; has = {}; }                       // it may have come in half
             else if (kind === LATCH) { news ||= has.row !== has.next; has.row = has.next; }
             else if (at >= 0) {
                 const row = bytes.subarray(at, -1).join();
                 news ||= has.row !== row || has.next !== row;
-                has.next = row; if (bytes.at(-1) === SHOW) has.row = row;
+                has.next = early(this.line, i) ? null : row; if (bytes.at(-1) === SHOW) has.row = has.next;
             } else { const value = bytes.join(); news ||= has[bytes[0]] !== value; has[bytes[0]] = value; }
         }
         this.has = has;
         return news;
     }
     // A minute of rows can wait here. The boards need the last one that was shown with all that came after it, and from
-    // before it the last rate and the last balance table. A send that was stopped does not count.
+    // before it the last rate and the last balance table. A send that was stopped does not count, but one that this row has
+    // stopped comes with it: its last byte still went out, and this row began that much later.
     trim() {
         const { line } = this; let i = line.length, latched = false, stopped = false, from = 0; const before = new Map();
         while (i-- > 0) {
@@ -102,7 +109,14 @@ export class DateRow {
             else if (kind === CUT) stopped = true;
             else {
                 const row = rowAt(bytes) >= 0;
-                if (!from && row) { if (!stopped && (latched || bytes.at(-1) === SHOW)) { if (!i) return; from = i; } latched = false; }
+                if (!from && row) {
+                    if (!stopped && (latched || bytes.at(-1) === SHOW)) {
+                        while (line[i - 1]?.kind === CUT) i -= 2;
+                        if (i <= 0) return;
+                        from = i;
+                    }
+                    latched = false;
+                }
                 else if (from && !row && !stopped && !before.has(bytes[0])) before.set(bytes[0], bytes);
                 if (kind === 1) stopped = false;
             }

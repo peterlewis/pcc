@@ -34,12 +34,14 @@ function rtcError(t) {
     return Math.round(ppm * 32768 * CALIBRATION / 1e6 + 0.3 * normal(random(t + 1e6)));
 }
 
+/// The firmware's count of that crystal at the pulse of the second `t`, if it began 63 seconds before: it starts three
+/// cycles late.
+export const counted = (t) => 32768 * CALIBRATION - 3 + rtcError(t);
+
 /// The firmware's reports, from the time when the clock was switched on: one call for each pulse.
 export class Pulses {
     count = 0;
     #error = 0; #measured = 0; #begun = -Infinity;
-    /// The last calibration, in cycles.
-    get error() { return this.#error; }
 
     /// The report of the pulse in the second `t`. `flags`: 1 the time is known, 2 there was a pulse before, 4 good RTC.
     report(t, flags) {

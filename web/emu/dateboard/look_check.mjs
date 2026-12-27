@@ -32,7 +32,12 @@ for (let run = 0; run < 24; run++) {
       const again = random(2) === 0 && last.length, text = again ? last : Array.from({ length: 10 }, () => 32 + random(95)); if (!again && random(3) === 0) text.splice(1 + random(10), 0, 46);
       last = text;
       waits = random(2) === 0; rows++; table = false;
-      put(DMA, [0x90, ...text, waits ? 0x0a : 0x92]); free = us + (text.length + 2) * BYTE;
+      // Now and then its checksum. Behind that command come ten bytes that are left of older rows, the end of a shorter one
+      // too. The clock never sends the command alone: at a high rate a byte right behind it would get lost. So a point among
+      // the first of them lights or not by the microsecond, on the board itself: here there is none.
+      const left = Array.from({ length: 10 }, () => 32 + random(95)).map((c, k) => (k < 4 && c === 0x2e ? 0x2d : c)); if (random(2)) left[random(10)] = 0x0a;
+      const row = random(8) ? [0x90, ...text] : [0x9d, ...left];
+      put(DMA, [...row, waits ? 0x0a : 0x92]); free = us + (row.length + 1) * BYTE;
     } else if (what === 6) { quiet(); const f = rate = random(2) ? rate : [1000, 4000, 8000, 20000, 64000, 100000][random(6)]; put(SEND, [0x91, f >> 14 & 127, f >> 7 & 127, f & 127]); free = us + 4 * BYTE; to(free); }
     else if (what === 7) { quiet(); if (random(2)) balance = [16, ...Array.from({ length: 8 }, () => 1 + random(16))]; put(DMA, [0x94, ...balance]); free = us + 10 * BYTE; table = true; }
     else if (what === 8) { quiet(); put(DMA, [0x20, 0x90, 0x92]); free = us + 3 * BYTE; }                                             // the display goes off

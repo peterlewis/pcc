@@ -82,6 +82,39 @@ test('with tc_learn the simulated clock takes a sample with each pulse', async (
     assert.ok(samples.every((n, i) => !i || n > samples[i - 1]));
 });
 
+/// What the clock says of its 32 kHz crystal over USB, second by second: the cycles that it was off in the last measurement.
+const measured = (emu) => emu.usb().filter(([, line]) => line.startsWith('$PMTXTS')).map(([, line]) => +line.split(',')[6]);
+
+test('the RTC row is the firmware\'s own measurement of the simulated crystal', async (t) => {
+    const config = 'MODE_DEBUG_RTC = on\n', { emu, run } = await sim(t, config), wrong = [], seen = new Set();
+    const watch = (seconds) => { for (let i = 0; i < seconds; i++) { run(1000); const says = measured(emu).at(-1), { dateRow } = emu.frame(); if (says === undefined) continue; seen.add(says); if (dateRow !== 'rtc ' + says) wrong.push(`${dateRow}, not ${says}`); } };
+    measured(emu); watch(400);
+    assert.deepEqual(wrong, []);
+    assert.ok(seen.has(0) && [...seen].some((n) => n > 25 && n < 50), 'nothing in the first minute, then about 18.5 ppm: ' + [...seen]);
+    // A new start forgets it, and the measurement that was under way too.
+    run(30e3); emu.applyConfig(config); seen.clear(); run(9000);
+    assert.equal(emu.frame().dateRow, 'rtc 0');
+    measured(emu); watch(200);
+    assert.deepEqual(wrong, [], 'after a new start');
+    assert.ok(seen.has(0) && seen.size > 1);
+});
+
+test('and without GPS the last one stays, until there are 63 seconds in a row again', async (t) => {
+    const { emu, run } = await sim(t, 'MODE_DEBUG_RTC = on\n'), row = () => emu.frame().dateRow;
+    run(80e3); const first = row(); assert.match(first, /^rtc [34]\d$/);
+    emu.setSignal(false); run(300e3); assert.equal(row(), first);
+    emu.setSignal(true); measured(emu); run(40e3); assert.equal(row(), first);
+    run(100e3); assert.equal(row(), 'rtc ' + measured(emu).at(-1));
+});
+
+// The firmware's TEMP COMP can learn from it. The simulated clock does not.
+test('TEMP COMP does not take the measurement up', async (t) => {
+    const { emu, run } = await sim(t, 'MODE_TEMPCOMP = on\npage_ms = 1300\ntc_learn = on\n'), rows = new Set();
+    run(400e3, () => rows.add(emu.frame().dateRow));
+    const own = [...rows].filter((r) => r.startsWith('rtC'));
+    assert.ok(own.length && own.every((r) => /^rtC +(----|0\.00)$/.test(r)), own.join());
+});
+
 test('the simulated chip has its temperature from the start, and without GPS too', async (t) => {
     const config = 'MODE_TEMPCOMP = on\npage_ms = 1300\n', { emu, run } = await sim(t, config);
     const shown = () => {

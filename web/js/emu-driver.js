@@ -6,11 +6,11 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=21';
+import factory from '../emu/clock-fw.mjs?v=22';
 import dateImage from '../emu/date-fw.mjs?v=1';
-import { DateRow, rowText, withText } from './date-board.js?v=1';
+import { DateRow, rowText, withText } from './date-board.js?v=2';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
-import { Pulses, cycles, left, temperature } from './crystals.js?v=3';
+import { Pulses, counted, cycles, left, temperature } from './crystals.js?v=4';
 import { createSatTracker } from './sat-tracker.js?v=5';
 import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=6';
 import { ownZone } from './zones.js?v=1';
@@ -93,7 +93,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     satcount: w('emu_satcount','number'),
     colonMode: w('emu_colon_mode','number'),
     colonStep: w('emu_colon_step','number'),
-    colonLevel: w('emu_colon_level','number',['number']), calibrated: w('emu_calibrated','void',['number']),
+    colonLevel: w('emu_colon_level','number',['number']), calibrated: w('emu_calibrated','void',['number']), setLptim: w('emu_set_lptim','void',['number']),
     bufb: w('emu_bufb','number',['number']),
     bufcLo: w('emu_bufc_low','number',['number']),
     bufcHi: w('emu_bufc_high','number',['number']),
@@ -223,16 +223,17 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     E.toldState((letter || '-').charCodeAt(0));
     if (adev) adev.sigmas.forEach((s, k) => E.toldAdev(adev.sigmas.length, k, s));
   }
-  // The rows about the clock itself. The firmware makes most of them from the report, and the two debug rows are the report
-  // as it is. What the clock has not said is a dash: always the time to its first fix, and the checksums of its firmware.
+  // The rows about a connected clock itself. The firmware makes most of them from the report, and the two debug rows are the
+  // report as it is. What the clock has not said is a dash: always the time to its first fix, and the checksums of its
+  // firmware. The simulated clock has its own.
   const OWN = new Map(['TTFF', 'TEMPCOMP', 'DEBUG_RTC', 'DEBUG_BRIGHTNESS', 'FIRMWARE_CRC_T', 'FIRMWARE_CRC_D'].map((m) => [E.modeId('MODE_' + m), m]));
   function ownRow(row) {
+    if (!state.live) return row;
     const menu = E.menuText().trimEnd();
     if (menu && row.trimEnd() === menu) return row;
     const which = OWN.get(E.mode()), four = (v) => String(v).padStart(4, '0');
     if (which === 'FIRMWARE_CRC_T' || which === 'FIRMWARE_CRC_D') return which.at(-1).toLowerCase() + ' ----';
-    if (which === 'DEBUG_RTC') return `rtc ${(state.live ? told.cal : pulses.error) ?? '----'}`;
-    if (!state.live) return row;
+    if (which === 'DEBUG_RTC') return `rtc ${told.cal ?? '----'}`;
     if (which === 'DEBUG_BRIGHTNESS') return told.light ? `${four(told.light.adc)} ${four(told.light.dac)}` : '---- ----';
     if (which === 'TTFF') return 'ttff ----';
     if (which === 'TEMPCOMP' && (/^tC/.test(row) ? told.temp == null : /^n/.test(row) && !(told.tc && told.tc.hse))) return row.match(/^\w+/)[0] + ' ----';
@@ -325,7 +326,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // A pulse of the receiver, with the firmware's report of it.
   function pulse() {
     const flags = E.flags();
-    E.setSystick(left(gps.t)); E.setDwt(cycles(gps.t)); E.pps(); E.calibrated(0); drain();
+    E.setSystick(left(gps.t)); E.setDwt(cycles(gps.t)); E.setLptim(counted(gps.t)); E.pps(); E.calibrated(0); drain();
     send(pulses.report(gps.t, flags));
   }
   function send(line) { if (line) sent.push([gps.t, line.trim()]); }

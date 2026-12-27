@@ -2,6 +2,7 @@
 // bytes that the time board's firmware sends, and the app draws what its pins light.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { nodeEmu } from './fakes.mjs';
 import { CLOCKFACE_CORE } from '../js/clockface.js';
 import { DateRow } from '../js/date-board.js';
@@ -39,6 +40,14 @@ test('every row of the clock is lit by its date board, folded and open', async (
     }
     assert.ok(modes.size > MODES.length - 1 && seen.size > 35, `${modes.size} modes, ${seen.size} rows`);
     assert.ok(seen.has('2026-12-26') && seen.has('a1b2.c3'), 'the board has one place for a point');
+});
+
+test('the checksums of the simulated clock are those of the two images that are flashed', async (t) => {
+    const last = (name) => readFileSync(new URL(`../emu/firmware/qspi/output/${name}.bin`, import.meta.url)).subarray(-4).toString('hex');
+    const { emu, go } = await clock(t, 'MODE_FIRMWARE_CRC = on\nMODE_WEEKDAY = on\n'), seen = [];
+    go(9000);
+    for (let i = 0; i < 6; i++) { go(1100); seen.push(same(emu, 'row ' + i)); emu.button1(); }
+    assert.deepEqual([...new Set(seen)].sort(), ['Saturday', 'd ' + last('fwd'), 't ' + last('fwt')]);
 });
 
 test('and at each rate of the scan, with the brightness balance too', async (t) => {
@@ -101,6 +110,19 @@ test('the board does not run for a row, a table or a rate that it has already', 
     assert.deepEqual([line(sent('1', 0x0a)), line(sent('2026-12-27', 0x92))], [true, true]);
     // What was stopped may have come in half.
     line([], 3); assert.equal(line(sent('2026-12-27', 0x92)), true);
+});
+
+test('a row that the board loses while it writes its checksum is shown when it comes again', () => {
+    const date = new DateRow(image), bytes = (...b) => Uint8Array.from(b), text = (s) => [0x90, ...Buffer.from(s), 0x92];
+    const lit = () => date.look()[0].byte.join(), want = dateCells('2026-12-27', false).byte.join();
+    date.put({ kind: 2, bytes: bytes(0x91, 6, 13, 0x20), us: 0 });                                  // 100 kHz: little time is left for all else
+    date.put({ kind: 1, bytes: bytes(...text('ABCDEFGHIJ')), us: 5000 });
+    date.put({ kind: 1, bytes: bytes(0x9d, ...text('1234567890').slice(1)), us: 20000 });
+    date.put({ kind: 3, bytes: bytes(), us: 20050 });                                               // stopped as soon as it began
+    date.put({ kind: 1, bytes: bytes(...text('2026-12-27')), us: 20050 });
+    assert.notEqual(lit(), want, 'the board itself has lost the row');
+    date.put({ kind: 1, bytes: bytes(...text('2026-12-27')), us: 1020050 });
+    assert.equal(lit(), want);
 });
 
 test('the rows still come after an hour, and after 50 days', async (t) => {

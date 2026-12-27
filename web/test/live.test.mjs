@@ -71,15 +71,16 @@ test('ALLAN DEV and FIRST FIX TIME: the values of the clock, or dashes', async (
     assert.deepEqual(rows(watch(await nodeEmu('MODE_TTFF = enabled\n'), 50, { report: REPORT })), ['ttff ----']);
 });
 
-test('the debug rows are the clock\'s reports, and a checksum is never known', async () => {
+test('the debug rows are the clock\'s reports, and it does not report its checksums', async () => {
     const row = async (config, report) => rows(watch(await nodeEmu(config), 50, { report }));
     assert.deepEqual(await row('MODE_DEBUG_RTC = on\n', { cal: -40 }), ['rtc -40']);
     assert.deepEqual(await row('MODE_DEBUG_RTC = on\n', {}), ['rtc ----']);
     assert.deepEqual(await row('MODE_DEBUG_BRIGHTNESS = on\n', { light: { adc: 168, dac: 3480 } }), ['0168 3480']);
     assert.deepEqual(await row('MODE_DEBUG_BRIGHTNESS = on\n', {}), ['---- ----']);
     const emu = await nodeEmu('MODE_FIRMWARE_CRC = on\n'), seen = [];
+    emu.setLive(true);
     for (let i = 0; i < 2; i++) { emu.tick(1500); seen.push(emu.frame().dateRow); emu.button1(); }
-    assert.deepEqual(seen, ['t ----', 'd ----'], 'in a simulation too');
+    assert.deepEqual(seen, ['t ----', 'd ----']);
     // The open menu draws the row itself, whatever the mode below it.
     for (const mode of ['TTFF', 'TEMPCOMP', 'DEBUG_RTC', 'DEBUG_BRIGHTNESS', 'FIRMWARE_CRC']) {
         const menu = await nodeEmu(`MODE_${mode} = on\n`), plain = await nodeEmu('MODE_ISO8601_STD = on\n');
