@@ -154,7 +154,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=95'), import('./clockface-svg.js?v=119'), import('./sim.js?v=114'), import('./charts.js?v=117'), import('./realdev.js?v=138'), import('./emu-driver.js?v=58'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=95'), import('./clockface-svg.js?v=119'), import('./sim.js?v=114'), import('./charts.js?v=117'), import('./realdev.js?v=138'), import('./emu-driver.js?v=59'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) kept.remove(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -1592,11 +1592,9 @@ class Component extends DcLite {
     if (this._reviewing) { this.onTickStats(); this.drawCharts(); return; }
     // A clock on the wire drives session.S with its lines. In a simulation the emulator sends them.
     if (!this.session.S.real) this.session.tick(Date.now(), this.emu);
-    // Menu idle-exit: menu_poll only runs on our menuEvent/menuTick calls (emu_poll doesn't drive
-    // it), so pump one tick/second while the menu is open — advancing uwTick in Standby (where the
-    // firmware clock is frozen) and just re-polling in the live modes — to honour the 15 s auto-exit.
+    // The menu closes by itself after 15 s. In Standby the firmware's time stands still, so it gets a second here.
     if (this.emu && this.emu.menuState && this.emu.menuState().layer !== 0) {
-      this.emu.menuTick(this.appMode() === 'standby' ? 1000 : 0);
+      if (this.appMode() === 'standby') this.emu.menuTick(1000);
       this.repaintFace();
     }
     this.mirrorDeviceClock();
@@ -4528,7 +4526,7 @@ class Component extends DcLite {
   // and keeps its milliseconds for Tolerance_time_1ms (1000 s), also in the second the fix returns.
   // The seed then starts a few seconds before the last valid RMC ahead of that no-fix span, at most
   // HOLD_MS back (the replay's hour cache), so the firmware counts the same holdover age. That is up
-  // to 17 min of 1 ms ticks, about 16 ms.
+  // to 17 min of 1 ms ticks: 20 ms, or 0.1 s with every feature of the firmware on.
   seedReviewEmu(emu, S, endMs) {
     const SEED_MS = 5000, HOLD_MS = 1020e3, FIX = /^\$G.RMC,[^,]*,A,/;
     const rx = (it) => it && it.dir === 'rx' && !it.err && typeof it.text === 'string' && it.text[0] === '$';

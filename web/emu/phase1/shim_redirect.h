@@ -57,6 +57,11 @@ extern DMA_TypeDef shim_DMA1, shim_DMA2;
 #define PWR (&shim_PWR)
 #define DMA1 (&shim_DMA1)
 #define DMA2 (&shim_DMA2)
+/* The interrupt controller. A handler never interrupts the main loop here, so there is nothing to hold back. */
+#undef NVIC_EnableIRQ
+#undef NVIC_DisableIRQ
+#define NVIC_EnableIRQ(n) ((void)(n))
+#define NVIC_DisableIRQ(n) ((void)(n))
 /* The factory's calibration of the temperature sensor is in the chip's system memory: here two typical words. */
 extern uint16_t shim_ts_cal1, shim_ts_cal2;
 #undef TEMPSENSOR_CAL1_ADDR

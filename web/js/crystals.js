@@ -22,6 +22,12 @@ const count = (t) => Math.round(cyclesOver(t) + late(t));
 /// The free-running cycle counter at the pulse of the second `t` (32 bits, 80,000,000 a second).
 export const cycles = (t) => (Math.imul(80000000, t) + count(t)) >>> 0;
 
+/// The millisecond counter's steps from its start in a second to the next pulse, that of the second `t`. Less than none:
+/// the pulse came before it was through, which it always does here.
+const steps = (t) => count(t) - count(t - 1) - RESTART;
+/// What is left of the counter's last millisecond at the pulse of the second `t`.
+export const left = (t) => { const at = steps(t); return at < 0 ? -at - 1 : LOAD - at; };
+
 /// The 32 kHz crystal's error over a calibration that ends in the second `t`, in whole cycles.
 function rtcError(t) {
     const x = temperature(t) - 25, ppm = 18.48 + 0.323 * x - 0.0258 * x * x;
@@ -37,9 +43,7 @@ export class Pulses {
 
     /// The report of the pulse in the second `t`. `flags`: 1 the time is known, 2 there was a pulse before, 4 good RTC.
     report(t, flags) {
-        const at = count(t) - count(t - 1) - RESTART;          // steps from the start of the second; less than none: before it
-        const [ms, left] = at < 0 ? [999, -at - 1] : [0, LOAD - at];
-        const line = sentence(`PMTXTS,${++this.count},${t},${ms},${left},${LOAD},${this.#error},${t - this.#measured},${Math.round(temperature(t))},${flags}`);
+        const line = sentence(`PMTXTS,${++this.count},${t},${steps(t) < 0 ? 999 : 0},${left(t)},${LOAD},${this.#error},${t - this.#measured},${Math.round(temperature(t))},${flags}`);
         if (flags & 1) {                                       // calibrateRTC(): 63 seconds, and the next begins one later
             if (t - this.#begun > CALIBRATION) this.#begun = t;
             else if (t - this.#begun === CALIBRATION) { this.#error = rtcError(t); this.#measured = t; }

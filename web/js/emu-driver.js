@@ -6,9 +6,9 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=19';
+import factory from '../emu/clock-fw.mjs?v=20';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
-import { Pulses, cycles, temperature } from './crystals.js?v=2';
+import { Pulses, cycles, left, temperature } from './crystals.js?v=3';
 import { createSatTracker } from './sat-tracker.js?v=5';
 import { POWER_ON, effective, meaning, readSettings } from './clock-settings.js?v=6';
 import { ownZone } from './zones.js?v=1';
@@ -62,8 +62,9 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   const w = (n, r = 'void', a = []) => M.cwrap(n, r, a);
   const E = {
     bootCold: w('emu_boot_cold','void',['number']),
-    tick: w('emu_tick'), poll: w('emu_poll'), pps: w('emu_pps'),
-    setDwt: w('emu_set_dwt','void',['number']), flags: w('emu_flags','number'),   // the free-running cycle counter, and what the firmware knows at a pulse
+    tick: w('emu_tick'), pass: w('emu_main_pass'), pps: w('emu_pps'),
+    setDwt: w('emu_set_dwt','void',['number']), setSystick: w('emu_set_systick','void',['number']),   // at a pulse: the free-running cycle counter, and what is left of the millisecond
+    flags: w('emu_flags','number'),                      // what the firmware knows at a pulse
     pendsv: w('emu_pendsv'), pendsvPending: w('emu_pendsv_pending','number'),
     button1: w('emu_button1'), button2: w('emu_button2'),
     enable: w('emu_enable_mode','void',['number']),
@@ -72,7 +73,9 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     setVbus: w('emu_set_vbus','void',['number']),
     configLine: w('emu_config_line','void',['string']),
     readConfig: w('emu_read_config'), _fileStamp: w('emu_file_mtime','void',['number','number']),   // the firmware's own config.txt loader
+    configReads: w('emu_config_reads','number'),         // how often it has read it
     _removeFile: w('emu_file_remove','void',['string']), clearMenu: w('emu_ee_reset'),              // the choices made on the emulator's menu
+    uartReady: w('emu_set_uart_ready','void',['number']),   // the line to the date board: the menu's store waits until it is free
     configDone: w('emu_config_done','void',[]),          // post-config hook (fires the tempcomp warm-start seed)
     peek: w('emu_cfg_peek','number',['string']),         // one setting, as the firmware has it now
     tcProbe: w('emu_tc_probe','number',['number']),      // tempcomp model read-back (see main_wrap emu_tc_probe)
@@ -130,11 +133,12 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   }
   // Copy a file's bytes into the wasm heap and register it with the firmware's FATFS shim. The
   // malloc'd buffer is intentionally never freed — the C shim keeps the pointer.
-  function registerFile(name, bytes) {
-    const ptr = M._malloc(bytes.length);
+  function toHeap(bytes) {
+    const ptr = M._malloc(bytes.length || 1);
     M.HEAPU8.set(bytes, ptr);
-    E._registerFile(name, ptr, bytes.length);
+    return ptr;
   }
+  const registerFile = (name, bytes) => E._registerFile(name, toHeap(bytes), bytes.length);
   // Fetch the real /TZRULES.BIN (the same MTZ database the device carries) once and register it, so
   // the firmware's OWN loadRules() can parse full IANA DST rules — byte-faithful across transitions,
   // not a single browser offset. Best-effort: on any failure we fall back to the offset shim below.
@@ -144,7 +148,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // document.baseURI is index.html's own URL in BOTH cases, so 'emu/<f>' resolves under the app in dev
   // AND on Pages (…/pcc/emu/<f>). The runtime .mjs/.wasm are bundled (SINGLE_FILE) so only these fetch.
   const emuAsset = (name) => new URL('emu/' + name, document.baseURI);
-  let tzBytes = null, tzZoneLoaded = null, tzMapReady = false, tzMapPromise = null;
+  let tzBytes = null, tzZoneLoaded = null, tzMap = null;
   // The file's bytes, or null. Without an answer it asks once more: a pccd that has many questions at once can drop one.
   async function bring(name) {
     for (let last = false; ; last = true) {
@@ -161,25 +165,24 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     const stars = await bring('stars.bin');
     if (stars) { registerFile('/STARS.BIN', stars); E._loadStars(); }
   }
-  // Lazily fetch + register the 12 MB /TZMAP.BIN (ZoneDetect) — only when a manually-observed
-  // position needs its own zone, so the common case (observer ≈ browser) never pays the download.
-  function ensureTzMap() {
-    if (tzMapReady) return Promise.resolve(true);
-    if (!tzMapPromise) tzMapPromise = (async () => {
-      try {
-        const resp = await fetch(emuAsset('tzmap.bin'));
-        if (!resp.ok) return false;
-        registerFile('/TZMAP.BIN', new Uint8Array(await resp.arrayBuffer()));
-        tzMapReady = true; return true;
-      } catch (e) { return false; }
-    })();
-    return tzMapPromise;
-  }
-  // Resolve the zone at an observed position via the firmware's own ZoneDetect, then adopt it.
+  // The 12 MB /TZMAP.BIN (ZoneDetect), fetched once, when a place that was set by hand needs its zone: [where, how long]
+  // in the wasm heap, or null.
+  const bringTzMap = () => (tzMap ||= (async () => {
+    try {
+      const resp = await fetch(emuAsset('tzmap.bin'));
+      if (resp.ok) { const bytes = new Uint8Array(await resp.arrayBuffer()); return [toHeap(bytes), bytes.length]; }
+    } catch (e) { /* no map */ }
+    return null;
+  })());
+  // Resolve the zone at an observed position via the firmware's own ZoneDetect, then adopt it. The map is on the drive for
+  // this question only: with it, the main loop would look up the zone of each fix, and the zone is the app's to choose
+  // (applyTz). Without a map it keeps the one it has, as a clock does.
   async function resolveZoneFromPos(la, lo) {
-    if (!tzBytes || !(await ensureTzMap())) return null;  // needs both /TZRULES.BIN and /TZMAP.BIN
-    if (state.geo !== 'manual' || state.lat !== la || state.lon !== lo) return null;   // elsewhere by now
+    const map = tzBytes && await bringTzMap();            // needs both /TZRULES.BIN and /TZMAP.BIN
+    if (!map || state.geo !== 'manual' || state.lat !== la || state.lon !== lo) return null;   // or elsewhere by now
+    E._registerFile('/TZMAP.BIN', ...map);
     const zone = E.zoneFromPos(la, lo);                   // e.g. "America/New_York" (also loads its rules)
+    E._removeFile('/TZMAP.BIN');
     if (zone) { state.locZone = zone; tzZoneLoaded = zone; applyTz(); }
     return zone || null;
   }
@@ -211,18 +214,23 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   const sky = (t) => (orbits === 'loaded' ? tracker.visible(state.lat, state.lon, t * 1000, 1) : null);
 
   const drain = () => { if (E.pendsvPending()) E.pendsv(); };
+  // One pass of the firmware's main loop. On a clock it comes by many times in a millisecond. Here it does so in every
+  // eighth, and at the end of each frame: the shortest thing it counts is a step of the cuckoo, a hundredth of a second.
+  let ran = 0;
+  const loop = () => { E.pass(); drain(); };
+  const comesBy = () => { if (++ran % 8 === 0) loop(); };
   const configLines = (txt) => txt.split('\n').map(s=>s.trim())
     .filter(s => s && !s.startsWith('#') && !/^reboot\b/i.test(s));
 
-  // One config.txt, read by the firmware's own loader.
-  let fileNo = 0;
+  // One config.txt, read by the firmware's own loader. It stays on the drive: RESET on the menu reads it again.
+  const file = { text: '', at: 0, no: 0, reads: 0 };
   function readFile(text) {
-    const bytes = new TextEncoder().encode(text), ptr = M._malloc(bytes.length || 1);
-    M.HEAPU8.set(bytes, ptr);
-    E._registerFile('/CONFIG.TXT', ptr, bytes.length);
-    fileNo++; E._fileStamp(fileNo, fileNo);        // a new date: the firmware does not read the same file twice
-    E.readConfig();
-    E._removeFile('/CONFIG.TXT'); M._free(ptr);
+    const bytes = new TextEncoder().encode(text), before = file.at;
+    file.text = text; file.at = toHeap(bytes);
+    E._registerFile('/CONFIG.TXT', file.at, bytes.length);
+    if (before) M._free(before);
+    file.no++; E._fileStamp(file.no, file.no);     // a new date: the firmware does not read the same file twice
+    E.readConfig(); file.reads = E.configReads();
   }
   // The file on the drive is now this one. A setting that a serial line has changed stays when the file has no line
   // for it, and the display stays on its mode if that is on.
@@ -230,10 +238,15 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   function loadConfig(text) {
     readFile(text);
     E.configDone();   // warm-start the tempco model if the config carried a seed
-    runs = readSettings(text); state.lapse = false;
-    follow();
+    ofFile();
   }
-  // The driver applies the zone (emu_poll holds zone_override back), and it needs the limits and the fade switch
+  function ofFile() { runs = readSettings(file.text); state.lapse = false; follow(); }
+  // What the main loop has done by itself: read the file again (RESET on the menu), or switched the fade (SIG FADE).
+  function notice() {
+    if (E.configReads() !== file.reads) { file.reads = E.configReads(); ofFile(); }
+    else if ((E.peek('significance_fade') === 1) !== state.holdoverFade) follow();
+  }
+  // The driver applies the zone, with the browser's where the file has none, and it needs the limits and the fade switch
   // to say what the digits do.
   function follow() {
     const limit = (k) => effective(runs, 'Tolerance_time_' + k);
@@ -248,7 +261,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // Cold power-on with a config.txt: the settings are those of the file alone, then position, power and the GPS.
   // atSec: the RTC's time at power-on (default now; REVIEW boots at a recorded moment).
   function applyConfig(text, atSec) {
-    E.bootCold(Math.floor(atSec != null ? atSec : Date.now()/1000));
+    E.bootCold(Math.floor(atSec != null ? atSec : Date.now()/1000)); E.uartReady(1);
     tzZoneLoaded = null;
     // Memory is not cleared here as at a real power-on: the choices of the menu go, and a file with every setting at
     // its power-on value comes first.
@@ -258,11 +271,11 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     loadConfig(text);
     E.setAdc(state.adc);
     E.setVbus(state.vbus ? 1 : 0);
-    E.poll();
     pulses = new Pulses(); sent = [];
     seen = Date.now();
     gps = new VirtualGPS({ line: hear, pps: pulse }, { lat: state.lat, lon: state.lon, sky, waits, at: due = atSec != null ? atSec * 1000 : Date.now() });
     gps.setSignal(state.signal);
+    warm(gps.t); loop();
     for (let i = 0; i < gps.ms; i++) E.tick();     // the seconds begin with those of the computer
     bootMs = 0;   // blank -> fade-in reveal, like the real board coming up on power/reboot
   }
@@ -279,10 +292,11 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // A pulse of the receiver, with the firmware's report of it.
   function pulse() {
     const flags = E.flags();
-    E.toldTemp(Math.round(temperature(gps.t))); E.setDwt(cycles(gps.t)); E.pps(); E.calibrated(0); drain();
+    E.setSystick(left(gps.t)); E.setDwt(cycles(gps.t)); E.pps(); E.calibrated(0); drain();
     send(pulses.report(gps.t, flags));
   }
   function send(line) { if (line) sent.push([gps.t, line.trim()]); }
+  const warm = (t) => E.toldTemp(Math.round(temperature(t)));        // the simulated chip
   await initTzEngine();   // register /TZRULES.BIN before the first applyTz (best-effort)
   applyConfig(config);
 
@@ -373,22 +387,28 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
         for (held = Math.max(0, n - 3600e3), n -= held, since = Infinity; n > 0; n--) {
           if (pulsed && E.subms() === 999) { if (held + n <= 150) { held = n; break; } pulsed = false; }
           E.tick(); drain();
+          comesBy();
         }
       }
       else {
         due += passed;
         if (due - gps.time > 3600e3) gps.jump(due - 3600e3);
-        for (let n = Math.min(Math.floor(due - gps.time), 60e3); n > 0; n--) if (!gps.tick()) { E.tick(); drain(); }
+        for (let n = Math.min(Math.floor(due - gps.time), 60e3); n > 0; n--) {
+          if (gps.ms === 999) warm(gps.t + 1);
+          if (!gps.tick()) { E.tick(); drain(); }
+          comesBy();
+        }
       }
       dtMs = Math.min(dtMs, 250);
       // The time-lapse of a simulation without GPS. The digits go out at 500, 5000 and 50000 µs, so the age grows by a
-      // decade in 7 s, and faster while nothing is to be seen. In real time the firmware counts the seconds (emu_poll).
+      // decade in 7 s, and faster while nothing is to be seen. In real time the firmware counts the seconds.
       if (state.holdoverFade && state.lapse && !state.signal && !state.live) {
         state.fadeAge = Math.min(1e6, Math.max(state.fadeAge, 1.2) * Math.exp((E.uUsFade() < 200 ? 3 : 0.33) * dtMs / 1000));
         E.forceHoldover(Math.round(state.fadeAge));
       } else state.fadeAge = 0;
       if (!state.live && OWN.get(E.mode()) === 'DEBUG_BRIGHTNESS') E.dacStep();   // the dimmer's loop draws its own row
-      E.poll();
+      loop();                                 // also when the picture waits for a pulse
+      notice();
       state.tzAge += dtMs;
       if (state.tzAge > 60000) applyTz();     // re-check the offset each minute (catches a DST flip)
       bootMs += dtMs;
@@ -418,7 +438,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // chord protocol). Event bytes: 0x91/0x92 tap b1/b2, 0x93 chord release, 0x94/95/96 chord
     // stages 1/2/3. menuState().layer: 0 = clock (menu closed), 1 = section, 2 = item, 3 = edit.
     menuEvent(code) { E.menuEvent(code); drain(); },
-    menuTick(ms) { E.menuTick(ms); drain(); },
+    menuTick(ms) { E.menuTick(ms); drain(); },     // for Standby, where the firmware's time stands still
     menuState() { return { layer: E.menuLayer(), section: E.menuSection(), idx: E.menuIdx(), dirty: E.menuDirty() }; },
     // --- the simulated clock's USB port ---
     /// It knows its sky: the orbits are there, or cannot be had.
@@ -469,7 +489,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     setSignal(on) {
       state.signal = !!on; gps.setSignal(state.signal);      // the digits come back with the next pulse
     },
-    setVbus(on) { state.vbus = !!on; E.setVbus(state.vbus ? 1 : 0); E.poll(); },
+    setVbus(on) { state.vbus = !!on; E.setVbus(state.vbus ? 1 : 0); loop(); },
     /// The names of all zones in the clock's zone table, as `zone_override` takes them.
     zones() {
       if (!tzBytes) return [];

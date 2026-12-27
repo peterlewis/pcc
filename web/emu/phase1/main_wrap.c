@@ -120,14 +120,17 @@ static void emu_link_latch(void);
 #undef main
 #undef mktime
 /* The picture of a connected clock shows what that clock has told of itself (see told_state below): not the coin cell of
- * the emulator, and not the Allan deviations of its pulses. */
+ * the emulator, not the Allan deviations of its pulses, and not what could be learned from them. */
 static void emu_measure_vbat(void);
 static void emu_adev_display(void);
+static void emu_housekeeping(void);
 #define measure_vbat() emu_measure_vbat()
 #define adev_display_update() emu_adev_display()
+#define tc_housekeeping() emu_housekeeping()
 #include "fw_bodies.h"          /* the main loop's body and two handlers, out of the same source */
 #undef measure_vbat
 #undef adev_display_update
+#undef tc_housekeeping
 
 /* ================= emulator API (full in-TU access to main.c internals) ================= */
 /* --- display readout (the firmware's actual latched output) --- */
@@ -182,9 +185,24 @@ double emu_holdover_u_us(void){ return 0; }
 static char told_state = 0;        /* the letter of its TEMP COMP row; 0: no clock is connected */
 static void emu_measure_vbat(void){ if (told_state) vbat = 0; else measure_vbat(); }
 static void emu_adev_display(void){ if (!told_state) adev_display_update(); }
+/* The third converter measures the coin cell or the chip's own temperature, whichever switch the firmware has closed. */
+static double emu_vbat_v = 3.0, emu_die_t = 30.0; static uint32_t emu_die_raw = 0;      /* 0: from emu_die_t */
 #if EMU_HAS_TEMPCOMP
 void emu_told_state(int c){ told_state = (char)c; }
-void emu_told_temp(int t){ die_temp_c = (int16_t)t; }
+/* A clock measures its temperature every four seconds, if a setting needs it. The sensor then reads what the firmware
+ * turns into these degrees. */
+void emu_told_temp(int t){
+  die_temp_c = (int16_t)t;
+  for (emu_die_raw = 1; emu_die_raw < 4095 && __HAL_ADC_CALC_TEMPERATURE(3300, emu_die_raw, ADC_RESOLUTION_12B) < t; ) emu_die_raw++;
+}
+/* The pulses of a connected clock come here with the time of their message, so they teach nothing about its crystals. */
+static void emu_housekeeping(void){
+  if (!told_state) { tc_housekeeping(); return; }
+  _Bool learn = tc_learn; tc_learn = 0;
+  tc_housekeeping();
+  tc_learn = learn;
+  if (!tc_steer_on) tc_disp_state = told_state;
+}
 /* Its two models, in ppm about t0. It does not report how far its processor's model is off: that counts as nothing here. */
 void emu_told_hse(int valid, double b, double c, int lo, int hi, double n){
   float tpp = (float)tc_tpp();
@@ -318,8 +336,8 @@ void emu_tick(void){
   if (h) h();
 #endif
 }
-/* main-loop housekeeping the emulator needs each frame. Mirrors the firmware while(1): the astro
- * date-row modes recompute their payload via astro_update(); the alt time-row staging is always. */
+/* The parts of the main loop that the display needs, for checks that want no more than that. The app and the emulated
+ * date board run the whole loop (emu_main_pass). */
 void emu_poll(void){
   /* The deferred FATFS loader (checkDelayedLoadRules), ahead of alt_update as on the clock, so a
    * named zone2 (e.g. Europe/Madrid) resolves against /TZRULES.BIN and reaches the time row in the
@@ -642,13 +660,12 @@ const char* emu_star_name(int i){ (void)i; return ""; }
 static uint32_t emu_adc = 2048;
 void emu_set_adc(unsigned int v){ emu_adc = v; ADC1->DR = v; }   /* the dimmer loop and $PMBRIT read the register itself */
 void emu_set_dac(unsigned int v){ dac_target = (float)v; }   /* rail level: 4095 = dimmest (segbal tests) */
-/* The third converter measures the coin cell or the chip's own temperature, whichever switch the firmware has closed. */
-static double emu_vbat_v = 3.0, emu_die_t = 30.0;
 void emu_set_vbat(double v){ emu_vbat_v = v; }
-void emu_set_die_temp(double t){ emu_die_t = t; }
+void emu_set_die_temp(double t){ emu_die_t = t; emu_die_raw = 0; }
 uint32_t HAL_ADC_GetValue(ADC_HandleTypeDef* h){
   if (h == &hadc3 && (ADC123_COMMON->CCR & ADC_CCR_VBATEN)) return (uint32_t)(emu_vbat_v / 3.0 / 3.29 * 4095.0 + 0.5);
   if (h == &hadc3 && (ADC123_COMMON->CCR & ADC_CCR_TSEN)) {
+    if (emu_die_raw) return emu_die_raw;
     double at3v0 = shim_ts_cal1 + (emu_die_t - TEMPSENSOR_CAL1_TEMP) * (shim_ts_cal2 - shim_ts_cal1) / (double)(TEMPSENSOR_CAL2_TEMP - TEMPSENSOR_CAL1_TEMP);
     return (uint32_t)(at3v0 * 3000.0 / 3300.0 + 0.5);
   }
@@ -1247,7 +1264,7 @@ int  emu_brit_report(void){   /* the switch itself: serial, config or SYS > BRT 
 #endif
 }
 double emu_dac_target(void){ return (double)dac_target; }   /* the rail as stored: 0 brightest .. 4095 dimmest */
-/* colon_balance_poll() can't run here (NVIC isn't shimmed); set the applied scale it would land. */
+/* The scale of the colons as colon_balance_poll() leaves it, for checks that do not run the main loop. */
 void emu_set_colon_scale(int v){ colonScale = (uint16_t)v; }
 /* Drive one $PMADEV emit from the current phase ring (whatever emu_adev_push has fed) and return the
  * sentence — the firmware's OWN adev_dump_step() formatting + NMEA checksum, byte-faithful. */
@@ -1307,8 +1324,10 @@ void emu_register_file(const char* name, const uint8_t* data, unsigned size){
   int i = 0; for (; name[i] && i < 23; i++) emu_vfs[slot].name[i] = name[i];
   emu_vfs[slot].name[i] = 0; emu_vfs[slot].data = data; emu_vfs[slot].size = size;
 }
+static int emu_cfg_reads = 0;
 FRESULT f_open(FIL* fp, const TCHAR* path, BYTE mode){
   (void)mode;
+  if (emu_streq((const char*)path, "/CONFIG.TXT")) emu_cfg_reads++;
   for (int i = 0; i < emu_vfs_n; i++) if (emu_streq(emu_vfs[i].name, (const char*)path)){
     for (int j = 0; j < EMU_VFS_MAX; j++) if (!emu_vopen[j].fp || emu_vopen[j].fp == fp){
       emu_vopen[j].fp = fp; emu_vopen[j].data = emu_vfs[i].data; emu_vopen[j].size = emu_vfs[i].size; emu_vopen[j].pos = 0;
@@ -1331,6 +1350,8 @@ FRESULT f_lseek(FIL* fp, FSIZE_t ofs){
   for (int j = 0; j < EMU_VFS_MAX; j++) if (emu_vopen[j].fp == fp){ emu_vopen[j].pos = (uint32_t)ofs; return FR_OK; }
   return FR_DISK_ERR;
 }
+/* How often the firmware has read config.txt. Its main loop does so by itself, after RESET on the menu. */
+int emu_config_reads(void){ return emu_cfg_reads; }
 /* f_stat for the registered files, so the firmware's own readConfigFile runs here: its mtime test
  * decides whether a load happens at all. emu_file_mtime sets the stamp every file reports. */
 static uint16_t emu_vfs_fdate = 0, emu_vfs_ftime = 0;
