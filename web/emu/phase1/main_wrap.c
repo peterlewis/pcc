@@ -941,16 +941,17 @@ static unsigned emu_u2_freq = 0, emu_u2_bal = 0;
 /* With the link on, the line itself is there too: a byte takes 95.4 us (115200 baud, eight bits, parity, stop), a send by
  * DMA keeps the UART busy until its last byte is out, and a blocking send takes its time. What goes on the line is kept
  * with its time for the date board's own firmware (dateboard/clock.mjs): kind, bytes, microseconds, the bytes.
- * Kinds: 1 a send by DMA, 2 a blocking send, 3 the send is given up, 4 the latch. */
+ * The microseconds are modulo 2^32. Kinds: 1 a send by DMA, 2 a blocking send, 3 the send is given up, 4 the latch. */
 #define EMU_LINK_BYTE_US 95.4
 static unsigned char emu_link_buf[16384];
 static unsigned emu_link_used = 0;
 static int emu_link_on = 0;
 static double emu_link_us = 0, emu_link_done = 0;      /* now, within this pass; when the DMA is through */
-static double emu_link_now(void){ double t = uwTick * 1000.0; if (emu_link_us < t) emu_link_us = t; return emu_link_us; }
+/* uwTick starts again at 0 after 50 days. */
+static double emu_link_now(void){ double t = uwTick * 1000.0; if (emu_link_us < t || emu_link_us - t > 1e9) emu_link_us = t; return emu_link_us; }
 static void emu_link_put(int kind, const uint8_t *d, unsigned n){
   if (!emu_link_on || emu_link_used + 6 + n > sizeof emu_link_buf) return;
-  uint32_t us = (uint32_t)emu_link_now(); unsigned char *p = emu_link_buf + emu_link_used;
+  uint32_t us = (uint32_t)(uint64_t)emu_link_now(); unsigned char *p = emu_link_buf + emu_link_used;
   p[0] = kind; p[1] = n; memcpy(p + 2, &us, 4); if (n) memcpy(p + 6, d, n);
   emu_link_used += 6 + n;
 }

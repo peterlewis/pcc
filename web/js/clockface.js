@@ -65,6 +65,10 @@ function dateCells(str, upright) {
   return { byte, dp };
 }
 
+// What a frame lights on the date board. The emulated clock's has the lamps of its own date board, for a folded clock and
+// for an open one. Others have a text.
+const dateShown = (model, upright) => (model.dateLamps ? model.dateLamps[upright ? 1 : 0] : dateCells(model.dateRow || '', upright));
+
 // The segments of a digit of the time row (-1: none), and is its point lit? A frame of the emulated firmware has the
 // segments as they are. Others say a digit, 'DASH' or 'BLANK', and have one point.
 function timeByte(tm, cell) {
@@ -624,6 +628,6 @@ export function createClockFace(canvas, opts = {}) {
 export const CLOCKFACE_CORE = {
   SEG_POLYS, GLYPH, GEO, SEG, segOn,
   DP_DIA, DP_OFF_X, DP_OFF_Y, COLON_W, SMALL_SCALE, ROW_GAP, DASH,
-  dateGlyph, dateCells, timeByte, timePoint, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
+  dateGlyph, dateCells, dateShown, timeByte, timePoint, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
   TIME_SLOTS, BOARD, CHROME, DEFAULT_TOKENS,
 };

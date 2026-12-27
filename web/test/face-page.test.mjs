@@ -128,6 +128,8 @@ test('without a clock the menu takes the date row, and the time of this computer
     openMenu(app);
     app.frame(100);
     assert.equal(app._frame.dateRow, 'CAL');
+    assert.deepEqual(app._frame.dateLamps, app.emu.frame().dateLamps, 'as the clock\'s date board lights it');
+    assert.ok(app._frame.dateLamps[0].byte.some(Boolean));
     assert.deepEqual(app._frame.time.big.slice(0, 4), [...two(d.getHours()), ...two(d.getMinutes())]);
     assert.equal(app.appMode(), 'standby', 'and nothing is simulated for it');
 });

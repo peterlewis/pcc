@@ -6,7 +6,9 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=20';
+import factory from '../emu/clock-fw.mjs?v=21';
+import dateImage from '../emu/date-fw.mjs?v=1';
+import { DateRow, rowText, withText } from './date-board.js?v=1';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
 import { Pulses, cycles, left, temperature } from './crystals.js?v=3';
 import { createSatTracker } from './sat-tracker.js?v=5';
@@ -44,18 +46,6 @@ export const DEFAULT_CONFIG = [
   'zone2 = UTC',                   // give the second-zone mode a real target (else it shows dashes)
 ].join('\n');
 
-// The text of the date row, from the firmware's buffer. A row ends with a line feed or with a command byte (0x92: show
-// it now). What follows is an older row. The date board has ten digits, and a point takes none.
-export function readRow(bytes, at) {
-  let row = '';
-  for (let i = 1, cells = 0; i < 31; i++) {
-    const c = bytes[at + i];
-    if (c === 0x0a || c === 0 || c >= 0x80 || (c !== 0x2e && ++cells > 10)) break;
-    row += c >= 32 && c < 127 ? String.fromCharCode(c) : ' ';
-  }
-  return row;
-}
-
 // sats: false = no CelesTrak constellation (a private instance fed recorded NMEA, e.g. REVIEW's).
 export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = DEFAULT_CONFIG, sats = true } = {}) {
   const M = await factory();
@@ -75,7 +65,8 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     readConfig: w('emu_read_config'), _fileStamp: w('emu_file_mtime','void',['number','number']),   // the firmware's own config.txt loader
     configReads: w('emu_config_reads','number'),         // how often it has read it
     _removeFile: w('emu_file_remove','void',['string']), clearMenu: w('emu_ee_reset'),              // the choices made on the emulator's menu
-    uartReady: w('emu_set_uart_ready','void',['number']),   // the line to the date board: the menu's store waits until it is free
+    // The line to the date board, with the time that each byte takes: the menu's store waits until it is free.
+    linkStart: w('emu_link_start'), linkLog: w('emu_link_log','number'), linkLength: w('emu_link_length','number'), linkClear: w('emu_link_clear'),
     configDone: w('emu_config_done','void',[]),          // post-config hook (fires the tempcomp warm-start seed)
     peek: w('emu_cfg_peek','number',['string']),         // one setting, as the firmware has it now
     tcProbe: w('emu_tc_probe','number',['number']),      // tempcomp model read-back (see main_wrap emu_tc_probe)
@@ -102,7 +93,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     satcount: w('emu_satcount','number'),
     colonMode: w('emu_colon_mode','number'),
     colonStep: w('emu_colon_step','number'),
-    daterow: w('emu_daterow','number'), colonLevel: w('emu_colon_level','number',['number']), calibrated: w('emu_calibrated','void',['number']),
+    colonLevel: w('emu_colon_level','number',['number']), calibrated: w('emu_calibrated','void',['number']),
     bufb: w('emu_bufb','number',['number']),
     bufcLo: w('emu_bufc_low','number',['number']),
     bufcHi: w('emu_bufc_high','number',['number']),
@@ -217,8 +208,49 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // One pass of the firmware's main loop. On a clock it comes by many times in a millisecond. Here it does so in every
   // eighth, and at the end of each frame: the shortest thing it counts is a step of the cuckoo, a hundredth of a second.
   let ran = 0;
-  const loop = () => { E.pass(); drain(); };
+  const loop = () => { E.pass(); drain(); carry(); };
   const comesBy = () => { if (++ran % 8 === 0) loop(); };
+  // What a connected clock has reported of itself: { temp, cal, light, tc, adev }, as realdev.js reads it from $PMTXTS,
+  // $PMBRIT, tc_dump and adev_dump. The firmware's own steps go on from its numbers. An Allan value belongs to a pulse,
+  // so all of it is told again with each one.
+  let told = {};
+  function tell() {
+    const { temp, tc, adev } = told, { hse: H, lse: L, die, t0, state: letter, offset, wander } = tc || {};
+    if (temp != null) E.toldTemp(temp);
+    E.toldHse(H && H.valid ? 1 : 0, ...(H ? [H.b, H.c, H.tmin, H.tmax, H.n] : [0, 0, 0, 0, 0]));
+    E.toldLse(L && L.valid ? 1 : 0, ...(L ? [L.a, L.b, L.c] : [0, 0, 0]), ...(die || [-40, 125]), t0 ?? 40);
+    E.toldCrystal(offset ?? NaN, ...(wander ? [wander.level, wander.windows] : [0, 0]));
+    E.toldState((letter || '-').charCodeAt(0));
+    if (adev) adev.sigmas.forEach((s, k) => E.toldAdev(adev.sigmas.length, k, s));
+  }
+  // The rows about the clock itself. The firmware makes most of them from the report, and the two debug rows are the report
+  // as it is. What the clock has not said is a dash: always the time to its first fix, and the checksums of its firmware.
+  const OWN = new Map(['TTFF', 'TEMPCOMP', 'DEBUG_RTC', 'DEBUG_BRIGHTNESS', 'FIRMWARE_CRC_T', 'FIRMWARE_CRC_D'].map((m) => [E.modeId('MODE_' + m), m]));
+  function ownRow(row) {
+    const menu = E.menuText().trimEnd();
+    if (menu && row.trimEnd() === menu) return row;
+    const which = OWN.get(E.mode()), four = (v) => String(v).padStart(4, '0');
+    if (which === 'FIRMWARE_CRC_T' || which === 'FIRMWARE_CRC_D') return which.at(-1).toLowerCase() + ' ----';
+    if (which === 'DEBUG_RTC') return `rtc ${(state.live ? told.cal : pulses.error) ?? '----'}`;
+    if (!state.live) return row;
+    if (which === 'DEBUG_BRIGHTNESS') return told.light ? `${four(told.light.adc)} ${four(told.light.dac)}` : '---- ----';
+    if (which === 'TTFF') return 'ttff ----';
+    if (which === 'TEMPCOMP' && (/^tC/.test(row) ? told.temp == null : /^n/.test(row) && !(told.tc && told.tc.hse))) return row.match(/^\w+/)[0] + ' ----';
+    return row;
+  }
+
+  // What the time board has sent goes to the date board. A row that the app knows better (ownRow) gets its text here.
+  const dateBoard = new DateRow(dateImage);
+  function carry() {
+    const length = E.linkLength(); if (!length) return;
+    const from = E.linkLog(), log = M.HEAPU8.slice(from, from + length); E.linkClear();
+    for (let i = 0; i < length;) {
+      const kind = log[i], count = log[i + 1], us = (log[i + 2] | log[i + 3] << 8 | log[i + 4] << 16 | log[i + 5] << 24) >>> 0, bytes = log.slice(i + 6, i + 6 + count);
+      const text = rowText(bytes), own = text === null ? null : ownRow(text);
+      dateBoard.put({ kind, us, bytes: own === text ? bytes : withText(bytes, own) });
+      i += 6 + count;
+    }
+  }
   const configLines = (txt) => txt.split('\n').map(s=>s.trim())
     .filter(s => s && !s.startsWith('#') && !/^reboot\b/i.test(s));
 
@@ -261,7 +293,8 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // Cold power-on with a config.txt: the settings are those of the file alone, then position, power and the GPS.
   // atSec: the RTC's time at power-on (default now; REVIEW boots at a recorded moment).
   function applyConfig(text, atSec) {
-    E.bootCold(Math.floor(atSec != null ? atSec : Date.now()/1000)); E.uartReady(1);
+    E.bootCold(Math.floor(atSec != null ? atSec : Date.now()/1000));
+    E.linkStart(); dateBoard.start();
     tzZoneLoaded = null;
     // Memory is not cleared here as at a real power-on: the choices of the menu go, and a file with every setting at
     // its power-on value comes first.
@@ -320,35 +353,6 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     return Promise.resolve(null);
   }
 
-  // What a connected clock has reported of itself: { temp, cal, light, tc, adev }, as realdev.js reads it from $PMTXTS,
-  // $PMBRIT, tc_dump and adev_dump. The firmware's own steps go on from its numbers. An Allan value belongs to a pulse,
-  // so all of it is told again with each one.
-  let told = {};
-  function tell() {
-    const { temp, tc, adev } = told, { hse: H, lse: L, die, t0, state: letter, offset, wander } = tc || {};
-    if (temp != null) E.toldTemp(temp);
-    E.toldHse(H && H.valid ? 1 : 0, ...(H ? [H.b, H.c, H.tmin, H.tmax, H.n] : [0, 0, 0, 0, 0]));
-    E.toldLse(L && L.valid ? 1 : 0, ...(L ? [L.a, L.b, L.c] : [0, 0, 0]), ...(die || [-40, 125]), t0 ?? 40);
-    E.toldCrystal(offset ?? NaN, ...(wander ? [wander.level, wander.windows] : [0, 0]));
-    E.toldState((letter || '-').charCodeAt(0));
-    if (adev) adev.sigmas.forEach((s, k) => E.toldAdev(adev.sigmas.length, k, s));
-  }
-  // The rows about the clock itself. The firmware makes most of them from the report, and the two debug rows are the report
-  // as it is. What the clock has not said is a dash: always the time to its first fix, and the checksums of its firmware.
-  const OWN = new Map(['TTFF', 'TEMPCOMP', 'DEBUG_RTC', 'DEBUG_BRIGHTNESS', 'FIRMWARE_CRC_T', 'FIRMWARE_CRC_D'].map((m) => [E.modeId('MODE_' + m), m]));
-  function ownRow(row) {
-    const menu = E.menuText().trimEnd();
-    if (menu && row.trimEnd() === menu) return row;
-    const which = OWN.get(E.mode()), four = (v) => String(v).padStart(4, '0');
-    if (which === 'FIRMWARE_CRC_T' || which === 'FIRMWARE_CRC_D') return which.at(-1).toLowerCase() + ' ----';
-    if (which === 'DEBUG_RTC') return `rtc ${(state.live ? told.cal : pulses.error) ?? '----'}`;
-    if (!state.live) return row;
-    if (which === 'DEBUG_BRIGHTNESS') return told.light ? `${four(told.light.adc)} ${four(told.light.dac)}` : '---- ----';
-    if (which === 'TTFF') return 'ttff ----';
-    if (which === 'TEMPCOMP' && (/^tC/.test(row) ? told.temp == null : /^n/.test(row) && !(told.tc && told.tc.hse))) return row.match(/^\w+/)[0] + ' ----';
-    return row;
-  }
-
   // Decode the firmware's latched segment buffers into a device frame for the faces.
   function frame() {
     const big = [E.bufb(0)>>2, E.bufb(1)>>2, E.bufb(2)>>2, E.bufb(3)>>2, E.bufb(4)>>2, E.bufcLo(0)].map(decode);
@@ -363,13 +367,14 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // ladder still blanks them, but that's carried by the segment bytes, not this intensity).
     const smallFade = state.holdoverFade ? [E.digitFade(0) / 255, E.digitFade(1) / 255, E.digitFade(2) / 255] : [1, 1, 1];
     const dpFade = state.holdoverFade ? E.digitFade(3) / 255 : 1;
-    const dateRow = ownRow(readRow(M.HEAPU8, E.daterow()));
+    carry();
+    const dateLamps = dateBoard.look(), dateRow = dateBoard.text;
     // The colons run through their table once for each pulse and stop at its end, which is dark in every mode but
     // solid. Before the first pulse they are dark too (-1).
     const colonStep = E.colonStep();
     // The display test holds one of them at a steady level.
     const level = E.colonLevel(0), colons = level < 0 ? null : [level, E.colonLevel(1)].map((v) => Math.min(1, v / 300));
-    return { dateRow: dateRow.replace(/\s+$/,''), time: { mode:'cells', big, small, bigSeg, smallSeg, points, colons, dp, smallFade, dpFade, colonsOn: colonStep >= 0, colonStep: Math.max(0, colonStep) } };
+    return { dateRow: dateRow.replace(/\s+$/,''), dateLamps, time: { mode:'cells', big, small, bigSeg, smallSeg, points, colons, dp, smallFade, dpFade, colonsOn: colonStep >= 0, colonStep: Math.max(0, colonStep) } };
   }
 
   return {

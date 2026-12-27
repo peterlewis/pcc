@@ -1,11 +1,13 @@
-// The date row that the app draws is the one that the date board lights: every mode, in both positions of the hinge.
+// The words of a row in the app (rowText), in its own copy of the date board's font, are what the board lights: every
+// mode, in both positions of the hinge. The app says these words, and draws other rows with that font.
 // Both boards run their own firmware (clock.mjs). Run: node rows_check.mjs
 import { Clock, turnCell } from './clock.mjs';
-import { readRow } from '../../js/emu-driver.js';
+import { rowText } from '../../js/date-board.js';
 import { CLOCKFACE_CORE } from '../../js/clockface.js';
 
 let failed = 0;
 const check = (name, ok, more = '') => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '  ' + more}`); };
+const words = (c) => { const at = c.E.daterow(); return rowText(c.M.HEAPU8.slice(at, at + 32)); };
 const lit = (cells) => cells.map((c) => c.segments.toString(16).padStart(2, '0') + (c.point ? '.' : ' ')).join('');
 // The app draws the row in the frame of the folded clock. Seen on the open clock, which is turned, it is the other way round.
 function drawn(text, open) {
@@ -19,7 +21,6 @@ const MODES = ['ISO8601_STD', 'ISO_ORDINAL', 'ISO_WEEK', 'UNIX', 'JULIAN_DATE', 
 const clock = await Clock.start({ at: Date.UTC(2026, 11, 26, 21, 59, 50) / 1000 });
 for (const line of ['page_ms = 300', 'fake_latitude = 51.4779', 'fake_longitude = -0.0015', 'text = a1.b2.c3']) clock.config(line);
 clock.run(50);
-const app = () => readRow(clock.M.HEAPU8, clock.E.daterow());
 for (const mode of MODES) {
   const id = clock.E.modeId('MODE_' + mode), wrong = [];
   clock.E.enable(id);
@@ -29,7 +30,7 @@ for (const mode of MODES) {
     clock.E.render(id); clock.carry();
     for (const wait of [140, 350, 350]) {                // three moments between two turns of a page
       clock.run(wait);
-      const text = app(), want = drawn(text, open), got = lit(clock.cells());
+      const text = words(clock), want = drawn(text, open), got = lit(clock.cells());
       if (want !== got) wrong.push(`${open ? 'open' : 'folded'}: the app has ${JSON.stringify(text)} ${want}, the board ${got}`);
     }
   }
@@ -41,7 +42,7 @@ for (const mode of MODES) {
   const c = await Clock.start({ at: Date.UTC(2026, 11, 26, 23, 59, 58) / 1000 }), at = { app: [], board: [] };
   let a = '', b = ''; c.run(1500);
   c.each = (ms) => {
-    const x = readRow(c.M.HEAPU8, c.E.daterow()), y = c.dateRow();
+    const x = words(c), y = c.dateRow();
     if (x !== a) at.app.push([ms, a = x]); if (y !== b) at.board.push([ms, b = y]);
   };
   c.run(1500);
@@ -55,7 +56,7 @@ for (const mode of MODES) {
   for (let i = 0; i < 120; i++) {
     const open = i % 2 === 1, text = Array.from({ length: 1 + r(16) }, () => (r(4) ? String.fromCharCode(33 + r(94)) : '.')).join('');
     c.board.turn(!open); c.run(c.ms % 1000 > 850 ? 1021 - c.ms % 1000 : 21); c.config('text = ' + text); c.E.render(id); c.carry(); c.run(4);
-    const want = drawn(readRow(c.M.HEAPU8, c.E.daterow()), open), got = lit(c.cells());
+    const want = drawn(words(c), open), got = lit(c.cells());
     if (want !== got) wrong.push(`${JSON.stringify(text)} ${open ? 'open' : 'folded'}: ${want}, the board ${got}`);
   }
   check('120 texts', !wrong.length, `${wrong.length} differ, the first: ${wrong[0]}`);

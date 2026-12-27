@@ -85,4 +85,9 @@ emcc main_redir.o $ASTRO_O zonedetect.o stm32_shim.c emu_data.o hal_behav.o \
   -sSINGLE_FILE=1 \
   -o ../clock-fw.mjs
 
-echo "OK -> ../clock-fw.mjs  ($(date +%H:%M:%S))"
+# The date board's image, as it is flashed: the app runs it in an emulated processor (js/date-board.js).
+node -e 'const fs = require("fs"), image = fs.readFileSync(process.argv[1]).toString("base64");
+  fs.writeFileSync(process.argv[2], `export default Uint8Array.from(atob("${image}"), (c) => c.charCodeAt(0));\n`);' \
+  ../firmware/qspi/output/fwd.bin ../date-fw.mjs
+
+echo "OK -> ../clock-fw.mjs, ../date-fw.mjs  ($(date +%H:%M:%S))"

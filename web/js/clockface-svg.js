@@ -6,7 +6,7 @@
 // in the firmware's own H-units, the browser rasterizes at native resolution: always crisp,
 // no dpr / backing-store bookkeeping.
 
-import { CLOCKFACE_CORE } from './clockface.js?v=95';
+import { CLOCKFACE_CORE } from './clockface.js?v=96';
 import { COLON, DIGITS_X0, HEAD, HOLE, MODULE, PANE, RECTS, SHEET, partList } from './clock-parts.js?v=3';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -58,7 +58,7 @@ export function createClockFaceSVG(container, opts = {}) {
   const {
     SEG_POLYS, GLYPH, GEO, segOn,
     DP_DIA, DP_OFF_X, DP_OFF_Y, DASH,
-    dateCells, timeByte, timePoint, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
+    dateShown, timeByte, timePoint, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
     DEFAULT_TOKENS,
   } = CLOCKFACE_CORE;
 
@@ -478,7 +478,7 @@ export function createClockFaceSVG(container, opts = {}) {
 
     for (let ri = 0; ri < layout.rows.length; ri++) {
       const row = layout.rows[ri];
-      if (row.type === 'date') renderDateRow(ri, row, model.dateRow);
+      if (row.type === 'date') renderDateRow(ri, row, model);
       else renderTimeRow(ri, row, timeModel, step);
     }
   }
@@ -545,7 +545,7 @@ export function createClockFaceSVG(container, opts = {}) {
     const row = layout.rows[0];
     if (!row) return out;
     if (row.type === 'date') {
-      const { byte, dp } = dateCells(model.dateRow || '', state.inverted);
+      const { byte, dp } = dateShown(model, state.inverted);
       for (let i = 0; i < 10; i++) {
         const segs = new Array(7).fill(0);
         for (let s = 0; s < 7; s++) if (byte[i] >= 0 && segOn(byte[i], s)) segs[s] = 1;
@@ -637,8 +637,8 @@ export function createClockFaceSVG(container, opts = {}) {
     }
   }
 
-  function renderDateRow(ri, row, str) {
-    const { byte, dp } = dateCells(str, state.inverted), rowCells = cellEls[ri];
+  function renderDateRow(ri, row, model) {
+    const { byte, dp } = dateShown(model, state.inverted), rowCells = cellEls[ri];
     for (let i = 0; i < 10; i++) paintGlyph(rowCells[i], byte[i], dp[i]);
   }
 

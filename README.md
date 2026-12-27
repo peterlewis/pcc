@@ -31,7 +31,7 @@ A browser app for the [Precision Clock Mk IV](https://mitxela.com/projects/preci
 
 ## The clock face is the real firmware
 
-The C source that flashes to the physical clock is compiled to WebAssembly and runs in the page: real NMEA parsing, real PPS discipline, real display latching. Feed it a simulated GPS and watch it acquire, lock and hold over, or plug in a clock and the same code draws what yours is doing.
+The C source that flashes to the physical clock is compiled to WebAssembly and runs in the page: real NMEA parsing, real PPS discipline, real display latching. The date row comes from the clock's second board, which runs the very image that is flashed, in an emulated processor. Feed it a simulated GPS and watch it acquire, lock and hold over, or plug in a clock and the same code draws what yours is doing.
 
 - **Standby**: no clock, no simulation. The face shows your system time and the telemetry stays empty.
 - **Simulation**: opt-in and labelled. A virtual GPS, with real satellite positions from live TLEs, feeds the firmware's own reception path.

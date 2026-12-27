@@ -186,6 +186,19 @@ test('a decimal point is a lamp of its digit: top left on the date board, bottom
     assert.deepEqual(show(board('date', { inverted: true }), '0123456789.'), [0]);
 });
 
+test('the date face lights the lamps that the date board lights, whatever the text says', () => {
+    const none = () => new Array(10).fill(0), dark = () => new Array(10).fill(false);
+    const folded = { byte: none(), dp: dark() }, open = { byte: none(), dp: dark() };
+    folded.byte[2] = 0x49; folded.dp[4] = true; open.byte[7] = 0x7f;
+    const frame = { dateRow: '88.88888888', dateLamps: [folded, open], time: null };
+    for (const [inverted, want] of [[false, folded], [true, open]]) {
+        const { face, lamps } = board('date', { inverted });
+        face.applyDeviceFrame(frame);
+        assert.deepEqual(lamps().map((c) => +c.n.attrs.opacity > 0.6), want.dp, 'the points');
+        assert.deepEqual(face.computeField(frame).map((c) => c.segs.reduce((b, on, i) => b | on << i, 0)), want.byte, 'the segments');
+    }
+});
+
 test('a drawn button passes its press and its release on, and a finger can hit it', () => {
     const said = [], tell = (word) => (id) => said.push(word + ' ' + id);
     const b = board('date', { onButton: tell('click'), onButtonDown: tell('down'), onButtonUp: tell('up') });

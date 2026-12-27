@@ -154,7 +154,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=95'), import('./clockface-svg.js?v=119'), import('./sim.js?v=114'), import('./charts.js?v=117'), import('./realdev.js?v=138'), import('./emu-driver.js?v=59'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=96'), import('./clockface-svg.js?v=120'), import('./sim.js?v=114'), import('./charts.js?v=117'), import('./realdev.js?v=138'), import('./emu-driver.js?v=60'), import('./ppsts.js?v=19'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) kept.remove(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -510,7 +510,7 @@ class Component extends DcLite {
   // emulator emits, so it flows through applyDeviceFrame unchanged — no fabricated precision.
   // The clock's menu works without GPS, so Standby has it too: the firmware's text on the date row, over the time of
   // this computer. (In a simulation and with a clock the firmware draws both rows, and keeps its time under the menu.)
-  paintStandby() { this.paintFaceAt(Date.now(), this.emu && this.emu.menuState && this.emu.menuState().layer !== 0 ? this.emu.frame().dateRow : null); }
+  paintStandby() { this.paintFaceAt(Date.now(), this.emu && this.emu.menuState && this.emu.menuState().layer !== 0 ? this.emu.frame() : null); }
   // Start / stop SIMULATION: the emulator becomes a simulated clock, and the session reads what it sends (sim.js). A clock and a simulation never run together: the clock wins.
   setSim(on) {
     on = !!on;
@@ -4480,11 +4480,12 @@ class Component extends DcLite {
     if (this.drawCharts) this.drawCharts();
     this.setState({});
   }
-  // Paint the six emulator faces to a wall-clock time (STANDBY = now; REVIEW = the playhead).
-  paintFaceAt(ms, row) {
+  // Paint the six emulator faces to a wall-clock time (STANDBY = now; REVIEW = the playhead). `menu`: a frame of the
+  // firmware, whose date row is shown.
+  paintFaceAt(ms, menu) {
     const two = (n) => [Math.floor(n / 10), n % 10], d = new Date(ms + this.zoneNow(ms).offset * 1000);
-    const big = [...two(d.getUTCHours()), ...two(d.getUTCMinutes()), ...two(d.getUTCSeconds())], dateRow = row ?? d.toISOString().slice(0, 10);
-    const frame = this._frame = { dateRow, time: { mode: 'cells', big, small: ['DASH', 'DASH', 'DASH'], dp: false, colonsOn: true, colonStep: 0 } };
+    const big = [...two(d.getUTCHours()), ...two(d.getUTCMinutes()), ...two(d.getUTCSeconds())], dateRow = menu ? menu.dateRow : d.toISOString().slice(0, 10);
+    const frame = this._frame = { dateRow, dateLamps: menu ? menu.dateLamps : null, time: { mode: 'cells', big, small: ['DASH', 'DASH', 'DASH'], dp: false, colonsOn: true, colonStep: 0 } };
     const bright = Math.pow(this.state.brightness, this.state.gamma);
     for (const k of this.EMU_FACES) {
       const f = this.faces[k]; if (!f) continue;

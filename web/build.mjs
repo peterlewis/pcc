@@ -18,15 +18,15 @@ const kb = (s) => Math.round(s / 1024);
 //    emulator can never drift from the clock4 firmware. CI installs emsdk + checks out the
 //    web/emu/firmware submodule; locally it uses your emcc + the submodule (or the dev worktree).
 //    The build is byte-deterministic (verified: identical output run-to-run).
-const fwOut = resolve(web, 'emu', 'clock-fw.mjs');
+const fwOut = ['clock-fw.mjs', 'date-fw.mjs'].map((f) => resolve(web, 'emu', f));   // the time board, and the date board's image
 const hasEmcc = (() => { try { execSync('emcc --version', { stdio: 'ignore' }); return true; } catch { return false; } })();
 if (hasEmcc) {
   console.log('[fw] emcc → emu/clock-fw.mjs (compiling firmware from source)');
   execSync('bash build.sh', { cwd: resolve(web, 'emu', 'phase1'), stdio: 'inherit' });
-} else if (existsSync(fwOut)) {
-  console.warn('[fw] emcc not found — using the existing emu/clock-fw.mjs (install emscripten to rebuild from source)');
+} else if (fwOut.every((f) => existsSync(f))) {
+  console.warn('[fw] emcc not found — using the existing emu/clock-fw.mjs and emu/date-fw.mjs (install emscripten to rebuild from source)');
 } else {
-  console.error('[fw] FATAL: no emcc and no prebuilt emu/clock-fw.mjs. Install emscripten and run: git submodule update --init web/emu/firmware');
+  console.error('[fw] FATAL: no emcc and no prebuilt emu/clock-fw.mjs and emu/date-fw.mjs. Install emscripten and run: git submodule update --init web/emu/firmware');
   process.exit(1);
 }
 

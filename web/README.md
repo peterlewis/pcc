@@ -48,12 +48,14 @@ web/
 │   ├── dateboard/      #   the date board: the image that is flashed, in an emulated STM32L010, joined to the time board
 │   ├── sim-gps.mjs     #   the virtual GPS of a simulation
 │   ├── test.mjs        #   runs every suite
-│   └── clock-fw.mjs    #   compiled WASM (gitignored; built from source)
+│   ├── clock-fw.mjs    #   compiled WASM (gitignored; built from source)
+│   └── date-fw.mjs     #   the date board's image, as a module (gitignored; made by build.sh)
 └── js/
     ├── app-controller.js   # the app: state machine, rooms, the rAF drive loop, all bindings
     ├── dc-lite.js          # tiny template/reactive-render runtime
     │                       # The clock on the page
     ├── emu-driver.js       # wraps the WASM firmware + virtual GPS + input shims
+    ├── date-board.js       # the date row: what the emulated date board lights
     ├── clockface.js / clockface-svg.js  # the glyphs, and the face that draws the firmware's frames
     ├── clock-parts.js      # the clock in millimetres, from the drawings in the firmware's cad folder
     ├── default-config.js   # the golden config.txt the app + emulator boot from

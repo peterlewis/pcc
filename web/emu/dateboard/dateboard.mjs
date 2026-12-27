@@ -111,11 +111,12 @@ export class DateBoard {
 
   // ── what the pins light ────────────────────────────────────────────────────────────────────────────────────
   // Ten cells from left to right for somebody who looks at the board. Bit 0 to 6 are the segments a to g, seen
-  // upright. A digit that was not lit for a millisecond is dark: the balance leaves digits out for shorter.
-  row() {
+  // upright. A digit that was not lit `within` so many seconds is dark. By default a millisecond: at the rate of the
+  // default file the balance leaves digits out for shorter. At any rate and balance 5 ms are enough.
+  row(within = 1e-3) {
     const cells = [], now = this.cpu.cycles;
     for (let i = 0; i < 10; i++) {
-      const s = this.shown[i], word = now - s.at < HZ / 1000 ? s.word : 0;
+      const s = this.shown[i], word = now - s.at < HZ * within ? s.word : 0;
       let segments = (word >> 4) & 0x7f; const point = !!(word & (i < 5 ? 1 : 0x4000));
       if (this.pins.turned) segments = turnCell(segments);
       cells.push({ segments, point });
