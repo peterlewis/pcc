@@ -222,6 +222,17 @@ test('EXPORT: the browser records when pccd does not', async () => {
     assert.deepEqual(list(rec()).map((r) => r[2]), [false, false], 'nothing to save yet');
 });
 
+test('EXPORT: CLEAR is there as long as the log holds an ended session, for the place in it', async () => {
+    const app = await standby(), tl = app.telemetryLog;
+    let ended = [{ sessionId: 'old', observerLat: 51.4779, observerLon: -0.0015 }];
+    Object.assign(tl, { streamInfo: async () => null, minuteSpans: async () => [], estimateBytes: async () => 0, ended: async () => ended });
+    await app.refreshTelStats();
+    assert.equal(app.rv().telClearOff, false);
+    ended = [];
+    await app.refreshTelStats();
+    assert.equal(app.rv().telClearOff, true, 'nothing is left to clear');
+});
+
 test('EXPORT: the downloads of this session', async (t) => {
     const files = (app) => mod(app, 'export', 'Downloads of this session'), none = await standby();
     assert.deepEqual(list(files(none)).map((r) => r[2]), Array(5).fill(false));

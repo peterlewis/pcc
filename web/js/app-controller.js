@@ -5,7 +5,7 @@
 import { DcLite } from './dc-lite.js?v=94';
 import * as ASTRO from './astro-fw.js?v=91';
 import * as DS from './datasources.js?v=90';
-import { TelemetryLog } from './telemetrylog.js?v=9';
+import { TelemetryLog } from './telemetrylog.js?v=10';
 import { kept } from './store.js?v=1';
 import { prepReview, drawReview, tAtX } from './review.js?v=5';
 import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './streamreplay.js?v=18';
@@ -4247,7 +4247,7 @@ class Component extends DcLite {
       recNote: note, recNoteOn: !!note,
       telOn: !!(tl && tl.enabled), onTelLog: () => { if (tl) { tl.setEnabled(!tl.enabled); this.setState({}); } },
       telRetVal: String(kept), onTelRet: (e) => { if (tl) tl.setRetention(+e.target.value).then(() => this.refreshTelStats()); },
-      telClearOff: !(s && (si || s.days)),
+      telClearOff: !(s && (si || s.days || s.ended)),                  // an ended session holds the place of its clock
       onTelClear: () => {
         if (!tl || !confirm('Delete the browser log? The stream and the summaries are erased.')) return;
         tl.clear().then(() => {
@@ -4282,10 +4282,10 @@ class Component extends DcLite {
     const tl = this.telemetryLog;
     if (!tl) return;
     try {
-      const [stream, spans, bytes] = await Promise.all([tl.streamInfo(), tl.minuteSpans(), tl.estimateBytes()]);
+      const [stream, spans, bytes, ended] = await Promise.all([tl.streamInfo(), tl.minuteSpans(), tl.estimateBytes(), tl.ended()]);
       const days = new Set();
       for (const x of spans) for (let d = Math.floor(x.m0 / 86400); d <= Math.floor(x.m1 / 86400); d++) days.add(d);
-      this._telStats = { stream, days: days.size, bytes };
+      this._telStats = { stream, days: days.size, bytes, ended: ended.length };
       this.setState({});
     } catch (e) { /* ignore */ }
   }

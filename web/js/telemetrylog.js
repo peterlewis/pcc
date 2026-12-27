@@ -43,6 +43,7 @@ export class TelemetryLog extends EventTarget {
     super();
     this._db = null;
     this._sid = null;                 // current session id (null when not connected)
+    this._row = null;                 // its row in the sessions
     this._lastT = -1;                 // last whole-second written (dedupe)
     this._minAccum = null;            // { m, ... } accumulator for the in-progress minute
     this._count = 0;                  // lines written this session (for the sessions row)
@@ -94,6 +95,7 @@ export class TelemetryLog extends EventTarget {
       observerLat: meta.observerLat ?? null, observerLon: meta.observerLon ?? null,
       portLabel: meta.portLabel || '', rawCount: 0,
     };
+    this._row = row;
     this._put(STORE_SESSIONS, row);
     return this._sid;
   }
@@ -219,7 +221,18 @@ export class TelemetryLog extends EventTarget {
       ppmMin: a.ppmMin === Infinity ? null : a.ppmMin, ppmMax: a.ppmMax === -Infinity ? null : a.ppmMax,
     };
     this._put(STORE_MINUTE, row);
+    this._keepSession();
     this._minAccum = null;
+  }
+  // CLEAR or the clean-up in another tab takes the row of this session with the old ones: it cannot know that the
+  // session is open here. A minute without its session is found by nothing, so the row is put back.
+  _keepSession() {
+    const row = this._row;
+    if (!this._db || !row || this._writeFailed) return;
+    try {
+      const os = this._db.transaction(STORE_SESSIONS, 'readwrite').objectStore(STORE_SESSIONS), rq = os.get(row.sessionId);
+      rq.onsuccess = () => { if (!rq.result) os.put(row); };       // in one transaction: the end of the session comes after it
+    } catch { /* the next minute looks again */ }
   }
 
   // --- the stream's read path (REVIEW's replay source without pccd) ------------------------------
@@ -401,13 +414,15 @@ export class TelemetryLog extends EventTarget {
   }
 
   // --- clear ---------------------------------------------------------------
+  // The sessions that CLEAR takes: all but the one that is open here.
+  async ended() { return (await this.sessions()).filter((s) => s.sessionId !== this._sid); }
   // The stream, the summaries and the sessions go. A session's row holds the place of its clock, so it does not
   // stay when the log is cleared. The row of the session that is open stays: its next minutes belong to it.
   async clear() {
     this._minAccum = null; this._lastT = -1; this._chunk = null; this._pre = [];
     await this._ready;
     if (!this._db) return;
-    const ended = (await this.sessions()).filter((s) => s.sessionId !== this._sid);
+    const ended = await this.ended();
     await new Promise((resolve) => {
       const tx = this._db.transaction([STORE_LINES, STORE_MINUTE, STORE_SESSIONS], 'readwrite');
       tx.objectStore(STORE_LINES).clear();

@@ -19,7 +19,12 @@ function database(rows) {
             tx.objectStore = (name) => ({
                 clear() { rows[name] = []; },
                 delete(key) { if (name === 'sessions') rows.sessions = rows.sessions.filter((s) => s.sessionId !== key); },
-                put() { return (tx.request = {}); },
+                put(row) {
+                    const same = (r) => name !== 'lines' && r.sessionId === row.sessionId && r.m === row.m;
+                    rows[name] = rows[name].filter((r) => !same(r)).concat(row);
+                    return (tx.request = {});
+                },
+                get(key) { const rq = { result: rows[name].find((r) => r.sessionId === key) }; queueMicrotask(() => rq.onsuccess()); return rq; },
                 getAll() { const rq = { result: rows[name].slice() }; queueMicrotask(() => rq.onsuccess()); return rq; },
                 openCursor(range) {                                   // the minute rows of one session
                     const c = {}, of = () => rows[name].find((r) => r.sessionId === range.lower[0]);
@@ -63,6 +68,22 @@ test('CLEAR takes the sessions with it, and the places in them: only the one tha
     await tl.clear(); await tick(5);
     assert.deepEqual([rows.lines.length, rows.minute.length], [0, 0]);
     assert.equal(ids(rows.sessions), 'live');
+});
+
+test('CLEAR in another tab: the session that this one records has its row again with the next minute', async () => {
+    const rows = { lines: [], sessions: [], minute: [] }, here = log(rows), there = log(rows), id = await here.beginSession({ observerLat: 51.4779, observerLon: -0.0015 });
+    there._sid = null;
+    await there.clear(); await tick(5);
+    assert.equal(ids(rows.sessions), '', 'the other tab cannot know that it is open');
+    here._accumulateMinute({ t: 60, sats: [] }); here._flushMinute(); await tick(5);
+    assert.deepEqual([ids(rows.sessions), ids(rows.minute)], [id, id], 'ARCHIVE and the clean-up go by the sessions: a minute without one is lost to both');
+    await here.endSession(); await tick(5);
+    assert.ok(rows.sessions[0].disconnectAt, 'and it ends like any other');
+});
+
+test('the sessions that CLEAR would take are counted without the one that is open', async () => {
+    const tl = log(stored());
+    assert.equal(ids(await tl.ended()), 'ended lately');
 });
 
 test('a write that the browser gives up at the end, as with a full disk, ends the recording', () => {
