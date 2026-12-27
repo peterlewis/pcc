@@ -503,9 +503,11 @@ name is refused.
 
 ## Protocol (WebSocket, text frames)
 
-- daemon → client: `#PCCD v1 device=<path>` once, then every serial line verbatim.
+- daemon → client: `#PCCD v1 device=<path>` once, then every serial line as it came. A byte above 127
+  goes out as `?`, because a browser ends a connection that brings it a byte that is not text.
 - client → daemon: one command per frame, e.g. `nmea = all`; the daemon appends
-  CRLF and writes it to the port. Non-printable characters are dropped.
+  CRLF and writes it to the port. Non-printable characters are dropped. The message has to come whole:
+  a client that splits one is disconnected, because half a command is another command.
 - daemon → client, when a command of that client was not written to the clock (no clock, or its
   port takes no more): `pccd:command not-sent <command>` for the first one, and
   `pccd:command sent-again <n>` when a command of that client is written again, with how many
