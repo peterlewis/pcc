@@ -12,7 +12,7 @@
 //
 // Chromium only (Web Serial). Gate the connect button on isSupported().
 
-import { Clock, BridgeClock } from './serial.js?v=29';
+import { Clock, BridgeClock } from './serial.js?v=30';
 import { ClockSession } from './clock-session.js?v=3';
 import { fromBytes, toBytes } from './clock-settings.js?v=6';
 import { parseGGA, parseRMC, parseGSA, sentenceOK, Satellites } from './nmea.js?v=5';
@@ -513,8 +513,9 @@ export function createRealDevice(session, opts = {}) {
         // dead direct device deserves the same treatment.
         checkRxStale(nowMs = Date.now()) {
             // The app looks once a second. A longer gap means that the page did not run: the computer slept. Nothing
-            // arrived in that time, and the clock is not gone for it. The 8 s count from this look.
-            if (lookedT && nowMs - lookedT > 4000) wokeT = nowMs;
+            // arrived in that time, and the clock is not gone for it. The 8 s count from this look. Once for each
+            // silence: the page of a tab in the background is run about once a minute, and that is no sleep.
+            if (lookedT && nowMs - lookedT > 4000 && wokeT <= lastRxT) wokeT = nowMs;
             lookedT = nowMs;
             if (!S.real || !S.connected || !lastRxT) return false;
             if (nowMs - Math.max(lastRxT, wokeT) <= 8000) return false;

@@ -182,6 +182,17 @@ test('a computer that slept has not lost its clock: the silence counts from when
     assert.equal(rd.checkRxStale(woke + 9000), true, 'and a clock that stays silent after that is gone');
 });
 
+test('a tab in the background, which looks once a minute, still sees that the clock is gone', async () => {
+    const b = fakeBridge(), S = (await newSession()).S, rd = createRealDevice({ S });
+    await rd.connect();
+    b.line(ALL[1]);
+    const at = Date.now();
+    for (let s = 1; s <= 3; s++) rd.checkRxStale(at + s * 1000);
+    assert.equal(rd.checkRxStale(at + 60e3), false, 'the first look after a gap can be a wake');
+    assert.equal(rd.checkRxStale(at + 120e3), true, 'the next one, with no line in between, is none');
+    assert.equal(S.real, false);
+});
+
 test('a lost connection sends nothing', async () => {
     const b = fakeBridge(), S = (await newSession()).S, rd = createRealDevice({ S });
     await rd.connect();
