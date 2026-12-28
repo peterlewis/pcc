@@ -173,7 +173,10 @@ class Component extends DcLite {
       section: savedSec && this.SECTIONS.includes(savedSec) ? savedSec : 'display',
     }, () => this.paintBar());
     this.state.pocketHas = this.state.section !== 'display';
-    this.reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+    this.reduced = still && still.matches;
+    // The person may change it while the page is open. A clock on its way is in its place at once then.
+    if (still) still.addEventListener('change', (e) => { this.reduced = e.matches; this.settleClock(); });
     if (this.reduced) this.state.globeRotate = false;
     // Where the firmware in this page comes from, for UPDATES. build.mjs writes it; without a build there are dashes.
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
@@ -1041,7 +1044,7 @@ class Component extends DcLite {
   dressStage() {
     const place = this.placeShown(), E = this.els, el = place.lat == null ? NaN : ASTRO.sunPos(this.viewNowMs(), place.lat, place.lon).el;
     const of = (name) => backdrop(name, { own: this.state.stageOwn, el }), drop = this.drop = of(this.state.stageDrop);
-    this._dressed = { at: Date.now(), place: place.name };
+    this._dressed = { at: this.viewNowMs(), place: place.name };
     if (E.stage) for (const [name, value] of [['wall-a', drop.wallA], ['wall-b', drop.wallB], ['floor-a', drop.floorA], ['floor-b', drop.floorB], ['lamp', drop.lamp],
       ['gloss', drop.gloss], ['spill-a', `rgba(255,59,46,${drop.spill})`], ['shade-a', drop.shade]]) E.stage.style.setProperty('--' + name, value);
     this.setState({}, () => {                              // the keys are in the page then
@@ -1063,14 +1066,15 @@ class Component extends DcLite {
     this.repaintFace();
   }
   focusStage() { if (this.els.stage) this.els.stage.focus({ preventScroll: true }); }
-  /// In each frame. The sky changes once a minute, and at once when the page shows another place. The bar goes 3 s after
-  /// the last movement, key or touch, and stays while the pointer is on it, the focus is in it, or the colour field may be open.
+  /// In each frame. The sky changes with each minute of the time that the page shows, and at once when it shows another
+  /// place. The bar goes 3 s after the last movement, key or touch, and stays while the pointer is on it, the focus is in
+  /// it, or the colour field may be open.
   stageTick(now) {
     if (this.state.phase !== 'stage') return;
     this._idle ??= now;
     const bar = this.els.stageBar, held = this._choosing || !!bar && ((!this._touched && bar.matches(':hover')) || bar.contains(document.activeElement));
     if (!this.state.barRest && !held && Math.abs(now - this._idle) >= 3000) this.setState({ barRest: true });
-    if (Math.abs(now - this._dressed.at) >= 60000 || this._dressed.place !== this.placeShown().name) this.dressStage();
+    if (Math.abs(this.viewNowMs() - this._dressed.at) >= 60000 || this._dressed.place !== this.placeShown().name) this.dressStage();
   }
   wakeBar() { this._idle = null; this._choosing = false; if (this.state.barRest) this.setState({ barRest: false }); }
   /// The pointer on the stage. A touch that brings the bar back does nothing else: its click goes nowhere.
@@ -2592,13 +2596,14 @@ class Component extends DcLite {
   }
   // The rooms as the rail shows them, from top to bottom.
   get RAIL() { return ['display', 'sky', 'timing', 'device', ...(this.DATALINK_SHOW ? ['datalink'] : [])]; }
-  /// A control that goes away while it has the focus (Connect, when the clock is there) hands it to the first one that is left
-  /// beside it, and else to the page: the keyboard and a screen reader go on from there.
+  /// A control that goes away while it has the focus (Connect, when the clock is there), or can no longer be pressed (the
+  /// fold key of the header, when FACE opens), hands it to the first one that is left beside it, and else to the page: the
+  /// keyboard and a screen reader go on from there.
   render() {
     const had = document.activeElement, around = [], main = this.els.main;
     for (let p = had && had.parentElement; p && !p.matches('.page, .app__frame, .app'); p = p.parentElement) around.push(p);
     super.render();
-    if (!around.length || (had.isConnected && !around.some((p) => p.style.display === 'none'))) return;
+    if (!around.length || (had.isConnected && !had.matches(':disabled') && !around.some((p) => p.style.display === 'none'))) return;
     for (const p of around) for (const el of p.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href]')) if (el.offsetParent) return el.focus({ preventScroll: true });
     if (main && main.focus) main.focus({ preventScroll: true });
   }

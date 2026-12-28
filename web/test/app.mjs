@@ -35,15 +35,15 @@ const bytes = (v) => (typeof v === 'string' ? new TextEncoder().encode(v) : new 
 /// `entry`: 'skip' starts in the app, as most tests want it, and 'stage' where the page opens for a person.
 /// `app.geo` answers the browser's question for the location: app.geo.answer(lat, lon) or app.geo.refuse().
 export async function startApp({ files = {}, clock = true, pccd = true, local = {}, left = false, health = {}, lost, web: pages = {}, entry = 'skip' } = {}) {
-    const listeners = () => ({ addEventListener() {}, removeEventListener() {} });
     const heard = { window: [], document: [] };      // what the app listens to, on the two that hear everything
     const ears = (at) => ({ addEventListener: (type, fn, capture) => { heard[at].push({ type, fn, capture: !!(capture && (capture === true || capture.capture)) }); }, removeEventListener: (type, fn) => { heard[at] = heard[at].filter((l) => l.type !== type || l.fn !== fn); } });
     const page = { protocol: 'http:', hostname: 'localhost', host: 'localhost:4192', port: '4192', pathname: '/', search: '', hash: '', origin: 'http://localhost:4192', href: 'http://localhost:4192/', reload() {}, replace() {}, assign() {} };
     const bar = { content: '' };                     // <meta name="theme-color">
     set('document', { baseURI: web.href, getElementById: () => ({ nodeType: 9 }), querySelector: (q) => (q.startsWith('meta') ? bar : null), documentElement: { dataset: {} }, visibilityState: 'visible', ...ears('document') });
     set('getComputedStyle', (el) => ({ getPropertyValue: (name) => (el || document.documentElement).dataset.theme + ' ' + name }));
+    const still = { on: true, heard: [] };           // the one question of the app: does the person want less motion?
     let started = null;                              // the app puts itself here before it starts: then its way in is chosen
-    set('window', { get __pcc() { return started; }, set __pcc(app) { started = app; app.props.entry = entry; }, ...ears('window'), matchMedia: () => ({ matches: true, ...listeners() }), location: page, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1 });
+    set('window', { get __pcc() { return started; }, set __pcc(app) { started = app; app.props.entry = entry; }, ...ears('window'), matchMedia: () => ({ get matches() { return still.on; }, addEventListener: (type, fn) => still.heard.push(fn), removeEventListener() {} }), location: page, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1 });
     set('location', page);
     const geo = { asked: [], answer: (lat, lon) => geo.asked.splice(0).forEach((q) => q.yes({ coords: { latitude: lat, longitude: lon } })), refuse: () => geo.asked.splice(0).forEach((q) => q.no({ code: 1 })) };
     set('navigator', { geolocation: { getCurrentPosition: (yes, no) => geo.asked.push({ yes, no }) } });
@@ -91,6 +91,8 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     const app = window.__pcc;
     app.bridge = bridge; app.geo = geo;
     app.rv = () => app.renderVals();
+    /// The person turns reduced motion off (`true`: things move) or on, while the page is open.
+    app.motion = (moves) => { still.on = !moves; for (const fn of still.heard) fn({ matches: still.on }); };
     /// `ms` of the app's running time, one drawn frame every 100 ms.
     app.frame = (ms = 100) => { for (let t = 0; t < ms; t += 100) { app._emuLast = app._idleLast = performance.now() - 100; app.driveEmu(); app.stageTick(Date.now()); } };
     /// The next frame of the browser: what the app has asked for with requestAnimationFrame, its own loop too.

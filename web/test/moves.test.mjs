@@ -311,6 +311,30 @@ test('the window changes, or the page goes out of sight, while the clock comes t
     }
 });
 
+// The person may turn reduced motion on while the page is open, and off again.
+test('reduced motion turned on in the middle of a move: the clock is in its final state at once', async () => {
+    const cases = {
+        'Open, the flight': [{ bay: 'stacked' }, 'stageClock', (app) => app.openStage(), (app) => assert.deepEqual([app.state.phase, app.state.pocketHas, app.state.lifted, app.els.dispBar.style.visibility || ''], ['app', false, false, ''])],
+        'Open, the fold': [{ bay: 'flat' }, 'dateHalf', (app) => app.openStage(), (app) => assert.deepEqual([app.state.phase, app.state.facePose, app.state.lifted], ['app', 'flat', false])],
+        'Clock only, the flight': [{ entry: 'skip', bay: 'stacked' }, 'stageClock', (app) => app.showStage(), (app) => atRest(app, 'stacked')],
+        'Clock only, the fold': [{ entry: 'skip', bay: 'flat' }, 'linkWrap', (app) => app.showStage(), (app) => atRest(app, 'stacked')],
+        'a pose key of the stage': [{}, 'dateHalf', (app) => app.setStagePose('flat'), (app) => atRest(app, 'flat')],
+        'to the header': [flat, 'stageClock', (app) => app.go('timing'), (app) => seated(app, true, 'the header')],
+        'to FACE': [atHeader, 'stageClock', (app) => app.go('display'), (app) => seated(app, false, 'FACE')],
+        'to the header, with the fold': [{ ...atHeader, bay: 'stacked' }, 'hdrFoldWrap', (app) => app.go('display'), (app) => { seated(app, false, 'FACE'); assert.deepEqual([app._hdrFolding, app.state.hdrPose], [false, 'open']); }],
+        'the fold on FACE': [flat, 'dispFoldWrap', (app) => app.setFacePose('stacked'), (app) => { seated(app, false, 'FACE'); assert.deepEqual([app._faceFolding, app.state.facePose], [false, 'stacked']); }],
+        'the fold of the header': [atHeader, 'hdrFoldWrap', (app) => app.foldPocket(true), (app) => { seated(app, true, 'the header'); assert.deepEqual([app._hdrFolding, app.state.hdrPose], [false, 'closed']); }],
+    };
+    for (const [what, [opts, part, act, there]] of Object.entries(cases)) {
+        const app = await page({ ...opts, held: [part] }); delete app.canAnimate; app.props.stackFoldTempo = 8;
+        assert.equal(app.canAnimate(), false, 'the page has opened with it'); app.motion(true); assert.equal(app.canAnimate(), true, what);
+        act(app); await app.began(part); app.motion(false); const n = app.log.length;
+        assert.equal(app.reduced, true, what); there(app);
+        await until(() => !app._moving, what); there(app); assert.equal(app.log.length, n, what + ': and nothing moves after it');
+        app.motion(true); await new Promise((done) => setTimeout(done, 5)); there(app); assert.equal(app.log.length, n, what + ': nor when it is off again');
+    }
+});
+
 // The light and the shade on a floor belong to the clock that stands on it.
 test('the floor of the bay has no light and no shade while the clock is away', async () => {
     const app = await page({ held: ['stageClock'], bay: 'stacked' }), away = () => has(one(show(app), '.face__stage'), 'data-away');

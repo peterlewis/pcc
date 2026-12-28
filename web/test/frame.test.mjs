@@ -58,9 +58,9 @@ test('MONITOR: its button says if it is open, and closed it cannot be reached', 
 test('a control that goes away hands the focus to the one left beside it, and else to the page', async () => {
     const app = inside(await startApp({ pccd: false })), engine = Object.getPrototypeOf(Object.getPrototypeOf(app)), draw = engine.render;
     const el = (cls, ...kids) => {
-        const e = { style: {}, isConnected: true, parentElement: null, matches: (q) => q.split(', ').includes(cls), focus() { document.activeElement = e; },
+        const e = { style: {}, isConnected: true, parentElement: null, disabled: false, matches: (q) => (q === ':disabled' ? e.disabled : q.split(', ').includes(cls)), focus() { document.activeElement = e; },
             get offsetParent() { for (let p = e; p; p = p.parentElement) if (p.style.display === 'none') return null; return document; },
-            querySelectorAll: () => kids.flatMap((k) => [...(k.cls === 'button' ? [k] : []), ...k.querySelectorAll()]) };
+            querySelectorAll: () => kids.flatMap((k) => [...(k.cls === 'button' && !k.disabled ? [k] : []), ...k.querySelectorAll()]) };
         e.cls = cls; for (const k of kids) k.parentElement = e;
         return e;
     };
@@ -72,6 +72,12 @@ test('a control that goes away hands the focus to the one left beside it, and el
     render(() => { off.style.display = 'none'; on.style.display = 'contents'; }); assert.equal(document.activeElement, leave, 'Connect is gone, and Disconnect is there');
     render(() => { leave.isConnected = false; on.style.display = 'none'; }); assert.equal(document.activeElement, other, 'nothing is left in its line');
     render(() => { room.style.display = 'none'; }); assert.equal(document.activeElement, app.els.main, 'nor in its room');
+    // One that can no longer be pressed is gone for the keyboard too: the fold key of the header, when FACE opens.
+    const fold = el('button'), status = el('button'), dock = el('.dock', fold), head = el('.head', dock, status), off2 = (it) => () => { it.disabled = true; };
+    el('.app', head); fold.focus(); render(() => {}); assert.equal(document.activeElement, fold);
+    render(off2(fold)); assert.equal(document.activeElement, status, 'the one left beside it');
+    render(off2(status)); assert.equal(document.activeElement, app.els.main, 'none is left');
+    document.activeElement = null;
 });
 
 test('what the connection does is said to a screen reader too, in FACE and on CONNECTION', async () => {

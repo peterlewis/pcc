@@ -72,6 +72,24 @@ test('the sky of the stage is that of the place and the time of the page', async
     assert.deepEqual([app.rv().stageSun, wall()], ['SKY: NO FIX', backdrop('ink').wallA]);
 });
 
+test('in REVIEW the sky follows each minute of the playhead, however fast it runs', async (t) => {
+    let now = Date.UTC(2027, 5, 21, 12); at(t, now);
+    const app = await onStage(), wall = () => app.els.stage.style['--wall-a'], dress = app.dressStage; let dressed = 0; app.dressStage = function () { dressed++; dress.call(this); };
+    const colour = (when) => sky(ASTRO.sunPos(when, 51.4779, -0.0015).el).wallA, from = sunAt(0.7);
+    app._reviewing = app._reviewPlaying = true; app._review = { playT: from / 1000 }; app.session.S.fix = { ...app.session.S.fix, valid: true, lat: 51.4779, lon: -0.0015 };
+    app.frame(); dressed = 0; const first = wall();
+    // 120 times as fast as time: 59 s of the computer are nearly two hours of the recording.
+    for (let i = 0; i < 590; i++) { setTime(now += 100); app._review.playT += 12; app.frame(); }
+    const shown = app.viewNowMs(); assert.equal(shown - from, 7080e3);
+    assert.ok([0, 12, 24, 36, 48].some((s) => wall() === colour(shown - s * 1000)), 'the sky is less than a minute old'); assert.notEqual(wall(), first);
+    const says = +app.rv().stageSun.match(/^SUN (\d+\.\d)° OVER THE HORIZON$/)[1], high = ASTRO.sunPos(shown, 51.4779, -0.0015).el;
+    assert.ok(Math.abs(says - high) < 0.3, `it says ${says}°, and the sun is ${high}° high`);
+    assert.equal(dressed, 118, 'once for each minute of the recording');
+    // Paused, its time stands still, and so does the sky.
+    dressed = 0; app._reviewPlaying = false; setTime(now += 600e3); app.frame(); assert.equal(dressed, 0);
+    app._reviewing = false; app.frame(); assert.equal(wall(), colour(now), 'and after REVIEW it is the sky of now');
+});
+
 test('the sky of the stage at a pole, and at a place that is not a number', async (t) => {
     const app = await onStage(); t.after(() => setTime(null));
     const colours = () => Object.entries(app.els.stage.style).filter(([k, v]) => k.startsWith('--') && typeof v === 'string');
