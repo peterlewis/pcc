@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inside, run, startApp, until, withClock, withSim } from './app.mjs';
-import { all, has, name, one, show, words } from './markup.mjs';
+import { tick } from './fakes.mjs';
+import { all, has, live, name, off, one, show, words } from './markup.mjs';
 
 const ROOMS = { FACE: ['display'], SKY: ['satellites', 'signal', 'position', 'ground', 'archive', 'export'], TIMING: ['timing'], DEVICE: ['connect', 'devmodes', 'devbright', 'devconfig', 'devadvanced', 'devupdates'] };
 
@@ -58,9 +59,9 @@ test('MONITOR: its button says if it is open, and closed it cannot be reached', 
 test('a control that goes away hands the focus to the one left beside it, and else to the page', async () => {
     const app = inside(await startApp({ pccd: false })), engine = Object.getPrototypeOf(Object.getPrototypeOf(app)), draw = engine.render;
     const el = (cls, ...kids) => {
-        const e = { style: {}, isConnected: true, parentElement: null, disabled: false, matches: (q) => (q === ':disabled' ? e.disabled : q.split(', ').includes(cls)), focus() { document.activeElement = e; },
+        const e = { style: {}, isConnected: true, parentElement: null, matches: (q) => q.split(', ').includes(cls), focus() { document.activeElement = e; },
             get offsetParent() { for (let p = e; p; p = p.parentElement) if (p.style.display === 'none') return null; return document; },
-            querySelectorAll: () => kids.flatMap((k) => [...(k.cls === 'button' && !k.disabled ? [k] : []), ...k.querySelectorAll()]) };
+            querySelectorAll: () => kids.flatMap((k) => [...(k.cls === 'button' ? [k] : []), ...k.querySelectorAll()]) };
         e.cls = cls; for (const k of kids) k.parentElement = e;
         return e;
     };
@@ -72,12 +73,49 @@ test('a control that goes away hands the focus to the one left beside it, and el
     render(() => { off.style.display = 'none'; on.style.display = 'contents'; }); assert.equal(document.activeElement, leave, 'Connect is gone, and Disconnect is there');
     render(() => { leave.isConnected = false; on.style.display = 'none'; }); assert.equal(document.activeElement, other, 'nothing is left in its line');
     render(() => { room.style.display = 'none'; }); assert.equal(document.activeElement, app.els.main, 'nor in its room');
-    // One that can no longer be pressed is gone for the keyboard too: the fold key of the header, when FACE opens.
-    const fold = el('button'), status = el('button'), dock = el('.dock', fold), head = el('.head', dock, status), off2 = (it) => () => { it.disabled = true; };
-    el('.app', head); fold.focus(); render(() => {}); assert.equal(document.activeElement, fold);
-    render(off2(fold)); assert.equal(document.activeElement, status, 'the one left beside it');
-    render(off2(status)); assert.equal(document.activeElement, app.els.main, 'none is left');
     document.activeElement = null;
+});
+
+// While the clock is on FACE the fold key of the header is disabled, and the kit hides it.
+test('key 1 with the focus on the fold key: FACE opens, and the focus goes on in the header', async (t) => {
+    const app = inside(await startApp({ pccd: false })); app.go('timing'); app.setState({ docked: true, hdrAutoHide: false });
+    const page = live(app, t), fold = one(page.root, '.dock__fold'); fold.focus(); app.forceUpdate(); await tick();
+    assert.deepEqual([document.activeElement === fold, off(fold), page.asked], [true, false, 0], 'a render asks for no style');
+    app.fire('keydown', { key: '1', target: fold }); await tick();
+    assert.deepEqual([app.state.section, !!off(fold)], ['display', true]);
+    assert.equal(document.activeElement.getAttribute('aria-controls'), 'status', 'the first one that is left in the header');
+});
+
+// A control that is disabled by its own press and is still seen keeps the focus. Its neighbour may write to the clock.
+test('Send of CONFIG keeps the focus after its press, and Save to clock does not get it', async (t) => {
+    const app = inside(await startApp({ files: { 'config.txt': 'MODE_ISO8601_STD = on\npage_ms = 3000\n' } })); await until(() => app.appMode() === 'connected' && app.cfgEd.from === 'clock');
+    app.setState({ cfgWrite: true }); app.go('devconfig'); await tick();
+    app.els.cfgEditor = { value: app.cfgEd.text.replace('3000', '5000') }; app.rv().onCfgInput();
+    const page = live(app, t), send = one(page.root, (el) => el.tagName === 'BUTTON' && /^Send/.test(name(el)) && words(el.parentNode).includes('Save to clock')), save = page.find('Save to clock');
+    assert.deepEqual([!!off(send), !!off(save)], [false, false]);
+    send.focus(); send.fire('click'); await tick();
+    assert.deepEqual([!!off(send), !!off(save)], [true, false], 'it is sent, and it can still be saved');
+    assert.equal(document.activeElement === send, true, 'the focus');
+});
+
+test('a key that is held does not press the control that got the focus', async (t) => {
+    const app = inside(await startApp({ pccd: false })); app.go('connect');
+    const { root } = live(app, t);
+    const taken = (key, repeat, target) => { let n = 0; app.fire('keydown', { key, repeat, target, preventDefault() { n++; } }); return n > 0; };
+    /// RELOAD in the header goes away with its press, and its neighbour has the focus.
+    const hand = async () => {
+        app.setState({ appStale: true }); await tick(); const reload = all(root, 'button').find((b) => /RELOAD/.test(words(b)));
+        reload.focus(); assert.equal(taken('Enter', false, reload), false); app.setState({ appStale: false }); await tick();
+        const got = document.activeElement; assert.ok(got && got !== reload && got.tagName === 'BUTTON', 'the neighbour'); return got;
+    };
+    for (const key of ['Enter', ' ']) {
+        const got = await hand(), other = all(root, 'button').find((b) => b !== got);
+        assert.deepEqual([taken(key, true, got), taken(key, true, got), taken(key, true, other), taken('a', true, got)], [true, true, false, false], JSON.stringify(key));
+        app.fire('keyup', { key: 'Shift', target: got }); assert.equal(taken(key, true, got), true, 'another key');
+        app.fire('keyup', { key, target: got }); assert.deepEqual([taken(key, false, got), taken(key, true, got)], [false, false], 'after its release it is as any other');
+    }
+    let got = await hand(); assert.deepEqual([taken('Enter', false, got), taken('Enter', true, got)], [false, false], 'a new press');
+    got = await hand(); app.fire('focusout', { target: got }); assert.equal(taken('Enter', true, got), false, 'the focus has left it');
 });
 
 test('what the connection does is said to a screen reader too, in FACE and on CONNECTION', async () => {

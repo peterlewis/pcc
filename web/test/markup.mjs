@@ -89,3 +89,26 @@ export function enter(app, section, label, value, event = 'input') {
     el.value = value; el.fire(event);
     return el.value;
 }
+
+/// The real page, kept: while the test `t` runs the app writes into it, as in a browser. Its elements can have the focus.
+export function live(app, t) {
+    const view = new DcLite(), root = parse(body), engine = Object.getPrototypeOf(Object.getPrototypeOf(app)), draw = engine.render, make = globalThis.document.createElement, Element = Object.getPrototypeOf(root), css = globalThis.getComputedStyle;
+    const inside = (el) => el.childNodes.flatMap((n) => (n.nodeType === 1 ? [n, ...inside(n)] : []));
+    const is = (el, one) => (one === ':disabled' ? !!off(el) : one === 'a[href]' ? el.tagName === 'A' && has(el, 'href') : one.endsWith(':enabled') ? el.tagName === one.slice(0, -8).toUpperCase() && !off(el) : (el.getAttribute('class') || '').split(/\s+/).includes(one.slice(1)));
+    Object.defineProperties(Element, Object.fromEntries(Object.entries({
+        parentElement: { get() { return this.parentNode; } }, isConnected: { get() { for (let p = this; p; p = p.parentNode) if (p === root) return true; return false; } },
+        offsetParent: { get() { for (let p = this; p; p = p.parentNode) { if (p.style.display === 'none') return null; if (p === root) return root; } return null; } },
+        matches: { value(q) { return q.split(', ').some((o) => is(this, o)); } }, querySelectorAll: { value(q) { return inside(this).filter((el) => el.matches(q)); } },
+        focus: { value() { globalThis.document.activeElement = this; } },
+    }).map(([k, d]) => [k, { ...d, configurable: true }])));
+    // The one style that the app asks for here: is a control hidden while it is disabled? The kit's own rules say so.
+    const kit = readFileSync(new URL('../css/pcc-components.css', import.meta.url), 'utf8'), hides = [...kit.matchAll(/^\.([\w-]+):disabled \{ visibility:hidden; \}/gm)].map((m) => m[1]);
+    let asked = 0; globalThis.getComputedStyle = (el) => (el instanceof Element.constructor ? (asked++, { visibility: off(el) && hides.some((c) => is(el, '.' + c)) ? 'hidden' : 'visible' }) : css(el));
+    view.ref = () => () => {}; view.renderVals = () => app.renderVals();
+    const write = () => { globalThis.document.createElement = paper.createElement; try { draw.call(view); } finally { globalThis.document.createElement = make; } };
+    globalThis.document.createElement = paper.createElement; try { view._scan(root); } finally { globalThis.document.createElement = make; }
+    engine.render = function () { if (this === app) write(); else draw.call(this); }; write();
+    app.els.main = inside(root).find((el) => el.tagName === 'MAIN');
+    t.after(() => { engine.render = draw; globalThis.getComputedStyle = css; globalThis.document.activeElement = null; for (const k of ['parentElement', 'isConnected', 'offsetParent', 'matches', 'querySelectorAll', 'focus']) delete Element[k]; });
+    return { root, find: (label) => all(root, (el) => CONTROLS.includes(el.tagName) && name(el) === label)[0], get asked() { return asked; } };
+}

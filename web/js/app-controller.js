@@ -175,8 +175,9 @@ class Component extends DcLite {
     this.state.pocketHas = this.state.section !== 'display';
     const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
     this.reduced = still && still.matches;
-    // The person may change it while the page is open. A clock on its way is in its place at once then.
-    if (still) still.addEventListener('change', (e) => { this.reduced = e.matches; this.settleClock(); });
+    // The person may change it while the page is open. A clock on its way is in its place at once then, and the
+    // globe stops, as at the load.
+    if (still) still.addEventListener('change', (e) => { this.reduced = e.matches; this.settleClock(); if (e.matches) this.setState({ globeRotate: false }); });
     if (this.reduced) this.state.globeRotate = false;
     // Where the firmware in this page comes from, for UPDATES. build.mjs writes it; without a build there are dashes.
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
@@ -248,6 +249,11 @@ class Component extends DcLite {
     window.addEventListener('resize', this.onResize);
     this.onKey = (e) => {
       const t0 = e.target, tag0 = t0 && t0.tagName;
+      // A control that went away has given its focus to this one (render). A key that is still down does not press it.
+      if (this._handed && (e.key === 'Enter' || e.key === ' ')) {
+        if (e.repeat && t0 === this._handed) { e.preventDefault(); return; }
+        if (!e.repeat) this._handed = null;
+      }
       const typing = tag0 === 'INPUT' || tag0 === 'TEXTAREA' || tag0 === 'SELECT' || (t0 && t0.isContentEditable);
       if (this.state.phase === 'stage' || this.state.phase === 'arriving') { this.stageKey(e, typing || tag0 === 'BUTTON'); return; }
       if (this.state.phase !== 'app') return;
@@ -259,6 +265,8 @@ class Component extends DcLite {
       if (room) { e.preventDefault(); this.goRoom(room); }
     };
     window.addEventListener('keydown', this.onKey);
+    window.addEventListener('keyup', (e) => { if (e.key === 'Enter' || e.key === ' ') this._handed = null; });
+    document.addEventListener('focusout', (e) => { if (e.target === this._handed) this._handed = null; });
     // The status menu closes at a click beside it.
     this.onPointerDown = (e) => { const menu = this.els.statusMenu; if (this.state.hdrPop && menu && !menu.contains(e.target)) this.setState({ hdrPop: false }); };
     document.addEventListener('pointerdown', this.onPointerDown);
@@ -2610,16 +2618,19 @@ class Component extends DcLite {
   }
   // The rooms as the rail shows them, from top to bottom.
   get RAIL() { return ['display', 'sky', 'timing', 'device', ...(this.DATALINK_SHOW ? ['datalink'] : [])]; }
-  /// A control that goes away while it has the focus (Connect, when the clock is there), or can no longer be pressed (the
-  /// fold key of the header, when FACE opens), hands it to the first one that is left beside it, and else to the page: the
-  /// keyboard and a screen reader go on from there.
+  /// A control that is no longer seen (Connect, when the clock is there; the fold key of the header, when FACE opens) hands
+  /// the focus to the first one that is left beside it, and else to the page: the keyboard and a screen reader go on from
+  /// there. One that is only disabled and still seen keeps the focus: the control beside Send writes to the clock's drive.
   render() {
     const had = document.activeElement, around = [], main = this.els.main;
     for (let p = had && had.parentElement; p && !p.matches('.page, .app__frame, .app'); p = p.parentElement) around.push(p);
     super.render();
-    if (!around.length || (had.isConnected && !had.matches(':disabled') && !around.some((p) => p.style.display === 'none'))) return;
-    for (const p of around) for (const el of p.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href]')) if (el.offsetParent) return el.focus({ preventScroll: true });
-    if (main && main.focus) main.focus({ preventScroll: true });
+    if (!around.length) return;
+    const unseen = !had.isConnected || around.some((p) => p.style.display === 'none') || (had.matches(':disabled') && getComputedStyle(had).visibility === 'hidden');
+    if (!unseen) return;
+    const give = (el) => { el.focus({ preventScroll: true }); this._handed = el; };      // onKey: a key that is held does not press it
+    for (const p of around) for (const el of p.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href]')) if (el.offsetParent) return give(el);
+    if (main && main.focus) give(main);
   }
   // Escape closes what lies on top, and gives the focus back to the button that opened it.
   closeTop() {

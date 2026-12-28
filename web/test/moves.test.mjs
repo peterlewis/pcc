@@ -335,6 +335,13 @@ test('reduced motion turned on in the middle of a move: the clock is in its fina
     }
 });
 
+test('reduced motion turned on stops the globe, and turned off it changes nothing', async () => {
+    const app = await startApp({ pccd: false }); assert.equal(app.state.globeRotate, false, 'as a page that opens with it');
+    app.motion(true); assert.equal(app.state.globeRotate, false);
+    app.setState({ globeRotate: true }); app.motion(true); assert.equal(app.state.globeRotate, true);
+    app.motion(false); assert.equal(app.state.globeRotate, false);
+});
+
 // The light and the shade on a floor belong to the clock that stands on it.
 test('the floor of the bay has no light and no shade while the clock is away', async () => {
     const app = await page({ held: ['stageClock'], bay: 'stacked' }), away = () => has(one(show(app), '.face__stage'), 'data-away');
