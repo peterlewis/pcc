@@ -358,14 +358,38 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .dock__fold:disabled { visibility:hidden; }
 @container app (max-width: 610px) { .dock__fold, .tray[data-empty] { display:none; } .dock { padding-left:var(--sp-4); } }
 
-/* FACE: the clock alone on the page, with its shadow. While it folds, the room behind it is darker. */
+/* What the clock stands in front of: a wall, a polished floor, a fine grain over both, the clock's red light on the floor
+   and its shade. They take their colours from the element that holds them (--wall-a, --wall-b, --floor-a, --floor-b,
+   --lamp, --spill-a, --shade-a, and --gloss for the mirror image). The code gives them their places. */
+.stage__wall, .stage__floor, .stage__grain, .stage__spill, .stage__shade { position:absolute; pointer-events:none; }
+.stage__wall { inset:0 0 auto 0; background:radial-gradient(61.8% 100% at 50% 61.8%, var(--lamp), transparent 76.4%), linear-gradient(in oklab, var(--wall-a), var(--wall-b)); }
+.stage__floor { inset:auto 0 0 0; background:linear-gradient(in oklab, var(--floor-a), var(--floor-b)); box-shadow:inset 0 1px 0 color-mix(in srgb, var(--floor-a) 72%, black); }
+.stage__grain { inset:0; opacity:.5; mix-blend-mode:overlay; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='233' height='233'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.stage__spill { background:radial-gradient(closest-side, var(--spill-a), transparent); mix-blend-mode:screen; }
+.stage__shade { background:radial-gradient(closest-side, var(--shade-a), transparent); }
+
+/* FACE: the clock in its bay, a pocket of the page. The code gives the bay its height (--bay-h) and says how much floor is
+   under the clock (--bay-under). The wall and the floor are in a box that is cut (.face__room). The clock stands beside
+   that box, so nothing cuts it when it folds or flies. While it folds, the room behind it is darker, and the floor shows
+   no light, no shade and no mirror image. */
 .face { gap:var(--sp-4); min-width:0; }
-.face__stage { position:relative; display:flex; justify-content:center; padding:var(--sp-5) 0 var(--sp-6); }
+.face__stage { --wall-a:var(--bay-wall-a); --wall-b:var(--bay-wall-b); --floor-a:var(--bay-floor-a); --floor-b:var(--bay-floor-b); --lamp:var(--bay-lamp); --gloss:var(--bay-gloss); --spill-a:var(--bay-spill); --shade-a:var(--bay-shade); position:relative; height:var(--bay-h); }
 .face__stage::before { content:""; position:absolute; left:50%; top:50%; z-index:1; box-shadow:0 0 0 100vmax var(--shade); opacity:0; pointer-events:none; transition:opacity var(--t-3); }
 .face__stage[data-folding]::before { opacity:1; }
-.face__shadow { position:absolute; bottom:var(--sp-5); height:var(--sp-6); background:radial-gradient(closest-side, var(--shade), transparent 74%); }
-.face__bar { flex:none; position:relative; z-index:2; }
+.face__stage :is(.stage__spill, .stage__shade) { transition:opacity var(--t-3); }
+.face__stage[data-folding] :is(.stage__spill, .stage__shade) { opacity:0; }
+.face__room { position:absolute; inset:0; overflow:hidden; isolation:isolate; box-shadow:0 1px 0 var(--edge-hi); }
+/* The pocket's shade lies on the wall. */
+.face__room::after { content:""; position:absolute; inset:0; box-shadow:var(--pocket); pointer-events:none; }
+.face__bar { position:absolute; z-index:2; }
 .face__bar:not([data-pose]) { visibility:hidden; }
+/* The mirror image fades out within 47.2 % of the clock's height, and never lower than the floor. */
+.face__bar[data-pose] { -webkit-box-reflect:below 0 linear-gradient(transparent max(52.8%, calc(100% - var(--bay-under))), var(--gloss)); }
+.face__stage[data-folding] .face__bar { -webkit-box-reflect:none; }
+/* The tools lie over the mirror image. A clock that folds passes over them. */
+.face__tools { position:absolute; right:var(--sp-4); bottom:var(--sp-4); z-index:3; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--sp-3); }
+.face__stage[data-folding] .face__tools { z-index:auto; }
+@container room (max-width: 610px) { .face__stage { display:flow-root; height:auto; } .face__room { bottom:auto; height:var(--bay-h); } .face__tools { position:static; margin-top:calc(var(--bay-h) + var(--sp-4)); } }
 
 /* The entry screen: the clock alone, before it opens. */
 .entry { position:absolute; inset:0; z-index:40; }

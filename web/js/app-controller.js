@@ -20,6 +20,7 @@ import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './p
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 import { horizon } from './horizon.js?v=1';
 import { HEAD, PANE, PIVOT, partList } from './clock-parts.js?v=3';
+import { bayFree, bayRest } from './stage-measures.js?v=1';
 import * as DL from './datalink/transmission.js?v=1';
 import { decodeWatch } from './datalink/datalink-decode.mjs?v=1';
 
@@ -1243,8 +1244,10 @@ class Component extends DcLite {
     const saved = kept.get('pccweb.facePose');
     return cur === 'stacked' && !saved ? 'flat' : cur;
   }
-  // The width that the clock has: its frame, less its own borders.
-  faceWidth(frame) { return Math.max(120, (frame ? frame.clientWidth : 0) - 4); }
+  // A narrow room, as the kit's container query has it: there the bay leaves less free, and its tools are a row under it.
+  get bayNarrow() { const room = this.els.main; return !!room && room.clientWidth <= 610; }
+  // The width that the clock has: its bay, less what the bay leaves free at each side.
+  faceWidth(frame) { return Math.max(120, bayFree(frame ? frame.clientWidth : 0, this.bayNarrow)); }
 
   sizeDispBar(retry, forcePose) {
     const E = this.els;
@@ -1286,7 +1289,7 @@ class Component extends DcLite {
     }
     const M = this.MM;
     // forcePose: the pose fold laying its target statics mid-choreography through the ONE writer —
-    // everything (halves, canvases, link, pins, shadow) lands exactly where the post-fold relayout
+    // everything (halves, canvases, link, pins, bay) lands exactly where the post-fold relayout
     // will put it, so the finally-pass is a visual no-op instead of an end-of-fold snap. The fold
     // owns the LUT inversion timing itself (the switch belongs at the top of the arc, not here).
     if (this._faceFolding && !forcePose) return; // a pose fold is choreographing the bar — don't fight it
@@ -1301,7 +1304,13 @@ class Component extends DcLite {
     const Wk = M.W * k, Hk = M.H * k;
     const bar = E.dispBar, dh = E.dispDateHalf, th = E.dispTimeHalf, fw = E.dispFoldWrap;
     for (const el of [dh, th]) { el.style.width = Wk + 'px'; el.style.height = Hk + 'px'; }
-    if (bar) { bar.style.width = (stacked ? Wk : 2 * Wk) + 'px'; bar.style.height = (stacked ? 2 * Hk : Hk) + 'px'; bar.style.transform = ''; }
+    // The clock stands on the floor of its bay. What the bay takes in the page is in whole pixels.
+    const rest = bayRest(wrap.clientWidth, M, stacked ? 'stacked' : 'flat', k, this.bayNarrow), whole = (v) => Math.round(v) + 'px';
+    if (bar) { bar.style.left = rest.clock.x + 'px'; bar.style.top = rest.clock.y + 'px'; bar.style.width = rest.clock.w + 'px'; bar.style.height = rest.clock.h + 'px'; bar.style.transform = ''; }
+    wrap.style.setProperty('--bay-h', whole(rest.height)); wrap.style.setProperty('--bay-under', rest.floor + 'px');
+    if (E.dispWall) E.dispWall.style.height = whole(rest.horizon);
+    if (E.dispFloor) E.dispFloor.style.top = whole(rest.horizon);
+    for (const [el, box] of [[E.dispSpill, rest.spill], [E.dispShade, rest.shade]]) if (el) Object.assign(el.style, { left: whole(box.x), top: whole(box.y), width: whole(box.w), height: whole(box.h) });
     if (fw) { fw.style.display = ''; fw.style.transform = ''; }
     if (E.dispFoldInner) E.dispFoldInner.style.transform = '';
     if (stacked) {
@@ -1316,12 +1325,6 @@ class Component extends DcLite {
     }
     if (E.dispDate) this.sizeFaceCanvas('dispDate', E.dispDate, dh, k);
     if (E.dispTime) this.sizeFaceCanvas('dispTime', E.dispTime, th, k);
-    if (E.dispShadow) {
-      // The contact pool under the object, whatever its pose — the entry's floorShadow, kept.
-      const pw = (stacked ? Wk : 2 * Wk) + 16;
-      E.dispShadow.style.width = pw + 'px';
-      E.dispShadow.style.left = 'calc(50% - ' + (pw / 2) + 'px)';
-    }
     if (bar) bar.dataset.pose = stacked ? 'stacked' : 'flat';     // it can be seen from here on, not before it has its size
     if (E.dispLink) {
       const L = E.dispLink;
@@ -1373,7 +1376,7 @@ class Component extends DcLite {
     const play = (el, kf, opts) => { const a = el.animate(kf, { ...opts, duration: opts.duration * T, delay: (opts.delay || 0) * T }); anims.push(a); return a; };
     // The entry's linkage, same as the header fold: leaf 90° about the DATE-SIDE pin (inner wrap),
     // outer wrap — carrying the plate — 90° about the TIME-SIDE pin. The plate rides the wrap.
-    // The glide home is MEASURED, with the flex-centred bar's recentering folded into the target.
+    // The glide home is MEASURED, with the centred bar's recentering folded into the target.
     try {
       if (toStacked) {
         const Wk = parseFloat(dh.style.width) || 0, Hk = parseFloat(dh.style.height) || 0;
@@ -1411,7 +1414,7 @@ class Component extends DcLite {
         bar.style.transformOrigin = '0 0';
         if (face()) face().setInverted(false);
         // ONE synchronous block, no intermediate paint: flat statics through the ONE writer — halves,
-        // canvases, link, PINS and SHADOW all land where the post-fold relayout will put them (the
+        // canvases, link, PINS and BAY all land where the post-fold relayout will put them (the
         // hand-copied subset used here before left the hinge screws and the floor shadow at their
         // stacked positions for the whole animation) — then wraps held folded INLINE (reflected by
         // forced layout, unlike pending WAAPI) + a bar transform matching the stacked rest.

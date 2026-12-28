@@ -17,9 +17,9 @@
 <meta property="og:description" content="Settings, satellites and timing for the Precision Clock Mk IV, with an emulator of the clock.">
 <meta property="og:image" content="https://pcc.ptrl.ws/icons/icon-512.png">
 <meta name="twitter:card" content="summary">
-<link rel="stylesheet" href="css/base.css?v=103">
+<link rel="stylesheet" href="css/base.css?v=104">
 <link rel="stylesheet" href="css/pcc-tokens.css?v=7">
-<link rel="stylesheet" href="css/pcc-components.css?v=30">
+<link rel="stylesheet" href="css/pcc-components.css?v=31">
 <noscript><style>#root{display:none}</style></noscript>
 </head>
 <body>
@@ -156,12 +156,12 @@
         </sc-if>
         <div class="page">
         <h1 class="only-heard">{{pageName}}</h1>
-        <!-- FACE starts with the clock itself, alone on the page. Its size, its pose and its fold are the code's
+        <!-- FACE starts with the clock itself, in its bay. Its size, its place, its pose and its fold are the code's
              (sizeDispBar, foldFacePose). Its small buttons on the edge of the upper board can be pressed too. -->
         <sc-if value="{{sec_display}}" hint-placeholder-val="{{true}}">
           <div class="face">
             <div class="face__stage" ref="{{refDispWrap}}">
-              <div class="face__shadow" ref="{{refDispShadow}}"></div>
+              <div class="face__room" aria-hidden="true"><div class="stage__wall" ref="{{refDispWall}}"></div><div class="stage__floor" ref="{{refDispFloor}}"></div><div class="stage__grain"></div><div class="stage__spill" ref="{{refDispSpill}}"></div><div class="stage__shade" ref="{{refDispShade}}"></div></div>
               <div class="face__bar" ref="{{refDispBar}}" role="img" aria-label="{{faceSays}}">
                 <div class="pivot" ref="{{refDispFoldWrap}}">
                   <div class="pivot" ref="{{refDispFoldInner}}">
@@ -170,6 +170,10 @@
                   <div class="hinge" ref="{{refDispLink}}"><span class="pin" ref="{{refDispPinA}}"></span><span class="pin" ref="{{refDispPinB}}"></span></div>
                 </div>
                 <div class="board" ref="{{refDispTimeHalf}}"><canvas ref="{{refDispTime}}"></canvas></div>
+              </div>
+              <div class="face__tools">
+                <div class="seg" role="group" aria-label="Pose of the clock"><sc-for list="{{poses}}" as="p" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{p.on}}" onClick="{{p.pick}}">{{p.name}}</button></sc-for></div>
+                <div class="seg" role="group" aria-label="Front of the clock"><sc-for list="{{fronts}}" as="p" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{p.on}}" onClick="{{p.pick}}">{{p.name}}</button></sc-for></div>
               </div>
             </div>
             <div class="half">
@@ -186,13 +190,7 @@
               </div>
               <div class="stack">
                 <p class="note">{{btnNote}}</p>
-                <div class="line line--ends">
-                  <div class="line"><sc-for list="{{faceBtns}}" as="b" hint-placeholder-count="3"><button class="mbtn" aria-label="{{b.says}}" data-held="{{b.held}}" disabled="{{b.off}}" onPointerDown="{{b.down}}" onPointerUp="{{b.up}}" onPointerCancel="{{b.up}}" onKeyDown="{{b.keys}}" onKeyUp="{{b.keys}}" onBlur="{{b.up}}" onClick="{{b.click}}">{{b.k}}</button></sc-for></div>
-                  <div class="line">
-                    <div class="seg" role="group" aria-label="Pose of the clock"><sc-for list="{{poses}}" as="p" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{p.on}}" onClick="{{p.pick}}">{{p.name}}</button></sc-for></div>
-                    <div class="seg" role="group" aria-label="Front of the clock"><sc-for list="{{fronts}}" as="p" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{p.on}}" onClick="{{p.pick}}">{{p.name}}</button></sc-for></div>
-                  </div>
-                </div>
+                <div class="line"><sc-for list="{{faceBtns}}" as="b" hint-placeholder-count="3"><button class="mbtn" aria-label="{{b.says}}" data-held="{{b.held}}" disabled="{{b.off}}" onPointerDown="{{b.down}}" onPointerUp="{{b.up}}" onPointerCancel="{{b.up}}" onKeyDown="{{b.keys}}" onKeyUp="{{b.keys}}" onBlur="{{b.up}}" onClick="{{b.click}}">{{b.k}}</button></sc-for></div>
               </div>
             </div>
           </div>
@@ -839,6 +837,6 @@
   </div>
 </div>
 </div>
-<script type="module" src="js/app-controller.js?v=339"></script>
+<script type="module" src="js/app-controller.js?v=340"></script>
 </body>
 </html>

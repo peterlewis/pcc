@@ -540,3 +540,67 @@ test('the clock is flat where its digits can be read, else stacked, and stacked 
     assert.equal(app.faceScale(360, 'stacked'), 360 / W, 'a phone: the whole width');
     for (const px of [120, 296, 360, 610, 987, 1597]) assert.ok(app.faceScale(px, 'stacked') * W <= px && app.faceScale(px, 'flat') * 2 * W <= px, 'always the whole clock');
 });
+
+// ---- the bay
+/// FACE with sizes: a frame of `width` px in a room of `room` px. A test reads what sizeDispBar() writes.
+function bay(app, width, room = 1280) {
+    const part = (parentElement = null) => ({ style: { setProperty(k, v) { this[k] = v; } }, dataset: {}, parentElement });
+    const wrap = Object.assign(part(), { clientWidth: width }), bar = part(wrap), fold = part(bar), leaf = part(fold);
+    const els = { dispWrap: wrap, dispBar: bar, dispFoldWrap: fold, dispFoldInner: leaf, dispDateHalf: part(leaf), dispTimeHalf: part(bar), dispWall: part(wrap), dispFloor: part(wrap), dispSpill: part(wrap), dispShade: part(wrap) };
+    app.sizeFaceCanvas = () => {}; app.faces = {};
+    Object.assign(app.els, els, { main: { clientWidth: room } });
+    const px = (el, name) => parseFloat(els[el].style[name]);
+    return { px, box: (el) => ['left', 'top', 'width', 'height'].map((name) => px(el, name)), pose: () => bar.dataset.pose, says: (el, name) => els[el].style[name] };
+}
+const PHI = (1 + Math.sqrt(5)) / 2;
+
+test('the clock stands on the bay\'s floor', async () => {
+    for (const c of [
+        { width: 1000, room: 1042, pose: 'flat', side: 34, top: 55, floor: 89 },
+        { width: 1000, room: 1042, pose: 'stacked', top: 55, floor: 89 },
+        { width: 360, room: 386, pose: 'stacked', side: 13, top: 34, floor: 55 },
+    ]) {
+        const app = await standby({ local: { 'pccweb.facePose': c.pose } }), { W, H } = app.MM, b = bay(app, c.width, c.room), why = `${c.width} px, ${c.pose}`;
+        app.go('display'); app.sizeDispBar();
+        const [left, top, w, h] = b.box('dispBar'), row = h / (c.pose === 'flat' ? 1 : 2), horizon = b.px('dispWall', 'height');
+        assert.equal(b.pose(), c.pose, why);
+        near(h / w, c.pose === 'flat' ? H / (2 * W) : 2 * H / W);
+        if (c.side) near(left, c.side);
+        near(2 * left + w, c.width);
+        assert.equal(top, c.top, why);
+        assert.equal(b.says('dispWrap', '--bay-h'), c.top + Math.round(h) + c.floor + 'px', why);
+        assert.equal(b.says('dispWrap', '--bay-under'), c.floor + 'px', why);
+        assert.equal(horizon, c.top + Math.round(h) - Math.round(row / PHI ** 3), why + ': the floor begins over the lower edge');
+        assert.equal(b.px('dispFloor', 'top'), horizon, 'the floor begins where the wall ends');
+        for (const [el, wide, high, over] of [['dispSpill', 1.272 * w, 1.618 * row, 0.382], ['dispShade', 1.09 * w, 0.382 * row, 0.5]]) {
+            const want = [(c.width - wide) / 2, top + h - over * high, wide, high];
+            b.box(el).forEach((v, i) => assert.ok(Math.abs(v - want[i]) <= 0.51, `${why}: ${el} ${b.box(el)}, not ${want}`));
+        }
+    }
+});
+
+test('the bay\'s pose and size follow the width that the bay leaves free', async () => {
+    const app = await standby(), { W, H } = app.MM, flat = 2 * W * app.FACE_MIN_H / H;       // the narrowest flat clock that can be read
+    const b = bay(app, flat + 2 * 34 + 1);
+    app.go('display'); app.sizeDispBar();
+    assert.equal(b.pose(), 'flat');
+    app.els.dispWrap.clientWidth -= 2; app.sizeDispBar(); app.sizeDispBar();                  // the first call changes the pose, the second lays it
+    assert.equal(b.pose(), 'stacked');
+    // The space at the sides steps down with the room, at the width where the kit's container query does.
+    const frame = { clientWidth: 584 };
+    app.els.main = { clientWidth: 611 }; assert.equal(app.faceWidth(frame), 584 - 68);
+    app.els.main = { clientWidth: 610 }; assert.equal(app.faceWidth(frame), 584 - 26);
+});
+
+test('the tools of the bay', async () => {
+    const app = await standby(), face = hero(app), stage = one(face, '.face__stage'), tools = one(stage, '.face__tools');
+    const groups = (el) => all(el, '.seg').map((s) => s.getAttribute('aria-label'));
+    assert.deepEqual(groups(tools), ['Pose of the clock', 'Front of the clock']);
+    assert.deepEqual(groups(face), groups(tools), 'and nowhere else');
+    const order = all(face), after = order.indexOf(tools);
+    for (const el of [...all(face, '.mbtn'), all(face, 'button').find((x) => name(x) === 'Connect device')]) assert.ok(order.indexOf(el) > after && !all(stage).includes(el), name(el));
+    assert.equal(all(face, '.mbtn').length, 3);
+    // The clock is beside the box that is cut, not in it.
+    assert.equal(one(stage, '.face__bar').parentNode, stage);
+    assert.equal(all(one(stage, '.face__room'), '.board').length, 0);
+});

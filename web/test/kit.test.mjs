@@ -175,6 +175,41 @@ test('what a column holds cannot make it wider than its place', () => {
     }
 });
 
+// The bay on FACE. The wall, the floor and the light are in a box that is cut. The clock stands beside that box: it folds
+// and flies over the page, and nothing cuts it.
+test('the bay cuts its wall and its floor, and never the clock', () => {
+    assert.match(says('.face__room'), /position:absolute; inset:0; overflow:hidden/);
+    for (const part of ['.face', '.face__stage', '.face__bar']) assert.doesNotMatch(says(part), /overflow|clip|contain/, part);
+    // The bay is a pocket. Its shade lies on the wall, so it is drawn after the wall.
+    assert.match(says('.face__room'), /box-shadow:0 1px 0 var\(--edge-hi\)/, 'a lit lower lip');
+    assert.match(says('.face__room::after'), /box-shadow:var\(--pocket\)/);
+    const drop = ['wall-a', 'wall-b', 'floor-a', 'floor-b', 'lamp', 'gloss'];
+    for (const token of drop) assert.ok(says('.face__stage').includes(`--${token}:var(--bay-${token})`), token);
+    for (const token of ['spill', 'shade']) assert.ok(says('.face__stage').includes(`--${token}-a:var(--bay-${token})`), token);
+    for (const name of ['dark', 'light']) {
+        const own = base.match(new RegExp(`\\[data-theme="${name}"\\] \\{([^}]*)\\}`))[1];
+        for (const token of [...drop, 'spill', 'shade']) assert.match(own, new RegExp(`--bay-${token}:`), `${name}: --bay-${token}`);
+    }
+});
+
+test('the mirror image, the red light and the shade belong to a clock at rest', () => {
+    assert.match(says('.face__bar[data-pose]'), /-webkit-box-reflect:below 0 linear-gradient\(transparent max\(52\.8%, calc\(100% - var\(--bay-under\)\)\), var\(--gloss\)\)/, 'and the image ends with the floor');
+    assert.match(says('.face__stage[data-folding] .face__bar'), /-webkit-box-reflect:none/);
+    assert.match(kit, /\.face__stage\[data-folding\] :is\(\.stage__spill, \.stage__shade\) \{ opacity:0; \}/);
+    assert.match(says('.face__stage[data-folding]::before'), /opacity:1/, 'the room gets darker');
+    // At rest the tools lie over the mirror image. While the clock folds it passes over them.
+    const z = (part) => +(says(part).match(/z-index:(\d+)/) || [0, 0])[1];
+    assert.ok(z('.face__tools') > z('.face__bar') && z('.face__bar') > z('.face__stage::before'));
+    assert.match(says('.face__stage[data-folding] .face__tools'), /z-index:auto/);
+});
+
+test('in a narrow room the tools are a row under the bay', () => {
+    const narrow = kit.match(/@container room \(max-width: 610px\) \{([^\n]*\.face__tools[^\n]*)\}/)[1];
+    assert.match(narrow, /\.face__stage \{ display:flow-root; height:auto; \}/);
+    assert.match(narrow, /\.face__room \{ bottom:auto; height:var\(--bay-h\); \}/);
+    assert.match(narrow, /\.face__tools \{ position:static; margin-top:calc\(var\(--bay-h\) \+ var\(--sp-4\)\); \}/);
+});
+
 // The link of the hinge is the top layer of the clock: one half of it lies on each board, with a pin in each.
 test('the hinge lies over both boards, so no half of its link is hidden', () => {
     const z = (part) => +(kit.match(new RegExp(`(?:^|[\\n,}])\\s*\\.${part}\\s*\\{[^}]*z-index:\\s*(\\d+)`)) || [0, 0])[1];
