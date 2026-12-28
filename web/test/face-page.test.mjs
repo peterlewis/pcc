@@ -412,12 +412,16 @@ test('the link of the clock in the header says how far it is turned', async () =
 
 // ---- the pocket in the header
 // The header with sizes: a slot of `width` px, the pocket with its paddings, and the key that folds. A test reads
-// what sizeHdrBar() writes. `free` is what the clock itself can take.
+// what sizeHdrBar() writes. `free` is what the clock itself can take. The dock has no box while the page is drawn without
+// the pocket, or while a test sets its offsetParent to null.
 const REST = 21 + 13 + 2 * 8 + 8 + 30;                      // the dock's two sides, the pocket's, the gap, the fold key
 function header(app, free) {
     const part = (css = {}, more = {}) => ({ style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } }, dataset: {}, css, ...more });
     const dock = part(), fold = part({}, { offsetWidth: 30 });
     const parts = { '[data-dockbar]': dock, '.dock': part({ paddingLeft: '21px', paddingRight: '13px', columnGap: '8px' }), '.tray': part({ paddingLeft: '8px', paddingRight: '8px' }), '.dock__fold': fold };
+    let drawn = app.rv().hdrBarOn, parent = {}; const render = app.render;
+    app.render = function () { render.call(this); drawn = this.rv().hdrBarOn; };
+    Object.defineProperty(dock, 'offsetParent', { get: () => (drawn ? parent : null), set: (el) => { parent = el; } });
     const slot = { clientWidth: free + REST, offsetParent: {}, querySelector: (q) => parts[q] || null };
     globalThis.getComputedStyle = (el) => el.css || { getPropertyValue: () => '' };
     app.sizeFaceCanvas = () => {};
@@ -498,6 +502,26 @@ test('the outline opens without a fold when the window gets wide again', async (
     head.room(900); app.handleResize();
     assert.deepEqual([head.now().pose, app.state.hdrPoseAuto], ['open', false]);
     near(head.now().h, 34);
+});
+
+// A pocket that is out of the page has no box, and nothing sizes it there. It has its size as soon as it is back.
+test('a pocket that comes back into the page has its size at once', async () => {
+    const app = await standby(), { W, H } = app.MM, head = header(app, 900);
+    app.go('timing'); app.sizeHdrBar(); near(head.now().w, 2 * W * 34 / H); await Promise.resolve();
+    head.room(50); app.sizeHdrBar(); await Promise.resolve(); assert.equal(app.rv().hdrBarOn, false);
+    head.room(220); app.hdrUnhide(); await Promise.resolve();
+    assert.deepEqual([app.rv().hdrBarOn, head.now().pose, head.dock.dataset.pose], [true, 'closed', 'closed']); near(head.now().w, W * 17 / H);
+});
+
+test('the pocket has its size while the clock flies from the stage to FACE, and at once without motion', async () => {
+    for (const moves of [true, false]) {
+        const { app } = await onStage({ local: { 'pccweb.facePose': 'stacked' }, box: stacked }), { W, H } = app.MM; app.canAnimate = () => moves; app.state.docked = false;
+        const head = header(app, 900), clock = app.els.stageClock, { animate } = clock, seen = [];
+        clock.animate = (...a) => { seen.push(head.now().w); return animate(...a); };
+        await app.openStage(); await Promise.resolve();
+        if (moves) { assert.equal(seen.length, 1); near(seen[0], 2 * W * 34 / H); }
+        assert.equal(head.dock.dataset.pose, 'open'); near(head.now().w, 2 * W * 34 / H);
+    }
 });
 
 // Under 610 px the header shows the name while FACE is open, and the pocket is out of the page. The name takes width.

@@ -1292,6 +1292,7 @@ class Component extends DcLite {
     await this.raf2();
     if (this.state.phase !== 'leaving') return;
     this.sizeDispBar();                       // the bay has its size before it is measured
+    this.sizeHdrBar();                        // the pocket has just come into the page
     const E = this.els, bar = E.dispBar, r = bar && bar.getBoundingClientRect();
     if (!r || !r.width || !E.stageClock) { this.jumpToApp(); return; }
     bar.style.visibility = 'hidden';
@@ -1305,7 +1306,7 @@ class Component extends DcLite {
   jumpToApp() {
     const { dispBar } = this.els, left = this.state.phase !== 'app' && this.state.phase !== 'boot';
     if (dispBar) dispBar.style.visibility = '';                            // flyToBay hides it until the clock has landed
-    this.setState({ phase: 'app', docked: true, barRest: false, lifted: false, flying: false, pocketHas: this.state.section !== 'display' }, () => { const key = this.els.clockOnly || this.els.main; if (left && key) key.focus({ preventScroll: true }); });      // FACE is in the page then
+    this.setState({ phase: 'app', docked: true, barRest: false, lifted: false, flying: false, pocketHas: this.state.section !== 'display' }, () => { this.sizeHdrBar(); const key = this.els.clockOnly || this.els.main; if (left && key) key.focus({ preventScroll: true }); });      // FACE is in the page then
     this.layStage();
   }
 
@@ -1697,7 +1698,7 @@ class Component extends DcLite {
   // The clock is on FACE, or in the air. The pocket shows its outline.
   get hdrEmpty() { return !this.state.pocketHas; }
   // Hidden for want of width, the docked clock comes back when it fits again. The 24 px keep it from flickering.
-  hdrUnhide() { if (this.state.hdrAutoHide && this.hdrDockAvail() >= this.hdrNeeds('closed') + 24) this.setState({ hdrAutoHide: false }); }
+  hdrUnhide() { if (this.state.hdrAutoHide && this.hdrDockAvail() >= this.hdrNeeds('closed') + 24) this.setState({ hdrAutoHide: false }, () => this.sizeHdrBar()); }
 
   sizeHdrBar() {
     const E = this.els, M = this.MM;
