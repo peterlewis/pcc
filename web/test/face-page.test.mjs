@@ -132,6 +132,14 @@ test('without a clock the menu takes the date row, and the time of this computer
     assert.equal(app.appMode(), 'standby', 'and nothing is simulated for it');
 });
 
+test('a row comes each second in Standby too, so a fold turns it there as on the clock. With the menu open none comes', async () => {
+    const app = await standby(), at = (ms) => { setTime(ms); app.frame(16); return app._frame.dateRows; }, T = 1798412400;
+    assert.deepEqual([at(T * 1000 + 850), at(T * 1000 + 950), at(T * 1000 + 1010)], [{ laid: T, lit: T }, { laid: T + 1, lit: T }, { laid: T + 1, lit: T + 1 }]);
+    setTime(null); openMenu(app); app.frame(100);
+    assert.equal(app._frame.dateRow, 'CAL');
+    assert.equal(app._frame.dateRows, null);
+});
+
 test('in REVIEW the buttons and the date row are off, and nothing goes to the clock', async () => {
     const app = await withClock();
     app.setState({ dataSources: [{ id: 'a', name: 'Temp', endpoint: 'https://feed.test/t', displayFormat: '{v}', pollSec: 3600, enabled: false }] });
@@ -331,7 +339,7 @@ test('the entry clock lands in the pose of the clock on FACE: stacked as it stan
         if (c.wrap) app.els.dispWrap = { clientWidth: c.wrap };
         // The place of the clock on FACE: half the size of the entry clock, at 300, 100.
         app.els.dispBar = { style: {}, dataset: {}, getBoundingClientRect: () => (c.pose === 'stacked' ? { left: 300, top: 100, width: 200, height: 40 } : { left: 300, top: 100, width: 400, height: 20 }) };
-        let turned = 0; app.faces = { entryDate: new Proxy({}, { get: (_, call) => (v) => { if (call === 'setInverted' && v) turned++; } }) };
+        let turned = 0; app.faces = { entryDate: new Proxy({}, { get: (_, call) => (v) => { if (call === 'turn' && v) turned++; } }) };
         app.entryGeom = geom;
         app.setState({ phase: 'entry' });
         await app.beginFold();
@@ -371,13 +379,15 @@ test('the link of the clock on FACE says how far it is turned, in each frame of 
     app.go('display'); app.canAnimate = () => true; app.sizeDispBar = () => {}; app.raf2 = async () => {}; app.faceWidth = () => 1200; app.props.stackFoldTempo = 80;
     wrap = part('link'); const bar = part('bar'); bar.parentElement = { dataset: {} };
     Object.assign(app.els, { dispFoldWrap: wrap, dispFoldInner: part('leaf'), dispDateHalf: part('date'), dispTimeHalf: part('time'), dispBar: bar });
-    app.faces = { dispDate: { setInverted() {} } };
+    const hinge = []; app.faces = { dispDate: { setInverted() {}, turn: (open) => hinge.push(open) } };
     assert.equal(app.state.facePose, 'flat');
     await app.foldFacePose(true);
+    assert.deepEqual(hinge, [false], 'the switch in the hinge');
     assert.deepEqual(of(log, 'link').map((l) => l[1]), [[['rotate(0deg)', '0deg'], ['rotate(90deg)', '90deg']]], 'to stacked');
     assert.deepEqual(of(log, 'leaf').map((l) => l[1]), [[['rotate(0deg)', undefined], ['rotate(90deg)', undefined]]]);
     log.length = 0;
     await app.foldFacePose(false);
+    assert.deepEqual(hinge, [false, true]);
     assert.deepEqual(of(log, 'bar')[0][2], ['rotate(90deg)', '90deg'], 'held folded while the clock comes out of its place');
     assert.deepEqual(of(log, 'link').map((l) => [l[1], l[2]]), [[[['rotate(90deg)', '90deg'], ['rotate(0deg)', '0deg']], ['', undefined]]], 'to flat: the frames have the turn, and nothing is held any more');
 });
@@ -388,12 +398,14 @@ test('the link of the clock in the header says how far it is turned', async () =
     app.canAnimate = () => true; app.sizeHdrBar = () => {}; app.sizeFaceCanvas = () => {}; app.hdrDockAvail = () => 900; app.raf2 = async () => {}; app.props.stackFoldTempo = 80;
     wrap = part('link'); const dock = part('dock');
     Object.assign(app.els, { hdrFoldWrap: wrap, hdrFoldInner: part('leaf'), hdrDateHalf: part('date'), hdrTimeHalf: part('time'), hdrLink: part('plate'), dockSlot: { querySelector: () => dock } });
-    app.faces = { hdrDate: { setInverted() {} } };
+    const hinge = []; app.faces = { hdrDate: { setInverted() {}, turn: (open) => hinge.push(open) } };
     app.setState({ hdrPose: 'open' });
     await app.foldHdrClock(true);
+    assert.deepEqual(hinge, [false], 'the switch in the hinge');
     assert.deepEqual(of(log, 'link').map((l) => l[1]), [[['rotate(0deg)', '0deg'], ['rotate(90deg)', '90deg']]], 'closed');
     log.length = 0;
     await app.foldHdrClock(false);
+    assert.deepEqual(hinge, [false, true]);
     assert.deepEqual(of(log, 'dock')[0][2], ['rotate(90deg)', '90deg'], 'held folded while it comes out');
     assert.deepEqual(of(log, 'link').map((l) => [l[1], l[2]]), [[[['rotate(90deg)', '90deg'], ['rotate(0deg)', '0deg']], ['', undefined]]], 'opened');
 });

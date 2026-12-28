@@ -223,6 +223,9 @@ test('the app hands the clock\'s report to the picture, now and in REVIEW', asyn
         assert.ok(app.seedReviewEmu(emu, { nmeaLog: lines, pps: { temp: 24, lastEdge: now / 1000 - 1 }, tc: S.tc }, now));
         rows.add(emu.frame().dateRow.replace(/\d+/g, '#'));
     }
+    // Its time stands still, so a clock that is folded there does not wait for a row.
+    assert.ok(app._frame.dateRows); app.paintEmuFrame(emu);
+    assert.equal(app._frame.dateRows, null);
     assert.ok([...rows].every((r) => /^(tC  #C|HSE -#\.#|rtC  #\.#|n  # L)$/.test(r)), [...rows].join(' | '));
     // A clock that does not say how far its crystal is off.
     app.bridge.line('# freq_hold: ---- (needs 59 s of GPS lock)');

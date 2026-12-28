@@ -154,7 +154,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=96'), import('./clockface-svg.js?v=120'), import('./sim.js?v=115'), import('./charts.js?v=117'), import('./realdev.js?v=139'), import('./emu-driver.js?v=65'), import('./ppsts.js?v=20'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=97'), import('./clockface-svg.js?v=121'), import('./sim.js?v=115'), import('./charts.js?v=117'), import('./realdev.js?v=139'), import('./emu-driver.js?v=66'), import('./ppsts.js?v=20'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) kept.remove(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -509,7 +509,11 @@ class Component extends DcLite {
   // emulator emits, so it flows through applyDeviceFrame unchanged — no fabricated precision.
   // The clock's menu works without GPS, so Standby has it too: the firmware's text on the date row, over the time of
   // this computer. (In a simulation and with a clock the firmware draws both rows, and keeps its time under the menu.)
-  paintStandby() { this.paintFaceAt(Date.now(), this.emu && this.emu.menuState().row ? this.emu.frame() : null); }
+  paintStandby() {
+    const ms = Date.now(), menu = this.emu && this.emu.menuState().row ? this.emu.frame() : null;
+    // The row of a second comes 0.1 s before it, as from the firmware. The menu has none while its time stands still.
+    this.paintFaceAt(ms, menu, menu ? null : { laid: Math.floor((ms + 100) / 1000), lit: Math.floor(ms / 1000) });
+  }
   // Start / stop SIMULATION: the emulator becomes a simulated clock, and the session reads what it sends (sim.js). A clock and a simulation never run together: the clock wins.
   setSim(on) {
     on = !!on;
@@ -658,6 +662,7 @@ class Component extends DcLite {
   // emu: the live emulator, or REVIEW's private one.
   paintEmuFrame(emu = this.emu) {
     const frame = this._frame = emu.frame();
+    if (emu !== this.emu) frame.dateRows = null;       // in REVIEW its time stands still, and no row comes
     const colon = emu.colonName();
     // boot reveal: multiply brightness by the driver's 0..1 fade so a reboot goes blank then fades in.
     const bright = Math.pow(this.state.brightness, this.state.gamma) * (emu.reveal ? emu.reveal() : 1);
@@ -1062,7 +1067,7 @@ class Component extends DcLite {
         { duration: 770 * tempo, easing: ease, fill: 'forwards' });
     }
     await this.settle(run(E.linkWrap, 620, 150, linkTurn), (620 + 150) * tempo);   // the link rides this wrap
-    if (this.faces.entryDate) this.faces.entryDate.setInverted(true); // the hinge switch — firmware swaps to the pre-rotated LUT
+    if (this.faces.entryDate) this.faces.entryDate.turn(true); // the hinge switch — firmware swaps to the pre-rotated LUT
     await this.sleep(190 * tempo);
     if (this.state.phase === 'folding') await this.dockBar();       // else the page went out of sight, and is open already
   }
@@ -1156,7 +1161,7 @@ class Component extends DcLite {
           { duration: 560, delay: 140, easing: ease, fill: 'forwards' });
         play(inner, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }],
           { duration: 500, delay: 320, easing: ease, fill: 'forwards' });
-        nap(520).then(() => face() && face().setInverted(false));  // the switch, at the top of the arc
+        nap(520).then(() => face() && face().turn(false));  // the switch, at the top of the arc
         await nap(840);
         // Glide home, measured: wherever the linkage actually put the stack, take it to the origin.
         const S = dh.getBoundingClientRect();
@@ -1205,7 +1210,7 @@ class Component extends DcLite {
           { duration: 500, easing: ease, fill: 'forwards' });
         play(wrap, [linkTurn(90), linkTurn(0)],
           { duration: 560, delay: 180, easing: ease, fill: 'both' });
-        nap(340).then(() => face() && face().setInverted(true));
+        nap(340).then(() => face() && face().turn(true));
         await nap(760);
         play(dock, [{ transform: 'translateY(' + D + 'px)' }, { transform: 'translateY(0px)' }],
           { duration: 280, easing: easeMove, fill: 'forwards' });
@@ -1385,7 +1390,7 @@ class Component extends DcLite {
           { duration: 560, delay: 140, easing: ease, fill: 'forwards' });
         play(inner, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }],
           { duration: 500, delay: 320, easing: ease, fill: 'forwards' });
-        nap(520).then(() => face() && face().setInverted(false));
+        nap(520).then(() => face() && face().turn(false));
         await nap(840);
         // Measured glide: take the landed stack to where the stacked statics will paint it —
         // the bar recentres when its width narrows, so the target shifts right by half the delta.
@@ -1426,7 +1431,7 @@ class Component extends DcLite {
           { duration: 500, easing: ease, fill: 'forwards' });
         play(wrap, [linkTurn(90), linkTurn(0)],
           { duration: 560, delay: 180, easing: ease, fill: 'both' });
-        nap(340).then(() => face() && face().setInverted(true));
+        nap(340).then(() => face() && face().turn(true));
         await nap(760);
         play(bar, [{ transform: 'translateY(' + D + 'px)' }, { transform: 'translateY(0px)' }],
           { duration: 280, easing: easeMove, fill: 'forwards' });
@@ -4443,10 +4448,10 @@ class Component extends DcLite {
   }
   // Paint the six emulator faces to a wall-clock time (STANDBY = now; REVIEW = the playhead). `menu`: a frame of the
   // firmware, whose date row is shown.
-  paintFaceAt(ms, menu) {
+  paintFaceAt(ms, menu, dateRows = null) {
     const two = (n) => [Math.floor(n / 10), n % 10], d = new Date(ms + this.zoneNow(ms).offset * 1000);
     const big = [...two(d.getUTCHours()), ...two(d.getUTCMinutes()), ...two(d.getUTCSeconds())], dateRow = menu ? menu.dateRow : d.toISOString().slice(0, 10);
-    const frame = this._frame = { dateRow, dateLamps: menu ? menu.dateLamps : null, time: { mode: 'cells', big, small: ['DASH', 'DASH', 'DASH'], dp: false, colonsOn: true, colonStep: 0 } };
+    const frame = this._frame = { dateRow, dateLamps: menu ? menu.dateLamps : null, dateRows, time: { mode: 'cells', big, small: ['DASH', 'DASH', 'DASH'], dp: false, colonsOn: true, colonStep: 0 } };
     const bright = Math.pow(this.state.brightness, this.state.gamma);
     for (const k of this.EMU_FACES) {
       const f = this.faces[k]; if (!f) continue;

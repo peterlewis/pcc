@@ -69,6 +69,24 @@ function dateCells(str, upright) {
 // for an open one. Others have a text.
 const dateShown = (model, upright) => (model.dateLamps ? model.dateLamps[upright ? 1 : 0] : dateCells(model.dateRow || '', upright));
 
+// The switch in the hinge of a drawn clock. The date board lays a row out by it when the row comes, and shows the row later.
+// So a clock that somebody folds keeps the row that is lit, upside down, until the next one is shown
+// (emu/dateboard/fold_check.mjs). `rows` of a frame: the number of the row that came last (laid) and of the one that is lit.
+function hinge(open) {
+  let now = !!open, laid = new Map();                       // the number of a row: was the clock open when it came?
+  return {
+    turn(to) { now = !!to; },
+    /// The clock is drawn in another pose, and nobody has turned it.
+    stand(to) { if (!!to !== now) { now = !!to; laid.clear(); } },
+    /// Was the row that is lit laid out for an open clock? Without numbers no row comes, so none is waited for.
+    row(rows) {
+      if (!rows) { laid.clear(); return now; }
+      laid = new Map([rows.laid, rows.lit].map((no) => [no, laid.has(no) ? laid.get(no) : now]));
+      return laid.get(rows.lit);
+    },
+  };
+}
+
 // The segments of a digit of the time row (-1: none), and is its point lit? A frame of the emulated firmware has the
 // segments as they are. Others say a digit, 'DASH' or 'BLANK', and have one point.
 function timeByte(tm, cell) {
@@ -603,6 +621,7 @@ export function createClockFace(canvas, opts = {}) {
     setBrightness(b) { state.brightness = Math.max(0, Math.min(1, b)); render(); },
     setPrecision(p) { state.precision = Math.max(0, Math.min(3, p | 0)); render(); },
     setInverted(flag) { state.inverted = !!flag; render(); },
+    turn(flag) { this.setInverted(flag); },
     setUTC(flag) { state.utc = !!flag; render(); },
     setRows(rows) { state.rows = rows; layout = buildLayout(rows); resize(); render(); },
     setTokens(t) { tokens = resolveTokens(t); render(); },
@@ -628,6 +647,6 @@ export function createClockFace(canvas, opts = {}) {
 export const CLOCKFACE_CORE = {
   SEG_POLYS, GLYPH, GEO, SEG, segOn,
   DP_DIA, DP_OFF_X, DP_OFF_Y, COLON_W, SMALL_SCALE, ROW_GAP, DASH,
-  dateGlyph, dateCells, dateShown, timeByte, timePoint, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
+  dateGlyph, dateCells, dateShown, hinge, timeByte, timePoint, LUT_TIME, MODES, getFields, buildLayout, buildColonTables, COLON_MODES,
   TIME_SLOTS, BOARD, CHROME, DEFAULT_TOKENS,
 };

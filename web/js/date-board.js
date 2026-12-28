@@ -39,21 +39,24 @@ export class DateRow {
     constructor(image) {
         this.sum = 'd ' + Array.from(image.slice(-4), (b) => b.toString(16).padStart(2, '0')).join('');      // the row that the board writes itself: its checksum
         this.boards = [true, false].map((folded) => { const b = new DateBoard(image); b.turn(folded); return b; });
+        this.rows = { laid: 0, lit: 0 };       // the number of the row that came last, and of the one that is lit
         this.start();
     }
     /// Power comes on.
     start() {
         for (const b of this.boards) { b.boot(); b.run(START); }
-        this.line = []; this.has = {}; this.text = this.next = '';
+        this.line = []; this.has = {}; this.text = this.next = ''; this.rows.lit = ++this.rows.laid;
         this.lamps = this.boards.map(lampsOf);
     }
     /// Something goes over the line: { kind, bytes, us }, with the time in microseconds, modulo 2^32.
     put(sent) {
         this.line.push(sent);
-        if (sent.kind === LATCH) this.text = this.next;
+        const { rows } = this;
+        if (sent.kind === LATCH) { this.text = this.next; rows.lit = rows.laid; }
         else if (sent.kind !== CUT && rowAt(sent.bytes) >= 0) {
             this.next = sent.bytes[rowAt(sent.bytes)] === CRC ? this.sum : rowText(sent.bytes);
-            if (sent.bytes.at(-1) === SHOW) this.text = this.next;
+            rows.laid++;
+            if (sent.bytes.at(-1) === SHOW) { this.text = this.next; rows.lit = rows.laid; }
         }
         if (this.line.length > 256) this.trim();
     }

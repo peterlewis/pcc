@@ -8,7 +8,7 @@
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
 import factory from '../emu/clock-fw.mjs?v=25';
 import dateImage from '../emu/date-fw.mjs?v=1';
-import { Buttons, DateRow, rowText, withText } from './date-board.js?v=3';
+import { Buttons, DateRow, rowText, withText } from './date-board.js?v=4';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
 import { Pulses, counted, cycles, left, temperature } from './crystals.js?v=4';
 import { createSatTracker } from './sat-tracker.js?v=5';
@@ -393,7 +393,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     const colonStep = E.colonStep();
     // The display test holds one of them at a steady level.
     const level = E.colonLevel(0), colons = level < 0 ? null : [level, E.colonLevel(1)].map((v) => Math.min(1, v / 300));
-    return { dateRow: dateRow.replace(/\s+$/,''), dateLamps, time: { mode:'cells', big, small, bigSeg, smallSeg, points, colons, dp, smallFade, dpFade, colonsOn: colonStep >= 0, colonStep: Math.max(0, colonStep) } };
+    return { dateRow: dateRow.replace(/\s+$/,''), dateLamps, dateRows: { ...dateBoard.rows }, time: { mode:'cells', big, small, bigSeg, smallSeg, points, colons, dp, smallFade, dpFade, colonsOn: colonStep >= 0, colonStep: Math.max(0, colonStep) } };
   }
 
   // The picture of a clock on the wire goes on by `ms`. The pulse ends the clock's second, and the line that tells of it

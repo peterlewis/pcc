@@ -199,6 +199,33 @@ test('the date face lights the lamps that the date board lights, whatever the te
     }
 });
 
+// The date board lays a row out by the switch in the hinge when the row comes, and shows it later. dateRows has the numbers of the
+// last row that came and of the one that is lit.
+test('a clock that is folded keeps its row as it is lit, until the next one is shown', () => {
+    const lit = (n) => ({ byte: new Array(10).fill(n), dp: new Array(10).fill(false) }), FOLDED = 0x49, OPEN = 0x7f;
+    const start = (inverted, came = 7, shown = came) => {
+        const { face } = board('date', { inverted }); let frame;
+        const show = (laid, lit_) => { frame = { dateRow: '', dateLamps: [lit(FOLDED), lit(OPEN)], dateRows: laid == null ? null : { laid, lit: lit_ }, time: null }; face.applyDeviceFrame(frame); return pose(); };
+        const pose = () => ({ [FOLDED]: 'folded', [OPEN]: 'open' }[face.computeField(frame)[0].segs.reduce((b, on, i) => b | on << i, 0)]);
+        show(came, shown);
+        return { face, show, pose };
+    };
+    let c = start(false); c.face.turn(true);
+    assert.deepEqual([c.pose(), c.show(7, 7), c.show(8, 7), c.show(8, 8)], ['folded', 'folded', 'folded', 'open'], 'opened: the next row stands right');
+    c = start(true); c.face.turn(false);
+    assert.deepEqual([c.show(7, 7), c.show(8, 7), c.show(8, 8)], ['open', 'open', 'folded'], 'folded');
+    c = start(true, 8, 7); c.face.turn(false);
+    assert.deepEqual([c.show(8, 7), c.show(8, 8), c.show(9, 8), c.show(9, 9)], ['open', 'open', 'open', 'folded'], 'the next row had come already');
+    c = start(true); c.face.turn(false); c.show(8, 7); c.face.turn(true);
+    assert.deepEqual([c.show(8, 7), c.show(8, 8), c.show(9, 9)], ['open', 'folded', 'open'], 'and turned back');
+    c = start(true); c.face.turn(false); c.face.setInverted(false);
+    assert.equal(c.show(7, 7), 'open', 'to be laid out on the page again changes nothing');
+    c = start(true); c.face.setInverted(false);
+    assert.equal(c.show(7, 7), 'folded', 'a clock that is only drawn in another pose was not turned');
+    c = start(true); c.face.turn(false);
+    assert.equal(c.show(null), 'folded', 'where no row comes, none is waited for');
+});
+
 test('a drawn button passes its press and its release on, and a finger can hit it', () => {
     const said = [], tell = (word) => (id) => said.push(word + ' ' + id);
     const b = board('date', { onButton: tell('click'), onButtonDown: tell('down'), onButtonUp: tell('up') });

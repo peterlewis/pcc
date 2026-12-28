@@ -6,7 +6,7 @@
 // in the firmware's own H-units, the browser rasterizes at native resolution: always crisp,
 // no dpr / backing-store bookkeeping.
 
-import { CLOCKFACE_CORE } from './clockface.js?v=96';
+import { CLOCKFACE_CORE } from './clockface.js?v=97';
 import { COLON, DIGITS_X0, HEAD, HOLE, MODULE, PANE, RECTS, SHEET, partList } from './clock-parts.js?v=3';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -62,6 +62,7 @@ export function createClockFaceSVG(container, opts = {}) {
     DEFAULT_TOKENS,
   } = CLOCKFACE_CORE;
 
+  const hinge = CLOCKFACE_CORE.hinge(opts.inverted);
   const state = {
     rows: opts.rows || ['date', 'time'],
     mode: opts.mode || 'iso8601',
@@ -545,7 +546,7 @@ export function createClockFaceSVG(container, opts = {}) {
     const row = layout.rows[0];
     if (!row) return out;
     if (row.type === 'date') {
-      const { byte, dp } = dateShown(model, state.inverted);
+      const { byte, dp } = dateShown(model, hinge.row(model.dateRows));
       for (let i = 0; i < 10; i++) {
         const segs = new Array(7).fill(0);
         for (let s = 0; s < 7; s++) if (byte[i] >= 0 && segOn(byte[i], s)) segs[s] = 1;
@@ -638,7 +639,7 @@ export function createClockFaceSVG(container, opts = {}) {
   }
 
   function renderDateRow(ri, row, model) {
-    const { byte, dp } = dateShown(model, state.inverted), rowCells = cellEls[ri];
+    const { byte, dp } = dateShown(model, hinge.row(model.dateRows)), rowCells = cellEls[ri];
     for (let i = 0; i < 10; i++) paintGlyph(rowCells[i], byte[i], dp[i]);
   }
 
@@ -712,7 +713,9 @@ export function createClockFaceSVG(container, opts = {}) {
     setColonMode(name) { if (COLON_MODES.includes(name)) { state.colonMode = name; colonTbl = buildColonTables(name); } render(); },
     setBrightness(b) { state.brightness = Math.max(0, Math.min(1, b)); render(); },
     setPrecision(p) { state.precision = Math.max(0, Math.min(3, p | 0)); render(); },
-    setInverted(flag) { state.inverted = !!flag; applyLight(); render(); },
+    setInverted(flag) { state.inverted = !!flag; hinge.stand(flag); applyLight(); render(); },
+    /// Somebody turns the date board on its hinge: its row stays as it is lit until the next one is shown.
+    turn(flag) { state.inverted = !!flag; hinge.turn(flag); applyLight(); render(); },
     /// 'acrylic': the clock with mitxela's smoked front. 'bare': without it.
     setFront(name) { const front = name === 'acrylic' ? 'acrylic' : 'bare'; if (front === state.front) return; state.front = front; build(); render(); },
     setUTC(flag) { state.utc = !!flag; render(); },

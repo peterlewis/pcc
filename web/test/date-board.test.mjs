@@ -42,6 +42,14 @@ test('every row of the clock is lit by its date board, folded and open', async (
     assert.ok(seen.has('2026-12-26') && seen.has('a1b2.c3'), 'the board has one place for a point');
 });
 
+test('a frame says which row came last and which one is lit: a second\'s row comes 0.1 s before it', async (t) => {
+    const { emu, go } = await clock(t, 'MODE_UNIX = on\n'); go(9000);
+    const seen = new Map(); let last = null;
+    go(5000, 10, () => { const { dateRow, dateRows: { laid, lit }, time } = emu.frame(); if (last) assert.ok(laid >= last.laid && lit >= last.lit); last = { laid, lit }; const at = time.small[0]; seen.set(at, (seen.get(at) || new Set()).add(laid - lit)); assert.ok(dateRow); });
+    for (const [tenth, ahead] of seen) assert.deepEqual([...ahead].filter((n) => n), tenth === 9 ? [1] : [], 'at .' + tenth);
+    const was = last.lit; go(3000); assert.equal(emu.frame().dateRows.lit - was, 3, 'one in each second');
+});
+
 test('the checksums of the simulated clock are those of the two images that are flashed', async (t) => {
     const last = (name) => readFileSync(new URL(`../emu/firmware/qspi/output/${name}.bin`, import.meta.url)).subarray(-4).toString('hex');
     const { emu, go } = await clock(t, 'MODE_FIRMWARE_CRC = on\nMODE_WEEKDAY = on\n'), seen = [];
