@@ -233,6 +233,10 @@ test('the bar of the stage is as wide as its keys, with its line under them', ()
     }
 });
 
+test('a clock that moves on the stage takes no input', () => {
+    assert.match(says('.stage[data-lift] .stage__clock'), /pointer-events:none/);
+});
+
 test('the bar of the stage rests, and takes less room', () => {
     assert.match(kit, /\.stage\[data-rest\] \.stage__bar \{ opacity:0; pointer-events:none; \}/);
     assert.match(says('.stage[data-rest]'), /cursor:none/);

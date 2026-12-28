@@ -245,6 +245,8 @@ class Component extends DcLite {
       const typing = tag0 === 'INPUT' || tag0 === 'TEXTAREA' || tag0 === 'SELECT' || (t0 && t0.isContentEditable);
       if (this.state.phase === 'stage' || this.state.phase === 'arriving') { this.stageKey(e, typing || tag0 === 'BUTTON'); return; }
       if (this.state.phase !== 'app') return;
+      // Open puts the focus on Clock only. An Enter that is still down from Open does not press it.
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ') && t0 && t0 === this.els.clockOnly) { e.preventDefault(); return; }
       if (e.key === 'Escape' && this.closeTop()) { e.preventDefault(); return; }
       // 1, 2, 3… open the rooms in the order of the rail.
       const room = !typing && !e.ctrlKey && !e.metaKey && !e.altKey && this.RAIL[+e.key - 1];
@@ -256,7 +258,7 @@ class Component extends DcLite {
     document.addEventListener('pointerdown', this.onPointerDown);
     // A page that is out of sight plays no animation. The clock is in its place at once.
     this.onVis = () => {
-      if (document.visibilityState === 'hidden') { this._lit = null; if (this.state.phase === 'leaving') this.jumpToApp(); else if (this.state.lifted) this.restOnStage(); }      // the browser has let the wake lock go
+      if (document.visibilityState === 'hidden') { this._lit = null; this.endMove(); }      // the browser has let the wake lock go
       else this.stayLit();
     };
     document.addEventListener('visibilitychange', this.onVis);
@@ -1125,20 +1127,25 @@ class Component extends DcLite {
   _next = null;
   _flight = null;
   /// The one door for every move of the clock. `fn` runs now if no move does. Else it waits, and only the last one is kept:
-  /// a flight ends at once, and a fold goes on to its end.
+  /// a flight ends at once, and a fold goes on to its end. A move that fails ends in its final state.
   async move(fn) {
     if (this._moving) {
       if (this._next) this._next(false);
       const turn = new Promise((go) => { this._next = go; });
-      if (this._flight) this._flight.finish();
+      if (this._flight) { try { this._flight.finish(); } catch (e) {} }      // else its own time ends it
       if (!await turn) return;
     }
     this._moving = true;
-    try { return await fn(); } finally {
+    try { return await fn(); } catch (e) {
+      console.error('[pcc] a move of the clock failed:', e);
+      try { this.endMove(); } catch (e2) { console.error('[pcc] the clock is not in its place:', e2); }
+    } finally {
       const next = this._next; this._next = null;
       if (next) next(true); else this._moving = false;
     }
   }
+  /// The clock is where its move takes it, at once.
+  endMove() { if (this.state.phase === 'leaving') this.jumpToApp(); else if (this.state.lifted) this.restOnStage(); }
   endPlays() { this._flight = null; for (const a of this._plays.splice(0)) { try { a.cancel(); } catch (e) {} } }
 
   sizeFaceCanvas(key, canvas, holder) {
@@ -1236,7 +1243,8 @@ class Component extends DcLite {
   }
   /// The pose of the clock on the stage. It is kept. FACE has its own.
   setStagePose(pose) {
-    if (this.state.phase === 'stage' && this.state.lifted) return;        // it folds
+    const { phase, lifted } = this.state;
+    if (phase !== 'arriving' && (phase !== 'stage' || lifted)) return;        // it folds, or it leaves
     return this.move(async () => {
       if (this.state.phase !== 'stage' || pose === this.state.stagePose) return;
       kept.set('pccweb.stagePose', pose);
