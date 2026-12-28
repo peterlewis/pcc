@@ -489,6 +489,21 @@ test('the pocket has no red light while the clock of the header folds', async ()
     assert.match(css, /\n\.tray:not\(\[data-empty\]\)::after \{[^}]*\}\n\.tray\[data-lift\]::after \{ opacity:0; transition:none; \}/);
 });
 
+test('a hidden page ends the fold of the header at once, in its final pose, and a resize leaves it alone', async (t) => {
+    t.after(() => { document.visibilityState = 'visible'; });
+    for (const pose of ['closed', 'open']) for (const hidden of [true, false]) {
+        document.visibilityState = 'visible';
+        const app = await page(atHeader), hinge = []; app.state.hdrPose = pose === 'closed' ? 'open' : 'closed'; app.props.stackFoldTempo = 8;
+        app.faces.hdrDate = { turn: (open) => hinge.push(open), setInverted() {} };
+        const fold = app.foldPocket(pose === 'closed'); await new Promise((done) => setTimeout(done, 20));
+        if (!hidden) { app.handleResize(); assert.equal(app._hdrFolding, true, 'it goes on'); await fold; assert.deepEqual([app.state.hdrPose, hinge], [pose, [pose === 'open']]); continue; }
+        document.visibilityState = 'hidden'; app.onVis(); const n = app.log.length;
+        const there = () => { assert.deepEqual([app._hdrFolding, app.state.hdrPose, app.log.length, has(one(show(app), '.tray'), 'data-lift')], [false, pose, n, false], pose); seated(app, true, pose); };
+        there(); await fold; assert.equal(app._moving, false);
+        await new Promise((done) => setTimeout(done, 200)); there(); assert.deepEqual(hinge, [], 'the switch does not turn after it');
+    }
+});
+
 test('a key of FACE that takes the place of the waiting room change: the clock comes first', async () => {
     for (const [label, phase, names] of [['Flat', 'app', ['stageClock']], ['Clock only', 'stage', ['stageClock', 'stageClock']]]) {
         const app = await page({ ...atHeader, bay: 'stacked' }); one(show(app), '.dock__fold').fire('click');
