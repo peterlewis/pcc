@@ -529,12 +529,13 @@ test('a key of FACE that takes the place of the waiting room change: the clock c
 test('no flight where there is none to see: the seats are right at once', async () => {
     const cases = {
         'the header has no room': [{}, (app) => { app.state.hdrAutoHide = true; }],
+        'the header has no room, and the poses differ': [{ bay: 'stacked' }, (app) => { app.state.hdrAutoHide = true; }],
         'the pocket has no box': [{}, (app) => { app.els.dockSlot.querySelector = () => null; }],
     };
     for (const [what, [opts, make]] of Object.entries(cases)) {
-        const app = await page({ ...flat, ...opts }); make(app);
+        const app = await page({ ...flat, ...opts }), poses = () => [app.state.hdrPose, app.state.facePose], was = poses(); make(app);
         await toRoom(app, 'timing'); seated(app, true, what); await toRoom(app, 'display'); seated(app, false, what);
-        assert.deepEqual(app.log, [], what);
+        assert.deepEqual([app.log, poses()], [[], was], what);
     }
     const app = await page(flat); app.canAnimate = () => false;
     app.go('timing'); seated(app, true, 'without motion, at once'); app.go('display'); seated(app, false, 'and back'); assert.deepEqual(app.log, []);
@@ -572,7 +573,7 @@ test('leaving FACE while the room cuts its clock: no flight, and the clock is in
     const cut = { top: { y: 54 }, bottom: { y: 790 }, left: { x: 90 }, right: { x: 1000 }, 'nothing, at the upper edge': { y: 55 }, 'nothing, at the lower edge': { y: 800 - BAY.flat.h } };
     for (const [what, at] of Object.entries(cut)) {
         const app = await page(flat), b = { ...BAY.flat, ...at }; app.els.main.scrollTop = 46;
-        app.els.dispBar.getBoundingClientRect = () => ({ left: b.x, top: b.y - (46 - app.els.main.scrollTop), width: b.w, height: b.h });
+        app.els.dispBar.getBoundingClientRect = () => ({ left: b.x, top: b.y + (46 - app.els.main.scrollTop), width: b.w, height: b.h });
         await toRoom(app, 'timing');
         assert.equal(app.clock().length, what.startsWith('nothing') ? 1 : 0, what); seated(app, true, what);
     }

@@ -524,6 +524,18 @@ test('the pocket has its size while the clock flies from the stage to FACE, and 
     }
 });
 
+// The pocket comes into the page with the landing itself, and no room change comes after it.
+test('a page that goes out of sight before the flight to FACE: the pocket has its size at once', async (t) => {
+    t.after(() => { document.visibilityState = 'visible'; });
+    const { app } = await onStage({ local: { 'pccweb.facePose': 'stacked' }, box: stacked }), { W, H } = app.MM; app.state.docked = false; app.props.foldTempo = 1; app.forceUpdate(); await Promise.resolve();
+    const head = header(app, 900), sleep = app.sleep; let wait; app.sleep = (ms) => { wait = ms; return sleep(ms); };
+    const opening = app.openStage(); await until(() => wait, 'the pause before the flight');
+    assert.deepEqual([app.state.phase, app.rv().hdrBarOn, head.dock.dataset.pose], ['leaving', false, undefined], 'no pocket is in the page');
+    document.visibilityState = 'hidden'; app.onVis(); await Promise.resolve();
+    assert.deepEqual([app.state.phase, app.rv().hdrBarOn, head.dock.dataset.pose], ['app', true, 'open']); near(head.now().w, 2 * W * 34 / H);
+    document.visibilityState = 'visible'; await opening;
+});
+
 // Under 610 px the header shows the name while FACE is open, and the pocket is out of the page. The name takes width.
 test('a visit to FACE in a narrow window leaves the docked clock as it was', async () => {
     const app = await standby(), head = header(app, 480), dock = head.dock; app.sizeDispBar = () => {};
