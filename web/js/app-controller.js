@@ -1100,11 +1100,33 @@ class Component extends DcLite {
   _plays = [];
   play(el, frames, opts) { const a = el.animate(frames, { fill: 'forwards', ...opts }); this._plays.push(a); return a; }
   /// Moves `el` from one CSS transform to another. The promise comes when it is there, or when somebody ends `_flight`.
-  flight(el, from, to, ms, ease) {
-    this._flight = this.play(el, [{ transform: from }, { transform: to }], { duration: ms, easing: ease });
-    return this.settle(this._flight, ms);
+  /// It takes no time when another move waits.
+  async flight(el, from, to, ms, ease) {
+    if (this._next) return;
+    const flight = this._flight = this.play(el, [{ transform: from }, { transform: to }], { duration: ms, easing: ease });
+    await this.settle(flight, ms);
+    if (this._flight === flight) this._flight = null;
   }
-  endPlays() { for (const a of this._plays.splice(0)) { try { a.cancel(); } catch (e) {} } }
+  // One move of the clock at a time. `_next` lets the move that waits begin, or tells it that a later one took its place.
+  _moving = false;
+  _next = null;
+  _flight = null;
+  /// The one door for every move of the clock. `fn` runs now if no move does. Else it waits, and only the last one is kept:
+  /// a flight ends at once, and a fold goes on to its end.
+  async move(fn) {
+    if (this._moving) {
+      if (this._next) this._next(false);
+      const turn = new Promise((go) => { this._next = go; });
+      if (this._flight) this._flight.finish();
+      if (!await turn) return;
+    }
+    this._moving = true;
+    try { return await fn(); } finally {
+      const next = this._next; this._next = null;
+      if (next) next(true); else this._moving = false;
+    }
+  }
+  endPlays() { this._flight = null; for (const a of this._plays.splice(0)) { try { a.cancel(); } catch (e) {} } }
 
   sizeFaceCanvas(key, canvas, holder) {
     if (!canvas || !holder) return;
