@@ -36,17 +36,38 @@ const contrast = (a, b) => { const [hi, lo] = [light(a), light(b)].sort((x, y) =
 const theme = (name) => Object.fromEntries([...base.match(new RegExp(`\\[data-theme="${name}"\\] \\{([^}]*)\\}`))[1].matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]));
 
 for (const name of ['dark', 'light']) test(`${name}: every text can be read on every surface`, () => {
-    const c = theme(name), surfaces = ['bg', 'panel', 'strip', 'well'], worst = (text) => Math.min(...surfaces.map((s) => contrast(c[text], c[s])));
+    const c = theme(name), surfaces = ['bg', 'panel', 'panel-hi', 'strip', 'well'], worst = (text) => Math.min(...surfaces.map((s) => contrast(c[text], c[s])));
     const poor = ['txt-hi', 'txt', 'txt2', 'txt3', 'led', 'lock', 'acq', 'none', 'beta'].filter((text) => !(worst(text) >= 4.5));
     assert.deepEqual(poor.map((text) => `${text} ${worst(text).toFixed(1)}`), []);
     // The three tiers of text are a golden step apart, so each one is told from the next.
     for (const [a, b] of [['txt2', 'txt3'], ['txt', 'txt2']]) assert.ok(Math.abs(worst(a) / worst(b) - PHI) < 0.03, `${a} : ${b} = ${(worst(a) / worst(b)).toFixed(2)}`);
 });
 
+const rules = [...kit.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].split(',').map((s) => s.trim()), m[2]]);
+/// All that the kit says about a part, by its exact selector.
+const says = (part) => rules.filter(([names]) => names.includes(part)).map(([, body]) => body).join(';');
+
+// One lamp above gives depth one meaning. A plate is lit along its upper edge. A pocket is cut into it: dark along its
+// upper edge, with a shade from above.
+test('the kit has one lamp', () => {
+    for (const name of ['dark', 'light']) {
+        const own = base.match(new RegExp(`\\[data-theme="${name}"\\] \\{([^}]*)\\}`))[1];
+        for (const token of ['panel-hi', 'edge-hi', 'edge-lo', 'pit', 'spill']) assert.match(own, new RegExp(`--${token}:`), `${name}: --${token}`);
+    }
+    for (const part of ['.mod', '.rack__cell', '.pop', '.btn', '.mbtn', '.seg__btn', '.head']) for (const token of ['panel-hi', 'edge-hi']) assert.ok(says(part).includes(`var(--${token})`), `${part}: --${token}`);
+    for (const part of ['.well', '.inp', '.plot', '.code', '.log', '.btn:active', '.seg__btn[aria-pressed="true"]']) for (const token of ['well', 'edge-lo', 'pit']) assert.ok(says(part).includes(`var(--${token})`), `${part}: --${token}`);
+    assert.match(says('.seg__btn[aria-pressed="true"]'), /color:var\(--led\).*inset 0 -1px 0 var\(--led\)/);
+    for (const part of ['.mod__head', '.head__part', '.brand', '.rail', '.tabs']) {
+        assert.match(says(part), /border-(?:left|right|bottom):1px solid var\(--edge-lo\)/, part);
+        assert.match(says(part), /box-shadow:[^;]*var\(--edge-hi\)/, part);
+    }
+    const names = [...page.matchAll(/<span class="name">([^<]*)<\/span>/g)].map((m) => m[1].toLowerCase());
+    assert.deepEqual(['plate', 'pocket', 'groove'].filter((word) => !names.includes(word)), []);
+});
+
 test('what a column holds cannot make it wider than its place', () => {
-    const rules = [...kit.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].split(',').map((s) => s.trim()), m[2]]);
     for (const part of ['.page', '.room', '.stack', '.group', '.mod__body', '.face', '.split', '.half']) {
-        const own = rules.filter(([names]) => names.includes(part)).map(([, body]) => body).join(';');
+        const own = says(part);
         assert.match(own, /display:grid/, part);
         assert.match(own, /grid-template-columns:(repeat\(2,)?minmax\(0,/, part);
     }

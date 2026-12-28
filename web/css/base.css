@@ -5,24 +5,29 @@
 @font-face{font-family:"B612 Mono";src:url("../fonts/B612Mono-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
 
 /* A theme can stand on any element. The charts are dark in both themes: their frame carries data-theme="dark".
-   Depth has one meaning. What the clock says is recessed (--inset for its face, --well for readouts and fields),
-   what you operate is raised (--panel, and --strip for a head).
-   The text tiers --txt3, --txt2 and --txt step by 1.618 in contrast: 4.6, 7.4 and 12 to 1 on the surface where they
+   Depth has one meaning, under one lamp above the page. What the clock says and what you type into is a pocket
+   (--inset for the clock's face, --well for the rest): dark along its upper edge (--edge-lo), with a short shade from
+   above (--pit) and a lit lower lip. What you operate and what frames is a plate: its face goes from --panel-hi to
+   --panel, its upper edge is lit (--edge-hi), and it is dark under its lower edge. --strip is a plate under the pointer
+   and a message. --spill is the clock's red light on what is near it.
+   The text tiers --txt3, --txt2 and --txt step by 1.618 in contrast: 4.6, 7.5 and 12.2 to 1 on the surface where they
    are hardest to read. test/kit.test.mjs holds them to that. */
 :root, [data-theme="dark"] {
   color-scheme:dark;
-  --inset:#040506; --bg:#08090b; --panel:#0e0f13; --strip:#121419; --well:#07080a;
-  --line:#1c1f26; --line2:#2b2f38; --line-soft:rgba(43,47,56,.55); --shade:rgba(0,0,0,.55);
-  --txt-hi:#eef1f6; --txt:#cdd1da; --txt2:#9fa5b1; --txt3:#79808a;
+  --inset:#040506; --bg:#07080a; --panel:#0f1115; --panel-hi:#16181e; --strip:#13151a; --well:#050608;
+  --edge-hi:rgba(255,255,255,.075); --edge-lo:rgba(0,0,0,.72); --pit:rgba(0,0,0,.6); --spill:rgba(255,59,46,.2);
+  --line:#1e2128; --line2:#2e323c; --line-soft:rgba(43,47,56,.55); --shade:rgba(0,0,0,.55);
+  --txt-hi:#f3f5f9; --txt:#d2d6df; --txt2:#a3a9b5; --txt3:#7b838d;
   --led:#ff3b2e; --led-glow:rgba(255,59,46,.55); --led-fill:rgba(255,59,46,.09);
   --lock:#36c98b; --acq:#f5b53d; --none:#ff6a3d; --beta:#f5b53d; --beta-fill:rgba(245,181,61,.12);
   --gps:#3b9bff; --glo:#ff5247; --gal:#ffa726; --bds:#5fd0ff;
 }
 [data-theme="light"] {
   color-scheme:light;
-  --inset:#0b0c0e; --bg:#e0dfdb; --panel:#f2f1ed; --strip:#e7e5e0; --well:#dcdad2;
-  --line:#d1cfc8; --line2:#b2b0a8; --line-soft:rgba(178,176,168,.5); --shade:rgba(22,24,29,.3);
-  --txt-hi:#08090b; --txt:#1b1d22; --txt2:#3c3f47; --txt3:#5c5e64;
+  --inset:#0b0c0e; --bg:#dddcd6; --panel:#efeeea; --panel-hi:#f9f8f5; --strip:#e6e4df; --well:#dad8d0;
+  --edge-hi:rgba(255,255,255,.95); --edge-lo:rgba(22,24,29,.2); --pit:rgba(22,24,29,.16); --spill:rgba(168,26,16,0);
+  --line:#c9c7bf; --line2:#aaa8a0; --line-soft:rgba(178,176,168,.5); --shade:rgba(22,24,29,.3);
+  --txt-hi:#08090b; --txt:#191a1f; --txt2:#3c3e46; --txt3:#5b5d63;
   --led:#a81a10; --led-glow:rgba(168,26,16,.3); --led-fill:rgba(168,26,16,.07);
   --lock:#036c44; --acq:#835403; --none:#9f3c04; --beta:#835403; --beta-fill:rgba(131,84,3,.1);
   --gps:#015cb9; --glo:#b91e15; --gal:#895105; --bds:#006589;

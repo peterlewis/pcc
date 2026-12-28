@@ -7,7 +7,12 @@
      warn    works, but needs something from you
      stale   the last value, no longer current
      absent  no value: a dash and the reason
-     alert   wrong, or it erases something */
+     alert   wrong, or it erases something
+   One lamp above the page gives depth its meaning:
+     plate   what you operate and what frames: lit along its upper edge, dark under its lower edge
+     pocket  what the clock says and what you type into: dark along its upper edge, a shade from above, a lit lower lip
+     groove  a line that divides one plate: dark, with a lit line beside it
+   A key that is in, and a button while it is pressed, lie lower: they have the shade of a pocket. */
 
 /* ---- the page ------------------------------------------------------------------------------------------------ */
 .app { position:fixed; inset:0; overflow:clip; container:app / inline-size; background:var(--bg); color:var(--txt); font:400 var(--fs-2)/var(--lh-1) var(--sans); }
@@ -55,8 +60,8 @@ a:hover { color:var(--led); }
 .only-heard { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
 /* ---- the rack: the six numbers that a room answers for, always in the same six places -------------------------- */
-.rack { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:1px; margin:0; background:var(--line); border:1px solid var(--line); }
-.rack__cell { min-width:0; padding:var(--sp-3) var(--sp-4); background:var(--panel); }
+.rack { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:1px; margin:0; background:var(--line); border:1px solid var(--line); box-shadow:0 1px 0 var(--edge-lo); }
+.rack__cell { min-width:0; padding:var(--sp-3) var(--sp-4); background:linear-gradient(var(--panel-hi), var(--panel) var(--sp-7)); box-shadow:inset 0 1px 0 var(--edge-hi); }
 .rack__k, .rack__v, .rack__s { margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-family:var(--mono); }
 .rack__k { font-size:var(--fs-1); line-height:var(--lh-1); letter-spacing:var(--ls-2); text-transform:uppercase; color:var(--txt2); }
 .rack__v { font-size:var(--fs-4); line-height:var(--lh-3); font-weight:700; color:var(--txt-hi); }
@@ -74,9 +79,9 @@ a:hover { color:var(--led); }
 @container room (max-width: 610px) { .rack { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
 /* ---- the module ---------------------------------------------------------------------------------------------- */
-.mod { display:flex; flex-direction:column; min-width:0; background:var(--panel); border:1px solid var(--line); }
-.mod__head { display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-1) var(--sp-4); min-height:var(--sp-6); padding:var(--sp-1) var(--sp-4); background:var(--strip); border-bottom:1px solid var(--line); }
-.mod__title { margin:0; font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; color:var(--txt); }
+.mod { display:flex; flex-direction:column; min-width:0; background:linear-gradient(var(--panel-hi), var(--panel) var(--sp-7)); border:1px solid var(--line); box-shadow:inset 0 1px 0 var(--edge-hi), 0 1px 0 var(--edge-lo); }
+.mod__head { display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-1) var(--sp-4); min-height:var(--sp-6); padding:var(--sp-1) var(--sp-4); border-bottom:1px solid var(--edge-lo); box-shadow:0 1px 0 var(--edge-hi); }
+.mod__title { margin:0; font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; color:var(--txt-hi); }
 .mod__stat { margin-left:auto; font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); text-align:right; color:var(--txt3); }
 .mod__stat[data-state="live"] { color:var(--lock); }
 .mod__stat[data-state="sim"], .mod__stat[data-state="warn"] { color:var(--acq); }
@@ -117,8 +122,8 @@ a:hover { color:var(--led); }
 /* A phone has no room for four columns of the larger text. */
 @container room (max-width: 610px) { .table:has(.table__h:nth-child(4)) :is(.table__k, .table__v) { font-size:var(--fs-1); } }
 
-/* The recess: what the clock or the app says, inside a module that also has controls. */
-.well { min-width:0; background:var(--well); border:1px solid var(--line-soft); }
+/* The pocket: what the clock or the app says, inside a module that also has controls. */
+.well { min-width:0; background:var(--well); border:1px solid var(--line); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); }
 
 /* A line of a list with something to do: what it is, a line about it, its size, its buttons. */
 .item { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:var(--sp-1) var(--sp-4); margin-bottom:-1px; padding:var(--sp-3) var(--sp-4); border-bottom:1px solid var(--line-soft); }
@@ -130,23 +135,26 @@ a:hover { color:var(--led); }
 @container room (max-width: 480px) { .item { grid-template-columns:minmax(0,1fr) auto; } .item__n { grid-column:1; grid-row:2; text-align:left; } .item > .line { grid-column:1 / -1; } }
 
 /* ---- controls: all 30 px high, 26 px in a head ------------------------------------------------------------------ */
-.btn { display:inline-flex; align-items:center; justify-content:center; gap:var(--sp-3); padding:var(--sp-2) var(--sp-4); background:transparent; border:1px solid var(--line2); border-radius:var(--r-1); color:var(--txt); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; text-decoration:none; white-space:nowrap; cursor:pointer; transition:color var(--t-2), border-color var(--t-2), background var(--t-2); }
-.btn:hover { color:var(--txt-hi); border-color:var(--txt3); }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:var(--sp-3); padding:var(--sp-2) var(--sp-4); background:linear-gradient(var(--panel-hi), var(--panel)); border:1px solid var(--line2); border-radius:var(--r-1); box-shadow:inset 0 1px 0 var(--edge-hi), 0 1px 0 var(--edge-lo); color:var(--txt-hi); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; text-decoration:none; white-space:nowrap; cursor:pointer; transition:color var(--t-2), border-color var(--t-2), background var(--t-2); }
+.btn:hover { border-color:var(--txt3); }
 .btn--primary, .btn--primary:hover { color:var(--led); border-color:var(--led); }
+.btn--primary { box-shadow:inset 0 1px 0 var(--edge-hi), 0 1px 0 var(--edge-lo), 0 0 var(--sp-4) var(--led-fill), inset 0 0 var(--sp-4) var(--led-fill); }
 .btn--go, .btn--go:hover { color:var(--lock); border-color:var(--lock); }
 .btn--danger, .btn--danger:hover { color:var(--none); border-color:var(--none); }
 .btn--warn, .btn--warn:hover { color:var(--acq); border-color:var(--acq); }
 .btn--primary:hover, .btn--go:hover, .btn--danger:hover, .btn--warn:hover { background:var(--strip); }
-.btn[aria-pressed="true"] { color:var(--led); border-color:var(--led); background:var(--led-fill); }
+.btn:active { background:var(--well); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit); }
+.btn[aria-pressed="true"] { color:var(--led); border-color:var(--led); background:color-mix(in oklab, var(--well), var(--led) 9%); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit); }
 .btn--mini, .mod__head .btn { padding:var(--sp-1) var(--sp-3); }
-.btn:disabled { color:var(--txt3); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn:disabled { color:var(--txt3); border-color:var(--line); background:transparent; box-shadow:none; cursor:not-allowed; }
 
 /* One of a few: a row of buttons, one of them pressed. */
-.seg { display:inline-flex; flex-wrap:wrap; max-width:100%; border:1px solid var(--line2); border-radius:var(--r-1); }
-.seg__btn { flex:1 0 auto; padding:var(--sp-2) var(--sp-4); background:transparent; border:0; color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; cursor:pointer; transition:color var(--t-2), background var(--t-2); }
-.seg__btn + .seg__btn { box-shadow:-1px 0 0 var(--line2); }
+.seg { display:inline-flex; flex-wrap:wrap; max-width:100%; border:1px solid var(--line2); border-radius:var(--r-1); box-shadow:0 1px 0 var(--edge-lo); }
+.seg__btn { flex:1 0 auto; padding:var(--sp-2) var(--sp-4); background:linear-gradient(var(--panel-hi), var(--panel)); border:0; box-shadow:inset 0 1px 0 var(--edge-hi); color:var(--txt); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; cursor:pointer; transition:color var(--t-2), background var(--t-2); }
+.seg__btn + .seg__btn { box-shadow:inset 0 1px 0 var(--edge-hi), -1px 0 0 var(--line2); }
 .seg__btn:hover { color:var(--txt-hi); }
-.seg__btn[aria-pressed="true"] { color:var(--led); background:var(--led-fill); }
+.seg__btn[aria-pressed="true"] { color:var(--led); background:color-mix(in oklab, var(--well), var(--led) 9%); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), inset 0 -1px 0 var(--led); }
+.seg__btn + .seg__btn[aria-pressed="true"] { box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), inset 0 -1px 0 var(--led), -1px 0 0 var(--line2); }
 .seg__btn:disabled { color:var(--txt3); cursor:not-allowed; }
 .seg__btn:focus-visible { outline-offset:-2px; }
 .mod__head .seg__btn { padding:var(--sp-1) var(--sp-3); }
@@ -162,11 +170,11 @@ a:hover { color:var(--led); }
 .switch:disabled, .pick:disabled { color:var(--txt3); cursor:not-allowed; }
 .switch:disabled::before, .pick:disabled::before { filter:grayscale(1); box-shadow:none; }
 
-/* A field has its name in its label. You type into a recess, so its lower edge is the firm one. */
+/* A field has its name in its label. You type into a pocket, so its lower edge is the firm one. */
 .fld { display:inline-flex; align-items:center; gap:var(--sp-3); min-width:0; font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; color:var(--txt2); }
 .fld--fill { display:flex; flex:1 1 var(--w-field-3); }
 .fld__u { margin-right:var(--sp-3); letter-spacing:var(--ls-1); text-transform:none; color:var(--txt3); }
-.inp { width:var(--w-field-2); max-width:100%; min-width:0; padding:var(--sp-2) var(--sp-3); background:var(--well); border:1px solid var(--line2); border-bottom-color:var(--txt3); border-radius:var(--r-1); color:var(--txt-hi); font:400 var(--fs-2)/var(--lh-1) var(--mono); letter-spacing:0; text-transform:none; }
+.inp { width:var(--w-field-2); max-width:100%; min-width:0; padding:var(--sp-2) var(--sp-3); background:var(--well); border:1px solid var(--line); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); border-bottom-color:var(--line2); border-radius:var(--r-1); color:var(--txt-hi); font:400 var(--fs-2)/var(--lh-1) var(--mono); letter-spacing:0; text-transform:none; }
 .inp--1 { width:var(--w-field-1); }
 .inp--3 { width:var(--w-field-3); }
 .inp--fill { flex:1; width:100%; }
@@ -189,7 +197,7 @@ textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); whit
 
 /* ---- pictures and code ----------------------------------------------------------------------------------------- */
 /* A chart is a readout, and dark in both themes: give it data-theme="dark". */
-.plot { position:relative; min-width:0; margin:0; background:var(--inset); border:1px solid var(--line); }
+.plot { position:relative; min-width:0; margin:0; background:var(--well); border:1px solid var(--line); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); }
 .plot canvas { display:block; width:100%; height:var(--h-plot-2); }
 .plot--1 canvas { height:var(--h-plot-1); }
 .plot--3 canvas { height:var(--h-plot-3); }
@@ -221,7 +229,7 @@ textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); whit
 [data-key="led"] { --key:var(--led); }
 [data-key="acq"] { --key:var(--acq); }
 [data-key="lock"] { --key:var(--lock); }
-.code { margin:0; padding:var(--sp-3) var(--sp-4); background:var(--well); border:1px solid var(--line-soft); color:var(--txt-hi); font:400 var(--fs-2)/var(--lh-2) var(--mono); white-space:pre; overflow-x:auto; }
+.code { margin:0; padding:var(--sp-3) var(--sp-4); background:var(--well); border:1px solid var(--line); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); color:var(--txt-hi); font:400 var(--fs-2)/var(--lh-2) var(--mono); white-space:pre; overflow-x:auto; }
 
 /* ---- small signs ----------------------------------------------------------------------------------------------- */
 .lamp { flex:none; display:inline-block; width:var(--sp-3); height:var(--sp-3); background:var(--line2); }
@@ -237,8 +245,8 @@ textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); whit
 /* ---- the frame around the rooms ----------------------------------------------------------------------------------
    Under 987 px the rail shows small names under its icons, and MONITOR and the theme are in the status menu. Under
    610 px (a phone) the rail is a bar at the bottom, and the docked clock takes the place of the name. */
-.head { flex:none; display:flex; align-items:stretch; height:var(--sp-7); background:var(--panel); border-bottom:1px solid var(--line); }
-.head__part { flex:none; display:flex; align-items:center; gap:var(--sp-3); padding:0 var(--sp-4); background:transparent; border:0; border-left:1px solid var(--line-soft); color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); white-space:nowrap; }
+.head { flex:none; display:flex; align-items:stretch; height:var(--sp-7); background:linear-gradient(var(--panel-hi), var(--panel)); border-bottom:1px solid var(--edge-lo); box-shadow:inset 0 1px 0 var(--edge-hi); }
+.head__part { flex:none; display:flex; align-items:center; gap:var(--sp-3); padding:0 var(--sp-4); background:transparent; border:0; border-left:1px solid var(--edge-lo); box-shadow:inset 1px 0 0 var(--edge-hi); color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-1); white-space:nowrap; }
 button.head__part { cursor:pointer; transition:color var(--t-2), background var(--t-2); }
 button.head__part:hover, .head__part[aria-expanded="true"] { color:var(--txt-hi); background:var(--strip); }
 button.head__part:focus-visible { outline-offset:-2px; }
@@ -247,23 +255,23 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .head__two b { color:var(--txt-hi); font-size:var(--fs-2); letter-spacing:var(--ls-2); }
 .head__menu { flex:none; position:relative; display:flex; }
 .head__dock { flex:1; min-width:0; display:flex; }
-.brand { flex:none; display:flex; flex-direction:column; justify-content:center; width:var(--w-rail); padding:0 var(--sp-5); border-right:1px solid var(--line); }
+.brand { flex:none; display:flex; flex-direction:column; justify-content:center; width:var(--w-rail); padding:0 var(--sp-5); border-right:1px solid var(--edge-lo); box-shadow:1px 0 0 var(--edge-hi); }
 .brand__1 { font:700 var(--fs-2)/var(--lh-1) var(--mono); color:var(--txt-hi); white-space:nowrap; }
 .brand__2 { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-3); }
 
-.rail { flex:none; display:flex; flex-direction:column; width:var(--w-rail); padding:var(--sp-4) 0; background:var(--panel); border-right:1px solid var(--line); overflow:hidden auto; }
+.rail { flex:none; display:flex; flex-direction:column; width:var(--w-rail); padding:var(--sp-4) 0; background:var(--panel); border-right:1px solid var(--edge-lo); box-shadow:1px 0 0 var(--edge-hi); overflow:hidden auto; }
 .nav { flex:none; position:relative; display:flex; align-items:center; gap:var(--sp-4); padding:var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-5); background:transparent; border:0; color:var(--txt2); font:400 var(--fs-2)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-align:left; cursor:pointer; transition:color var(--t-2); }
 .nav svg { flex:none; width:var(--sp-4); height:var(--sp-4); }
 .nav .lamp { margin-left:auto; }
 .nav:hover { color:var(--txt-hi); }
-.nav[aria-current="page"] { color:var(--txt-hi); background:var(--strip); box-shadow:inset 2px 0 0 var(--led); }
+.nav[aria-current="page"] { color:var(--txt-hi); background:linear-gradient(90deg, var(--led-fill), transparent 61.8%); box-shadow:inset 2px 0 0 var(--led); }
 .nav:focus-visible { outline-offset:-2px; }
 .rail__foot { display:grid; margin-top:auto; padding:var(--sp-5) var(--sp-5) 0; }
 
-.tabs { position:sticky; top:0; z-index:6; display:flex; padding:0 var(--sp-3); background:var(--panel); border-bottom:1px solid var(--line); overflow-x:auto; scrollbar-width:none; }
+.tabs { position:sticky; top:0; z-index:6; display:flex; padding:0 var(--sp-3); background:var(--panel); border-bottom:1px solid var(--edge-lo); box-shadow:0 1px 0 var(--edge-hi); overflow-x:auto; scrollbar-width:none; }
 .tab { flex:none; height:var(--sp-6); padding:0 var(--sp-4); background:transparent; border:0; color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; cursor:pointer; transition:color var(--t-2); }
 .tab:hover { color:var(--txt-hi); }
-.tab[aria-current="page"] { color:var(--txt-hi); box-shadow:inset 0 -2px 0 var(--led); }
+.tab[aria-current="page"] { color:var(--txt-hi); background:linear-gradient(0deg, var(--led-fill), transparent 61.8%); box-shadow:inset 0 -2px 0 var(--led); }
 .tab:focus-visible { outline-offset:-2px; }
 @container room (max-width: 776px) { .tab { padding:0 var(--sp-3); } }
 
@@ -281,7 +289,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 @container app (max-width: 610px) {
   .head[data-docked] .brand, .head__two span, .head__word { display:none; }
   .app__body { flex-direction:column-reverse; }
-  .rail { flex-direction:row; width:auto; padding-bottom:env(safe-area-inset-bottom); border-right:0; border-top:1px solid var(--line); }
+  .rail { flex-direction:row; width:auto; padding-bottom:env(safe-area-inset-bottom); border-right:0; border-top:1px solid var(--edge-lo); box-shadow:inset 0 1px 0 var(--edge-hi); }
   .nav { flex:1; justify-content:center; height:var(--sp-7); }
   .nav[aria-current="page"] { box-shadow:inset 0 2px 0 var(--led); }
   .tabs { display:grid; grid-template-columns:repeat(3,1fr); padding:0; }
@@ -296,11 +304,11 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .band__acts { display:flex; flex-wrap:wrap; gap:var(--sp-3); margin-left:auto; }
 
 /* What opens over the page: the status menu under the header, and MONITOR along the bottom. */
-.pop { position:absolute; top:100%; right:0; z-index:200; width:var(--w-pop); background:var(--panel); border:1px solid var(--line2); border-radius:0 0 var(--r-2) var(--r-2); box-shadow:0 var(--sp-4) var(--sp-6) var(--shade); }
+.pop { position:absolute; top:100%; right:0; z-index:200; width:var(--w-pop); background:linear-gradient(var(--panel-hi), var(--panel) var(--sp-7)); border:1px solid var(--line2); border-radius:0 0 var(--r-2) var(--r-2); box-shadow:inset 0 1px 0 var(--edge-hi), 0 var(--sp-4) var(--sp-6) var(--shade); }
 .drawer { flex:none; display:flex; flex-direction:column; height:min(62vh,var(--h-plot-3)); background:var(--panel); border-top:1px solid var(--line2); box-shadow:0 calc(-1 * var(--sp-3)) var(--sp-6) var(--shade); }
 .drawer[inert] { display:none; }
 .drawer:focus-visible { outline-offset:-2px; }
-.log { flex:1; min-height:0; margin:0; padding:var(--sp-3) var(--sp-4); overflow:auto; background:var(--well); font:400 var(--fs-1)/var(--lh-1) var(--mono); color:var(--txt); }
+.log { flex:1; min-height:0; margin:0; padding:var(--sp-3) var(--sp-4); overflow:auto; background:var(--well); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); font:400 var(--fs-1)/var(--lh-1) var(--mono); color:var(--txt); }
 .log__row { display:grid; grid-template-columns:auto auto minmax(0,1fr); gap:0 var(--sp-4); }
 .log__t { color:var(--txt3); }
 .log__s { overflow-wrap:anywhere; }
@@ -356,7 +364,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .entry__foot { position:absolute; inset:auto 0 0; display:flex; justify-content:space-between; flex-wrap:wrap; gap:var(--sp-2) var(--sp-5); padding:var(--sp-5); color:var(--txt3); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); }
 
 /* The clock's two buttons, and both together. */
-.mbtn { display:grid; min-width:var(--w-field-1); padding:var(--sp-2) var(--sp-4); background:var(--strip); border:1px solid var(--line2); border-radius:var(--r-1); color:var(--txt-hi); font:700 var(--fs-3)/var(--lh-2) var(--mono); text-align:center; cursor:pointer; -webkit-user-select:none; user-select:none; touch-action:none; transition:border-color var(--t-2); }
+.mbtn { display:grid; min-width:var(--w-field-1); padding:var(--sp-2) var(--sp-4); background:linear-gradient(var(--panel-hi), var(--panel)); border:1px solid var(--line2); border-radius:var(--r-1); box-shadow:inset 0 1px 0 var(--edge-hi), 0 1px 0 var(--edge-lo); color:var(--txt-hi); font:700 var(--fs-3)/var(--lh-2) var(--mono); text-align:center; cursor:pointer; -webkit-user-select:none; user-select:none; touch-action:none; transition:border-color var(--t-2); }
 .mbtn:hover { border-color:var(--txt3); }
-.mbtn:disabled { color:var(--txt3); border-color:var(--line); cursor:not-allowed; }
-.mbtn:active:not(:disabled), .mbtn[data-held] { border-color:var(--led); color:var(--led); background:var(--led-fill); }
+.mbtn:disabled { color:var(--txt3); border-color:var(--line); background:transparent; box-shadow:none; cursor:not-allowed; }
+.mbtn:active:not(:disabled), .mbtn[data-held] { border-color:var(--led); color:var(--led); background:color-mix(in oklab, var(--well), var(--led) 9%); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit); }
