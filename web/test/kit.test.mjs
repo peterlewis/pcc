@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { classes, faults, used } from '../kit-check.mjs';
+import { parse } from './markup.mjs';
 import { RANGE } from '../js/prefilter.mjs';
 import { clockZone } from '../js/zones.js';
 
@@ -203,10 +204,11 @@ test('a readout is not cut', () => {
         return [...found.flatMap((part) => GROWS[part]), ...strings(rest)];
     });
     assert.deepEqual(Object.keys(GROWS).filter((part) => !met.has(part)), [], 'not in the source any more');
-    const reasons = [...(top + face).matchAll(/\b(?:why|none)\(([^()]*)\)/g)].flatMap((m) => strings(m[1])), old = [...strings(block('\n  rackFresh() {', '\n  }')), '59 MIN AGO'];
-    const subs = [...new Set([...written, ...reasons, ...old])];
+    const reasons = [...(top + face).matchAll(/\b(?:why|none)\(([^()]*)\)/g)].flatMap((m) => strings(m[1])), plain = cellRows.map((l) => l[5]).filter((x) => /^'[^']*'$/.test(x ?? '')).flatMap(strings), old = [...strings(block('\n  rackFresh() {', '\n  }')), '59 MIN AGO'];
+    const subs = [...new Set([...written, ...reasons, ...plain, ...old])];
+    assert.equal(plain.length, 2, 'the reasons of Link and Stream');
     for (const known of ['SENSOR IN THE CHIP', 'GPS DISCIPLINED', 'LOCATION DENIED', 'SETTINGS NOT READ', 'NO DATA RECEIVED', 'REMEMBERED DRIVE', 'NOTHING SEEN YET']) assert.ok(subs.includes(known), known);
-    // The two exceptions, both under Zone on FACE: a city with a long name.
+    // The two exceptions, both under Zone on FACE: ' · ASSUMED' is cut from a city of 9 letters or more, ' · DST' from 13.
     const LONG = { [assumed]: 24, [summer]: 20 };
     assert.equal(Math.floor(has(988, false) / (ADVANCE * px('fs-1'))), 18, 'what a cell holds at 988 px');
     assert.deepEqual(Object.fromEntries(subs.filter((text) => [...text].length > 18).map((text) => [text, [...text].length])), LONG);
@@ -432,12 +434,39 @@ test('the reference page shows every part, and nothing that the kit does not hav
     assert.deepEqual([...shown].filter((c) => !have.has(c) && !own.has(c)), []);
 });
 
-test('the reference page shows each state of the three seats of the clock', () => {
-    const states = new Set([...kit.matchAll(/\.(?:stage|stage__bar|tray|face__stage)(?::is\()?((?:\[data-[^\]]*\](?:, )?)+)/g)].flatMap((m) => m[1].match(/data-[\w-]+(?:="\w+")?/g)));
-    assert.deepEqual([...states].sort(), ['data-away', 'data-empty', 'data-fit="1"', 'data-fit="2"', 'data-fit="3"', 'data-folding', 'data-lift', 'data-rest', 'data-state="down"', 'data-state="fly"']);
-    // In the page itself, or in the list of copies in its script: { 'data-fit': '1' }.
-    const has = (state) => { const [, name, value] = state.match(/^([\w-]+)(?:="(\w+)")?$/); return page.includes(`'${name}': '${value ?? ''}'`); };
-    assert.deepEqual([...states].filter((state) => !has(state)), []);
+/// What the app sets on the parts of the three seats, together as it sets them. '' is the part with nothing set.
+const SEATS = {
+    '.face__stage': ['', 'data-away', 'data-folding'],
+    '.tray': ['', 'data-empty', 'data-lift', 'data-empty data-lift'],
+    '.stage__bar': ['', 'data-fit="1"', 'data-fit="2"', 'data-fit="3"'],
+    '.stage': ['data-state="up"', 'data-rest data-state="up"', 'data-lift data-state="up"', 'data-lift data-state="fly"', 'data-state="down"'],
+};
+
+test('the reference page shows each state of the three seats of the clock, on its part, and no other', () => {
+    // The list above has the states that the kit draws.
+    const drawn = Object.fromEntries(Object.keys(SEATS).map((part) => [part, new Set()]));
+    for (const [, part, states] of kit.matchAll(/(\.(?:stage|stage__bar|tray|face__stage))(?::(?:is|not)\()?((?:\[data-[^\]]*\](?:, )?)+)/g)) for (const state of states.match(/data-[\w-]+(?:="\w+")?/g)) drawn[part].add(state);
+    for (const [part, sets] of Object.entries(SEATS)) assert.deepEqual([...drawn[part]].sort(), [...new Set(sets.flatMap((set) => set.split(' ')))].filter((state) => state && state !== 'data-state="up"').sort(), part);
+
+    const inside = (el) => el.childNodes.filter((n) => n.nodeType === 1).flatMap((n) => [n, ...inside(n)]);
+    const find = (el, part) => inside(el).find((n) => (n.getAttribute('class') || '').split(' ').includes(part.slice(1)));
+    const states = (attrs) => Object.entries(attrs).filter(([name]) => name.startsWith('data-') && name !== 'data-theme').map(([name, value]) => (value ? `${name}="${value}"` : name)).sort().join(' ');
+    const attrs = (el) => Object.fromEntries(el.attributes.map((a) => [a.name, a.value]));
+    const seats = inside(parse(page.slice(page.indexOf('<body>') + 6, page.indexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, ''))).find((n) => n.getAttribute('id') === 'seats');
+    // The examples in the page itself.
+    const shown = Object.fromEntries(Object.keys(SEATS).map((part) => [part, inside(seats).filter((n) => (n.getAttribute('class') || '').split(' ').includes(part.slice(1))).map((n) => states(attrs(n)))]));
+    // The copies that its script makes: the group of the first `part`, with the attributes set on `on` in it. A selector
+    // that finds nothing would stop the script in the browser.
+    const list = page.match(/for \(const \[part, name, says, set, on = part\] of \[\n([\s\S]*?)\n\]\)/)[1].split('\n');
+    for (const row of list) {
+        const [, part, name, set, on = part] = row.match(/^ +\['(\.\w+)', '([^']*)', '[^']*', \{ ([^}]*) \}(?:, '(\.\w+)')?\],$/) || assert.fail('a row that this test cannot read: ' + row);
+        let group = find(seats, part) || assert.fail(`${name}: no ${part} is on the page`);
+        while (group.getAttribute('class')?.split(' ').includes('group') !== true) group = group.parentNode;
+        const el = find(group, on) || assert.fail(`${name}: no ${on} is in the example`);
+        assert.ok(shown[on], `${name}: ${on} is no part of a seat`);
+        shown[on].push(states({ ...attrs(el), ...Object.fromEntries([...set.matchAll(/'([\w-]+)': '(\w*)'/g)].map((m) => [m[1], m[2]])) }));
+    }
+    for (const part of Object.keys(SEATS)) assert.deepEqual(shown[part].sort(), [...SEATS[part]].sort(), part);
 });
 
 test('the app is made of the kit\'s parts, uses them all, and has nothing of its own', () => {

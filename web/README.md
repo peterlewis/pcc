@@ -100,7 +100,7 @@ The page shows one clock. It is in one of three seats at a time.
 
 **The stage** is the clock alone, above the whole page. The page opens there. The clock stands on a floor in front of a wall.
 
-- The backdrop is SKY, one of the paints INK, PINE, PLUM, STONE and BLACK, or OWN, a colour that you choose. SKY has the colours of the sky at this moment, for the place that the page uses. The default place is Greenwich. With no fix, SKY has the colours of INK and says `SKY: NO FIX`.
+- The backdrop is SKY, one of the paints INK, PINE, PLUM, STONE and BLACK, or OWN, a colour that you choose. SKY has the colours of the sky at the time that the page shows, for the place that the page uses. The default place is Greenwich. With no fix, SKY has the colours of INK and says `SKY: NO FIX`.
 - The bar has the keys for the backdrop, the pose (Stacked, Flat), the front (Acrylic, Bare), `Full screen` and `Open`. It goes after 3 s without a movement, a key or a touch, and any of these brings it back. It stays while the pointer is on it or the focus is in it.
 - `Open` goes to the app. Esc does the same. Enter or Space does it too while no key has the focus. `Clock only`, on FACE, comes back to the stage.
 - In full screen the page holds a wake lock, so the display stays on. It gives the lock back when full screen ends. A browser without the Fullscreen API does not show the key.
@@ -109,7 +109,7 @@ The page shows one clock. It is in one of three seats at a time.
 
 **The pocket** is the seat of the clock in the header, in all other rooms. While the clock is on FACE, the pocket shows its outline, so no part of the header moves. On a phone there is no empty pocket.
 
-**The moves** between the seats are in `js/app-controller.js`. Every move goes through one door, `move()`, and one move plays at a time. A flight is one shift and one scale of the stage's clock, on the layer above the page. Where the two seats have different poses, the move has a fold too. A new request ends a flight at once in its final place, but it waits for a fold. A fold is never cut halfway: when its seat leaves the page, it is at once in its final pose. A clock that its room cuts at an edge does not fly: it is in its new seat at once. With reduced motion, and in a hidden page, every move is its final state at once.
+**The moves** between the seats are in `js/app-controller.js`. Every move goes through one door, `move()`, and one move plays at a time. A flight is one shift and one scale of the stage's clock, on the layer above the page. Where the two seats have different poses, the move has a fold too. A new request ends a flight at once in its final place, but it waits for a fold. A fold always ends in its final pose. If you open another room during a fold on FACE, the fold ends at once and the clock goes to the pocket. A clock that its room cuts at an edge does not fly when it leaves FACE, with `Clock only`, or after a fold on its way from the header to FACE: it is in its new seat at once. With reduced motion, and in a hidden page, every move is its final state at once.
 
 ## Three states
 

@@ -1609,9 +1609,9 @@ class Component extends DcLite {
     }
   }
 
-  // The FACE hero's pose fold — the same four beats as the header's, at hero scale: lift out of
-  // the slot into the room, the in-plane cartwheel about the seam (LUT switch at the top of the
-  // arc, the leaf's 180° cancelling the mounting flip), then settle back into the slot in the new
+  // The pose fold of the clock on FACE — the same four beats as the header's, at the size of the bay: lift out of
+  // the bay into the room, the in-plane cartwheel about the seam (LUT switch at the top of the
+  // arc, the leaf's 180° cancelling the mounting flip), then settle back into the bay in the new
   // pose. sizeDispBar owns both poses' statics and lands the result.
   async foldFacePose(toStacked) {
     if (this._faceFolding) return;

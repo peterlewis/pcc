@@ -286,13 +286,13 @@ const contrast = (a, b) => { const [hi, lo] = [light(a), light(b)].sort((x, y) =
 for (const n of [6, 5, 4, 3, 2, 1]) document.querySelector('#type').append(make(`<div class="k-row"><span class="legend">${css('--fs-' + n)}</span><span style="font:${n > 2 ? 700 : 400} var(--fs-${n})/1.272 var(--mono);color:var(--txt-hi);white-space:nowrap;overflow:hidden">03:28:15.107</span></div>`));
 for (const n of [1, 2, 3, 4, 5, 6, 7]) document.querySelector('#space').append(make(`<div class="k-row"><span class="legend">${css('--sp-' + n)}</span><span class="k-bar" style="width:var(--sp-${n})"></span></div>`));
 
-// The other states of the three seats: each is a copy of the example above, with one attribute more.
+// The other states of the three seats: each is a copy of the example above, with other attributes.
 const seats = document.querySelector('#seats');
 for (const [part, name, says, set, on = part] of [
   ['.face__stage', 'Bay, data-away', 'The clock is not here: no light, no shade', { 'data-away': '' }],
   ['.face__stage', 'Bay, data-folding', 'The clock folds: the page behind it is darker', { 'data-folding': '' }],
   ['.dock', 'Pocket, data-lift', 'The clock folds: no red light', { 'data-lift': '' }, '.tray'],
-  ['.dock', 'Pocket, data-empty and data-lift', 'A clock flies to it: no outline', { 'data-empty': '', 'data-lift': '' }, '.tray'],
+  ['.dock', 'Pocket, data-empty and data-lift', 'A clock comes to fold under it: no outline', { 'data-empty': '', 'data-lift': '' }, '.tray'],
   ['.stage', 'Bar, data-fit 1', 'The backdrop keys show their chips only', { 'data-fit': '1' }, '.stage__bar'],
   ['.stage', 'Bar, data-fit 2', 'And the bar is nearer to the edge', { 'data-fit': '2' }, '.stage__bar'],
   ['.stage', 'Bar, data-fit 3', 'And its line is gone', { 'data-fit': '3' }, '.stage__bar'],
