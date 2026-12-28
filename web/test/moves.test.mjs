@@ -1,8 +1,9 @@
 // The moves of the clock between its places, one at a time.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startApp, until } from './app.mjs';
-import { all, name, one, show } from './markup.mjs';
+import { readFileSync } from 'node:fs';
+import { setTime, startApp, until } from './app.mjs';
+import { all, has, name, one, page as shownPage, press, show } from './markup.mjs';
 import { mapBox, stageFold, stageRest } from '../js/stage-measures.js';
 
 const board = { W: 265.365, H: 34.56 }, near = (a, b, what) => assert.ok(Math.abs(a - b) < 0.01, `${what}: ${a} is not ${b}`);
@@ -55,7 +56,7 @@ async function page({ entry = 'stage', bay = 'flat', pose = 'stacked', held = []
     });
     for (const name of ['stage', 'stageWall', 'stageFloor', 'stageSpill', 'stageShade', 'foldStage', 'timeHalf', 'linkPlate', 'pinTop', 'pinBot', 'clockOnly', ...FLIES, ...SEEN]) app.els[name] = part(name);
     app.els.dispBar = { style: {}, dataset: {}, getBoundingClientRect: () => ({ left: box.x, top: box.y, width: box.w, height: box.h }) };
-    app.faces = { entryDate: { turn: (open) => turns.push(open), setInverted() {}, resize() {}, render() {} } };
+    app.faces = { entryDate: { turn: (open) => turns.push(open), setInverted() {}, resize() {}, render() {}, setStandby() {}, setColonMode() {}, setBrightness() {}, applyDeviceFrame() {} } };
     app.canAnimate = () => document.visibilityState !== 'hidden'; app.sizeDispBar = () => {}; app.props.foldTempo = 40;
     app.layStage(); turns.length = 0;
     app.setState = function (patch, then) { if (patch.phase) phases.push(patch.phase); return set.call(this, patch, then); };
@@ -121,4 +122,155 @@ test('the window changes, or the page goes out of sight, while the stage\'s cloc
         await until(() => !app._moving, 'the move is over');
         assert.equal(app.log.length, n, 'and nothing moves after it'); atRest(app, 'flat', `${part}, ${what}`);
     }
+});
+
+// ---- from FACE to the stage, and back
+const clearsOrComes = (app, frames, time) => { for (const n of SEEN) assert.deepEqual(app.log.filter((a) => a.name === n).map((a) => [a.frames, a.opts.duration]), [[frames, ms(time)]], n); };
+
+test('Clock only, same pose: one flight', async (t) => {
+    let now = Date.UTC(2027, 5, 21, 12); setTime(now); t.after(() => setTime(null));
+    for (const pose of ['stacked', 'flat']) {
+        const app = await page({ entry: 'skip', bay: pose, pose });
+        press(app, 'display', 'Clock only'); await until(() => !app._moving, 'the stage');
+        const [fly, ...more] = app.clock();
+        assert.equal(more.length, 0);
+        isFlight(fly, from(app.box, rest(pose)), 680, 'from the bay to its rest');
+        assert.deepEqual([fly.bay, fly.phase], ['hidden', 'arriving'], 'the clock on FACE is hidden from the first frame');
+        clearsOrComes(app, [{ opacity: 0 }, { opacity: 1 }], 680);
+        assert.deepEqual([app.phases, app.focused], [['app', 'arriving', 'stage'], ['stage']]); atRest(app, pose);
+        // The bar goes 3 s later.
+        app.frame(); setTime(now += 2999); app.frame(); assert.equal(app.state.barRest, false);
+        setTime(now += 2); app.frame(); assert.equal(app.state.barRest, true);
+    }
+});
+
+test('Clock only, poses differ: a flight, the fold on the stage, larger', async () => {
+    for (const [bay, pose] of [['flat', 'stacked'], ['stacked', 'flat']]) {
+        const app = await page({ entry: 'skip', bay, pose });
+        await app.showStage();
+        const [fly, one, two, more, ...others] = app.clock();
+        assert.equal(others.length, 0);
+        isFlight(fly, from(app.box, fold[bay]), 680, 'to the size of the fold'); assert.equal(fly.rig.pose, bay);
+        isFold([one, two], pose);
+        isFlight(more, to(fold[pose], rest(pose)), 377, 'larger');
+        assert.deepEqual([one.bay, more.bay], ['hidden', 'hidden']);
+        assert.deepEqual([app.phases, app.state.facePose], [['app', 'arriving', 'stage'], bay]); atRest(app, pose);
+    }
+});
+
+test('Open from a flat stage to a stacked bay: smaller, the fold to stacked, the flight', async () => {
+    const app = await page({ bay: 'stacked', pose: 'flat' });
+    await app.openStage();
+    const [less, one, two, fly, ...more] = app.clock();
+    assert.equal(more.length, 0);
+    isFlight(less, to(rest('flat'), fold.flat), 377, 'smaller'); isFold([one, two], 'stacked'); isFlight(fly, to(fold.stacked, app.box), 680, 'to the bay');
+    clearsOrComes(app, [{ opacity: 0 }], 680);
+    assert.deepEqual([fly.bay, app.els.dispBar.style.visibility, app.phases, app.state.facePose, app.state.stagePose], ['hidden', '', ['stage', 'leaving', 'app'], 'stacked', 'flat']);
+});
+
+test('Open puts the focus on Clock only', async () => {
+    for (const still of [false, true]) {
+        const app = await page(); if (still) app.canAnimate = () => false;
+        await app.openStage(); await until(() => app.focused.length, 'the focus');
+        assert.deepEqual(app.focused, ['clockOnly']);
+    }
+    // The page may have been in another room: then the key comes with FACE.
+    const app = await page(), key = app.els.clockOnly; app.canAnimate = () => false; delete app.els.clockOnly;
+    app.openStage(); app.els.clockOnly = key; await until(() => app.focused.length, 'the focus');
+    assert.deepEqual(app.focused, ['clockOnly']);
+});
+
+test('a request for the other place while the clock flies: it is there at once, and goes back', async () => {
+    const app = await page({ entry: 'skip', bay: 'stacked', held: ['stageClock'] });
+    const coming = app.showStage(); assert.equal(app.state.phase, 'arriving');
+    app.onKey({ key: 'Escape', target: {}, preventDefault() {} });
+    assert.equal(app.clock()[0].ended, true); await coming; await app.began('stageClock', 2);
+    assert.equal(app.state.phase, 'leaving'); app.clock()[1].finish(); await until(() => !app._moving, 'FACE');
+    assert.deepEqual([app.phases, app.els.dispBar.style.visibility], [['app', 'arriving', 'stage', 'leaving', 'app'], '']);
+    // During a fold the request waits for the fold, and no flight follows it.
+    const other = await page({ held: ['linkWrap'] });
+    other.setStagePose('flat'); await other.began('linkWrap'); pressStage(other, 'Open');
+    assert.equal(other.state.phase, 'stage'); other.log.at(-1).finish(); await until(() => !other._moving, 'FACE');
+    assert.deepEqual([other.state.phase, other.state.stagePose, other.clock().map((a) => a.name)], ['app', 'flat', ['stageClock', 'dateHalf', 'linkWrap', 'stageClock']]);
+});
+
+// Enter presses Clock only as it goes down, and a key that is held repeats itself.
+test('an Enter that is still down from Clock only does not open', async () => {
+    const app = await page({ entry: 'skip', bay: 'stacked', held: ['stageClock'] }), enter = (repeat) => app.onKey({ key: 'Enter', repeat, target: { tagName: 'SECTION' }, preventDefault() {} });
+    const coming = app.showStage(); enter(true);
+    assert.deepEqual([app._next, app.clock()[0].ended], [null, undefined]);
+    app.clock()[0].finish(); await coming; enter(true); assert.equal(app.state.phase, 'stage');
+    app.canAnimate = () => false; await until(() => !app._moving, 'the end'); enter(false); assert.equal(app.state.phase, 'app');
+});
+
+test('without motion each of these is its final state at once', async () => {
+    const app = await page({ entry: 'skip', bay: 'flat' }); app.canAnimate = () => false;
+    const go = async (act, check) => { const moving = act(); check(); await moving; check(); };
+    await go(() => app.showStage(), () => atRest(app, 'stacked'));
+    await go(() => app.setStagePose('flat'), () => atRest(app, 'flat'));
+    await go(() => app.setStagePose('stacked'), () => atRest(app, 'stacked'));
+    await go(() => app.openStage(), () => assert.deepEqual([app.state.phase, app.state.lifted, app.els.dispBar.style.visibility], ['app', false, '']));
+    assert.deepEqual([app.log, app.phases], [[], ['app', 'stage', 'app']]);
+});
+
+test('the window changes, or the page goes out of sight, while the clock comes to the stage: it is there at once', async (t) => {
+    t.after(() => { document.visibilityState = 'visible'; });
+    for (const part of ['stageClock', 'dateHalf']) for (const [what, act] of [['resize', (app) => app.handleResize()], ['hidden', (app) => { document.visibilityState = 'hidden'; app.onVis(); }]]) {
+        document.visibilityState = 'visible';
+        const app = await page({ entry: 'skip', bay: 'flat', held: [part] });
+        app.showStage(); await app.began(part); const n = app.log.length;
+        act(app); atRest(app, 'stacked', `${part}, ${what}`);
+        await until(() => !app._moving, 'the move is over');
+        assert.deepEqual([app.log.length, app.phases], [n, ['app', 'arriving', 'stage']]); atRest(app, 'stacked', `${part}, ${what}`);
+    }
+});
+
+// The light and the shade on a floor belong to the clock that stands on it.
+test('the floor of the bay has no light and no shade while the clock is away', async () => {
+    const app = await page({ held: ['stageClock'], bay: 'stacked' }), away = () => has(one(show(app), '.face__stage'), 'data-away');
+    assert.equal(app.rv().stageUp, true);
+    const opening = app.openStage(); await app.began('stageClock'); assert.equal(app.rv().stageUp, true, 'on its way');
+    app.clock()[0].finish(); await opening; assert.equal(away(), false, 'it has landed');
+    assert.match(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /<div class="face__stage" ref="\{\{refDispWrap\}\}" data-away="\{\{stageUp\}\}">/);
+    assert.match(readFileSync(new URL('../css/pcc-components.css', import.meta.url), 'utf8'), /\.face__stage\[data-away\] :is\(\.stage__spill, \.stage__shade\) \{ opacity:0; \}/);
+});
+
+test('Clock only is offered in FACE only, and does nothing while the clock is not in the bay', async () => {
+    const app = await page({ entry: 'skip' }), offered = (section) => all(shownPage(app, section), 'button').some((b) => name(b) === 'Clock only');
+    for (const section of ['timing', 'sky', 'device']) {
+        assert.equal(offered(section), false, section);
+        await app.showStage(); assert.equal(app.state.phase, 'app', section);
+    }
+    assert.equal(offered('display'), true);
+    assert.deepEqual(all(one(shownPage(app, 'display'), '.face__tools'), 'button').map(name), ['Flat', 'Stacked', 'Acrylic', 'Bare', 'Clock only']);
+    app._faceFolding = true; await app.showStage(); assert.equal(app.state.phase, 'app', 'it folds in the bay'); app._faceFolding = false;
+    const open = await page(); await open.showStage();
+    assert.deepEqual([open.phases, open.log], [['stage'], []], 'it is on the stage');
+});
+
+// Nothing lays, dresses or paints the stage while it is down.
+test('the stage comes up for the window, the sky and the clock of this moment', async (t) => {
+    const noon = Date.UTC(2027, 5, 21, 12); setTime(noon); t.after(() => setTime(null));
+    const app = await page({ entry: 'skip', bay: 'stacked', held: ['stageClock'] }), wall = () => app.els.stage.style['--wall-a']; app.dressStage(); const day = wall();
+    const seen = [], face = (k) => ({ setStandby: (on) => seen.push([k, 'blank', on]), applyDeviceFrame: () => seen.push([k, 'row', app.state.phase]), setInverted: (open) => seen.push([k, 'stands', open]), turn() {}, resize() {}, render() {}, setColonMode() {}, setBrightness() {} });
+    app.faces = { entryDate: face('entryDate'), entryTime: face('entryTime') };
+    const of = (what) => seen.filter((s) => s[1] === what);
+    app.driveEmu(); seen.length = 0;
+    // BLANK fades, so a face that nobody sees has it when it changes, and it is over before the stage comes up.
+    app.state.standby = true; app.driveEmu();
+    assert.deepEqual([of('blank'), of('row')], [[['entryTime', 'blank', true], ['entryDate', 'blank', true]], []]);
+    window.innerWidth = 1000; window.innerHeight = 700; setTime(noon + 11 * 3600e3); seen.length = 0;
+    const coming = app.showStage();
+    assert.deepEqual([of('blank'), of('row').map((s) => [s[0], s[2]]).sort()], [[], [['entryDate', 'arriving'], ['entryTime', 'arriving']]], 'painted before the page shows it, and no fade');
+    assert.notEqual(wall(), day, 'the sky of the night');
+    const want = stageRest(1000, 700, board, 'stacked').clock; for (const side of ['x', 'y', 'w', 'h']) near(app.rig[side], want[side], side);
+    app.clock()[0].finish(); await coming;
+});
+
+test('the date row of the clock that leaves the bay is the right way up at once', async () => {
+    const app = await page({ entry: 'skip', bay: 'flat' }), calls = [];
+    app.faces = { entryDate: { setInverted: (open) => calls.push(['stands', open]), turn: (open) => calls.push(['turn', open]), resize() {}, render() {}, setStandby() {}, setColonMode() {}, setBrightness() {}, applyDeviceFrame() {} } };
+    await app.showStage();
+    const at = calls.findIndex(([what, open]) => what === 'stands' && open), turned = calls.findIndex(([what, open]) => what === 'turn' && open);
+    assert.ok(at >= 0 && at < turned, JSON.stringify(calls));
 });

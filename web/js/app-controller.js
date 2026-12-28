@@ -79,7 +79,7 @@ function layRoom(wall, floor, spill, shade, rest) {
 
 class Component extends DcLite {
   state = {
-    phase: 'boot',     // boot, stage (the clock alone, where the page opens), leaving (the clock goes to FACE), app
+    phase: 'boot',     // boot, stage (the clock alone, where the page opens), leaving (the clock goes to FACE), app, arriving (it comes back)
     // The stage keeps its backdrop, a colour of your own for it, and its pose. A kept value that is none of these is not taken.
     stageDrop: DROPS.includes(kept.get('pccweb.stageDrop')) ? kept.get('pccweb.stageDrop') : 'sky',
     stageOwn: ownColour(kept.get('pccweb.stageOwn')),
@@ -234,7 +234,6 @@ class Component extends DcLite {
       this.ready = true;
       this.onTickStats();
       for (const k of Object.keys(this.els)) this.initEl(k, this.els[k]);
-      this.layStage();
       if (this.props.entry === 'skip') this.jumpToApp();
       else this.toStage();
       this.startLoops();
@@ -244,7 +243,7 @@ class Component extends DcLite {
     this.onKey = (e) => {
       const t0 = e.target, tag0 = t0 && t0.tagName;
       const typing = tag0 === 'INPUT' || tag0 === 'TEXTAREA' || tag0 === 'SELECT' || (t0 && t0.isContentEditable);
-      if (this.state.phase === 'stage') { this.stageKey(e, typing || tag0 === 'BUTTON'); return; }
+      if (this.state.phase === 'stage' || this.state.phase === 'arriving') { this.stageKey(e, typing || tag0 === 'BUTTON'); return; }
       if (this.state.phase !== 'app') return;
       if (e.key === 'Escape' && this.closeTop()) { e.preventDefault(); return; }
       // 1, 2, 3… open the rooms in the order of the rail.
@@ -701,17 +700,19 @@ class Component extends DcLite {
     const bright = Math.pow(this.state.brightness, this.state.gamma) * (emu.reveal ? emu.reveal() : 1);
     for (const k of this.EMU_FACES) {
       const f = this.faces[k];
-      if (!f || this.unseen(k) || (this.hdrEmpty && (k === 'hdrDate' || k === 'hdrTime'))) continue;      // no clock in the pocket
+      if (!f) continue;
+      this.blankFace(f);
+      if (this.unseen(k) || (this.hdrEmpty && (k === 'hdrDate' || k === 'hdrTime'))) continue;      // no clock in the pocket
       // Track colon/brightness PER FACE: dc-lite may recreate a face (new object) whose colon
       // defaults to heartbeat, so a global "changed?" gate would leave it flashing.
       if (f._emuColon !== colon) { f.setColonMode(colon); f._emuColon = colon; }
       if (f._emuBright !== bright) { f.setBrightness(bright); f._emuBright = bright; }
-      this.blankFace(f);
       f.applyDeviceFrame(frame);
     }
     if (emu === this.emu) this.driveCuckoo(frame);
   }
-  // BLANK is a fade of the on-screen face. Asked for each face, because one that dc-lite builds again starts lit.
+  // BLANK is a fade of the on-screen face. Asked for each face, because one that dc-lite builds again starts lit. A face
+  // that nobody sees fades too: it is over when the face shows.
   blankFace(f) { if (f._emuStandby !== this.state.standby) { if (f.setStandby) f.setStandby(this.state.standby); f._emuStandby = this.state.standby; } }
 
   // FIRMWARE cuckoo animations (the clock4 `cuckoo` branch): when the engine's dither interleave
@@ -1032,11 +1033,19 @@ class Component extends DcLite {
       if (E.stageBar) E.stageBar.querySelectorAll('.chip').forEach((chip, n) => { const d = of(DROPS[n]); chip.style.setProperty('--c', d.name === 'sky' ? `linear-gradient(${d.wallA}, ${d.wallB})` : d.wallB); });
     });
   }
-  /// The stage is up. It has the focus itself, not one of its keys: so Enter is Open, and the bar can go.
+  /// The stage is up, with its clock at rest.
   toStage() {
+    if (this.els.dispBar) this.els.dispBar.style.visibility = '';      // showStage hides it while the clock comes
+    this.raiseStage('stage');
+  }
+  /// The stage comes up. It has the focus itself, not one of its keys: so Enter is Open, and the bar can go. While it was
+  /// down nobody laid it, gave it its colours or painted its clock.
+  raiseStage(phase) {
+    const comes = this.state.phase !== 'arriving';
     this.wakeBar();
-    this.setState({ phase: 'stage' }, () => this.focusStage());
-    this.repaintFace();                  // its clock was not painted while the stage was down
+    this.setState({ phase, lifted: phase === 'arriving' }, () => { if (comes) this.focusStage(); });
+    this.dressStage(); this.layStage();
+    this.repaintFace();
   }
   focusStage() { if (this.els.stage) this.els.stage.focus({ preventScroll: true }); }
   /// In each frame. The sky changes once a minute, and at once when the page shows another place. The bar goes 3 s after
@@ -1093,11 +1102,12 @@ class Component extends DcLite {
     if (this._lit || !navigator.wakeLock) return;
     navigator.wakeLock.request('screen').then((lock) => { if (this.state.full && !this._lit) this._lit = lock; else drop(lock); }, () => {});
   }
-  /// A key while the stage is up. `held`: a control has the focus, and Enter and Space are for it.
+  /// A key while the stage is up. `held`: a control has the focus, and Enter and Space are for it. A key that repeats
+  /// itself may be down since Clock only.
   stageKey(e, held) {
     this._wakes = false;
     this.wakeBar();
-    if (e.key === 'Escape' || ((e.key === 'Enter' || e.key === ' ') && !held)) { e.preventDefault(); this.openStage(); }
+    if (!e.repeat && (e.key === 'Escape' || ((e.key === 'Enter' || e.key === ' ') && !held))) { e.preventDefault(); this.openStage(); }
   }
   // What plays on the stage. Each animation holds its end until the clock is laid again.
   _plays = [];
@@ -1163,19 +1173,19 @@ class Component extends DcLite {
   canAnimate() { return !this.reduced && typeof document !== 'undefined' && document.visibilityState !== 'hidden'; }
 
   /// Open: the clock goes from the stage to its place on FACE.
-  async openStage() {
+  async openStage() { if (this.state.phase === 'stage' || this.state.phase === 'arriving') await this.move(() => this.leaveStage()); }
+  async leaveStage() {
     if (this.state.phase !== 'stage') return;
     this.go('display');
     // Nothing waits for the move: a page that cannot play it is open at once.
     if (!this.canAnimate()) { this.jumpToApp(); return; }
     await new Promise((drawn) => this.setState({ phase: 'leaving' }, drawn));      // FACE is laid out now, and can be measured
     if (this.state.phase !== 'leaving') return;
-    // The clock lands in the pose of the clock on FACE. It does not open first, to be shut in one step when it lands.
+    // The clock lands in the pose of the clock on FACE.
     const E = this.els, wide = E.dispWrap ? E.dispWrap.clientWidth : 0, tempo = 1 / (this.props.foldTempo || 1);
     const pose = (wide > 1 ? this.facePoseIn(this.faceWidth(E.dispWrap)) : this.state.facePose) === 'stacked' ? 'stacked' : 'flat';
     this.setState({ facePose: pose });
     if (this.rig.pose !== pose) {
-      if (pose === 'stacked') { this.jumpToApp(); return; }
       this.setState({ lifted: true });
       await this.glide(this.foldAt[this.rig.pose], 377);
       if (this.state.lifted) await this.foldOnStage(pose);
@@ -1183,6 +1193,27 @@ class Component extends DcLite {
     if (this.state.phase !== 'leaving') return;
     await this.sleep(190 * tempo);
     if (this.state.phase === 'leaving') await this.flyToBay();
+  }
+  /// Clock only: the clock goes from its place on FACE to the stage. There it folds, if it stands in another pose.
+  async showStage() {
+    const here = () => this.state.phase === 'app' && this.state.section === 'display' && !this._faceFolding;      // it is in the bay
+    if (here()) await this.move(() => (here() ? this.leaveBay() : null));
+  }
+  async leaveBay() {
+    const E = this.els, bar = E.dispBar, r = bar && bar.getBoundingClientRect(), was = this.state.facePose === 'stacked' ? 'stacked' : 'flat', pose = this.state.stagePose;
+    if (!this.canAnimate() || !r || !r.width || !E.stageClock) { this.toStage(); return; }
+    // All of this is in one frame: the stage's clock lies where the other one was.
+    bar.style.visibility = 'hidden';
+    this.raiseStage('arriving');
+    if (was !== pose) { const at = this.foldAt; this.standRig(was); this.layRig({ pose: was, k: at.k, x: at[was].x, y: at[was].y }); }
+    const dur = 680 / (this.props.foldTempo || 1);
+    for (const el of [E.stageRoom, E.stageBar, E.stageBadge]) if (el) this.play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: dur, easing: 'ease-out' });
+    await this.flight(E.stageClock, mapBox(this.rig, this.rig, { x: r.left, y: r.top, w: r.width, h: r.height }), 'none', dur, FOLD_EASE);
+    if (was !== pose) {
+      if (this.state.lifted) await this.foldOnStage(pose);
+      if (this.state.lifted) await this.glide(stageRest(window.innerWidth, window.innerHeight, this.MM, pose).clock, 377);
+    }
+    if (this.state.lifted) this.restOnStage();
   }
   /// The boxes of the clock for its fold on the stage, in the window as it is.
   get foldAt() { return stageFold(window.innerWidth, window.innerHeight, this.MM); }
@@ -1218,7 +1249,10 @@ class Component extends DcLite {
     });
   }
   /// The clock lies at rest on the stage, at once.
-  restOnStage() { this.setState({ lifted: false }); this.layStage(); }
+  restOnStage() {
+    if (this.state.phase === 'arriving') { this.toStage(); return; }
+    this.setState({ lifted: false }); this.layStage();
+  }
   /// The clock of the stage flies to the place of the clock on FACE.
   async flyToBay() {
     this.setState({ docked: true, lifted: true });
@@ -1236,9 +1270,9 @@ class Component extends DcLite {
 
   /// The app, at once: the clock is on FACE, and the stage is away with its clock at rest.
   jumpToApp() {
-    const { main, dispBar } = this.els, left = ['stage', 'leaving'].includes(this.state.phase);
+    const { dispBar } = this.els, left = this.state.phase !== 'app' && this.state.phase !== 'boot';
     if (dispBar) dispBar.style.visibility = '';                            // flyToBay hides it until the clock has landed
-    this.setState({ phase: 'app', docked: true, barRest: false, lifted: false }, () => { if (left && main) main.focus({ preventScroll: true }); });
+    this.setState({ phase: 'app', docked: true, barRest: false, lifted: false }, () => { const key = this.els.clockOnly || this.els.main; if (left && key) key.focus({ preventScroll: true }); });      // FACE is in the page then
     this.layStage();
   }
 
@@ -1683,8 +1717,8 @@ class Component extends DcLite {
 
   handleResize() {
     if (!this.ready) return;
-    if (this.state.phase === 'stage') this.restOnStage();          // also a clock that folds
-    else if (this.state.phase === 'leaving') this.jumpToApp();      // the clock is on its way to a place that has moved
+    if (this.state.phase === 'leaving') this.jumpToApp();      // the clock is on its way to a place that has moved
+    else if (this.state.phase !== 'app') this.restOnStage();   // also a clock that folds or comes
     this.sizeDispBar();
     this.sizeHdrBar();
     this.hdrUnhide();
@@ -3064,6 +3098,7 @@ class Component extends DcLite {
         : (one ? 'Only one mode is on: DEVICE has more, under DISPLAY MODES. ' : `Tap 1 or 2 for another mode${real ? ', on the clock too' : ''}. `)
           + (real ? 'The menu (hold 1 + 2) changes nothing on the clock.' : 'Hold 1 + 2 for the menu, and to choose in it.'),
       poses: pick([['flat', 'Flat'], ['stacked', 'Stacked']], st.facePose === 'stacked' ? 'stacked' : 'flat', (k) => this.foldFacePose(k === 'stacked')),
+      onClockOnly: () => this.showStage(),
       stagePoses: pick([['stacked', 'Stacked'], ['flat', 'Flat']], st.stagePose, (k) => this.setStagePose(k)),
       fronts: pick([['acrylic', 'Acrylic'], ['bare', 'Bare']], st.faceFront, (k) => this.setFaceFront(k)),
       // ---- the date row. Without a text or a target there is nothing to show: the cursor goes into the field for it.
@@ -4616,10 +4651,11 @@ class Component extends DcLite {
     const frame = this._frame = { dateRow, dateLamps: menu ? menu.dateLamps : null, dateRows, time: { mode: 'cells', big, small: ['DASH', 'DASH', 'DASH'], dp: false, colonsOn: true, colonStep: 0 } };
     const bright = Math.pow(this.state.brightness, this.state.gamma);
     for (const k of this.EMU_FACES) {
-      const f = this.faces[k]; if (!f || this.unseen(k)) continue;
+      const f = this.faces[k]; if (!f) continue;
+      this.blankFace(f);
+      if (this.unseen(k)) continue;
       if (f._emuColon !== 'solid') { f.setColonMode('solid'); f._emuColon = 'solid'; }
       if (f._emuBright !== bright) { f.setBrightness(bright); f._emuBright = bright; }
-      this.blankFace(f);
       f.applyDeviceFrame(frame);
     }
   }

@@ -371,13 +371,14 @@ button.head__part:focus-visible { outline-offset:-2px; }
 /* FACE: the clock in its bay, a pocket of the page. The code gives the bay its height (--bay-h) and says how much floor is
    under the clock (--bay-under). The wall and the floor are in a box that is cut (.face__room). The clock stands beside
    that box, so nothing cuts it when it folds or flies. While it folds, the room behind it is darker, and the floor shows
-   no light, no shade and no mirror image. */
+   no light, no shade and no mirror image. data-away: the clock is not here, and there is no light and no shade. */
 .face { gap:var(--sp-4); min-width:0; }
 .face__stage { --wall-a:var(--bay-wall-a); --wall-b:var(--bay-wall-b); --floor-a:var(--bay-floor-a); --floor-b:var(--bay-floor-b); --lamp:var(--bay-lamp); --gloss:var(--bay-gloss); --spill-a:var(--bay-spill); --shade-a:var(--bay-shade); position:relative; height:var(--bay-h); }
 .face__stage::before { content:""; position:absolute; left:50%; top:50%; z-index:1; box-shadow:0 0 0 100vmax var(--shade); opacity:0; pointer-events:none; transition:opacity var(--t-3); }
 .face__stage[data-folding]::before { opacity:1; }
 .face__stage :is(.stage__spill, .stage__shade) { transition:opacity var(--t-3); }
 .face__stage[data-folding] :is(.stage__spill, .stage__shade) { opacity:0; }
+.face__stage[data-away] :is(.stage__spill, .stage__shade) { opacity:0; }
 .face__room { position:absolute; inset:0; overflow:hidden; isolation:isolate; box-shadow:0 1px 0 var(--edge-hi); }
 /* The pocket's shade lies on the wall. */
 .face__room::after { content:""; position:absolute; inset:0; box-shadow:var(--pocket); pointer-events:none; }

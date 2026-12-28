@@ -19,7 +19,7 @@
 <meta name="twitter:card" content="summary">
 <link rel="stylesheet" href="css/base.css?v=104">
 <link rel="stylesheet" href="css/pcc-tokens.css?v=7">
-<link rel="stylesheet" href="css/pcc-components.css?v=33">
+<link rel="stylesheet" href="css/pcc-components.css?v=34">
 <noscript><style>#root{display:none}</style></noscript>
 </head>
 <body>
@@ -28,7 +28,8 @@
 <div class="app">
 
   <!-- The stage: the clock alone, above the whole page. The page opens here. The code lays the wall, the floor and the
-       clock (layStage), gives them the colours of the backdrop (dressStage), and takes the clock to FACE (openStage). -->
+       clock (layStage), gives them the colours of the backdrop (dressStage), and takes the clock to FACE (openStage) and
+       back (showStage). -->
   <section class="stage" ref="{{refStage}}" tabindex="-1" aria-label="The clock alone" inert="{{stageIdle}}" data-state="{{stageState}}" data-lift="{{stageLift}}" data-rest="{{stageRests}}">
     <div class="stage__room" ref="{{refStageRoom}}" aria-hidden="true"><div class="stage__wall" ref="{{refStageWall}}"></div><div class="stage__floor" ref="{{refStageFloor}}"></div><div class="stage__grain"></div><div class="stage__spill" ref="{{refStageSpill}}"></div><div class="stage__shade" ref="{{refStageShade}}"></div></div>
     <div class="stage__clock" ref="{{refStageClock}}" role="img" aria-label="{{faceSays}}">
@@ -170,7 +171,7 @@
              (sizeDispBar, foldFacePose). Its small buttons on the edge of the upper board can be pressed too. -->
         <sc-if value="{{sec_display}}" hint-placeholder-val="{{true}}">
           <div class="face">
-            <div class="face__stage" ref="{{refDispWrap}}">
+            <div class="face__stage" ref="{{refDispWrap}}" data-away="{{stageUp}}">
               <div class="face__room" aria-hidden="true"><div class="stage__wall" ref="{{refDispWall}}"></div><div class="stage__floor" ref="{{refDispFloor}}"></div><div class="stage__grain"></div><div class="stage__spill" ref="{{refDispSpill}}"></div><div class="stage__shade" ref="{{refDispShade}}"></div></div>
               <div class="face__bar" ref="{{refDispBar}}" role="img" aria-label="{{faceSays}}">
                 <div class="pivot" ref="{{refDispFoldWrap}}">
@@ -184,6 +185,7 @@
               <div class="face__tools">
                 <div class="seg" role="group" aria-label="Pose of the clock"><sc-for list="{{poses}}" as="p" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{p.on}}" onClick="{{p.pick}}">{{p.name}}</button></sc-for></div>
                 <div class="seg" role="group" aria-label="Front of the clock"><sc-for list="{{fronts}}" as="p" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{p.on}}" onClick="{{p.pick}}">{{p.name}}</button></sc-for></div>
+                <button class="btn" ref="{{refClockOnly}}" onClick="{{onClockOnly}}">Clock only</button>
               </div>
             </div>
             <div class="half">
@@ -847,6 +849,6 @@
   </div>
 </div>
 </div>
-<script type="module" src="js/app-controller.js?v=344"></script>
+<script type="module" src="js/app-controller.js?v=345"></script>
 </body>
 </html>
