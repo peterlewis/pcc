@@ -342,6 +342,16 @@ test('reduced motion turned on stops the globe, and turned off it changes nothin
     app.motion(false); assert.equal(app.state.globeRotate, false);
 });
 
+test('Clock only, poses differ, on a phone with a notch: the clock ends its way beside the notch', async () => {
+    const safe = { top: 0, right: 0, bottom: 0, left: 47 };
+    for (const [bay, pose] of [['flat', 'stacked'], ['stacked', 'flat']]) {
+        const app = await page({ entry: 'skip', bay, pose }), end = (...insets) => stageRest(390, 844, board, pose, ...insets).clock;
+        assert.notDeepEqual(end(safe), end(), 'the notch moves it');
+        window.innerWidth = 390; window.innerHeight = 844; app.readInsets = () => safe; await app.showStage();
+        isFlight(app.clock().at(-1), to(stageFold(390, 844, board, safe)[pose], end(safe)), 377, 'larger, to ' + pose);
+    }
+});
+
 // The light and the shade on a floor belong to the clock that stands on it.
 test('the floor of the bay has no light and no shade while the clock is away', async () => {
     const app = await page({ held: ['stageClock'], bay: 'stacked' }), away = () => has(one(show(app), '.face__stage'), 'data-away');

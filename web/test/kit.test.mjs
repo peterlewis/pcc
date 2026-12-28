@@ -293,6 +293,15 @@ test('the stage lies above everything, and never cuts the clock', () => {
     assert.match(says('.stage__clock[data-pose]'), /-webkit-box-reflect:below 0 linear-gradient\(transparent 52\.8%, var\(--gloss\)\)/);
 });
 
+// An installed app is drawn under the notch of a phone. A browser that does not know env() keeps the declaration before it.
+// The bar is in the middle, so the larger of the two sides counts for both. The controller sets its lower edge.
+test('the plates of the stage keep clear of the notch', () => {
+    for (const [part, plain, inset] of [
+        ['.stage__badge', 'top:var(--sp-4);', 'top:max(var(--sp-4), env(safe-area-inset-top));'],
+        ['.stage__bar', 'max-width:calc(100% - 2 * var(--sp-4));', 'max-width:calc(100% - 2 * max(var(--sp-4), env(safe-area-inset-left), env(safe-area-inset-right)));'],
+    ]) assert.ok(says(part).includes(plain + ' ' + inset), part);
+});
+
 // The widest of the two rows gives the bar its width. In one row that wraps, the line would add its own width to that of
 // the keys, also when it lies under them.
 test('the bar of the stage is as wide as its keys, with its line under them', () => {
