@@ -19,7 +19,7 @@
 <meta name="twitter:card" content="summary">
 <link rel="stylesheet" href="css/base.css?v=104">
 <link rel="stylesheet" href="css/pcc-tokens.css?v=7">
-<link rel="stylesheet" href="css/pcc-components.css?v=31">
+<link rel="stylesheet" href="css/pcc-components.css?v=32">
 <noscript><style>#root{display:none}</style></noscript>
 </head>
 <body>
@@ -27,31 +27,34 @@
 <div id="root">
 <div class="app">
 
-  <!-- The entry: the clock alone. The code lays it out, folds it open, and flies it to its place in the app. -->
-  <sc-if value="{{entryVisible}}" hint-placeholder-val="{{true}}">
-    <div class="entry">
-      <div class="entry__bg" ref="{{refEntryBg}}"></div>
-      <div class="entry__shadow" ref="{{refFloorShadow}}"></div>
-      <div class="entry__clock" ref="{{refFoldStage}}" onClick="{{onEntryClick}}">
+  <!-- The stage: the clock alone, above the whole page. The page opens here. The code lays the wall, the floor and the
+       clock (layStage), gives them the colours of the backdrop (dressStage), and takes the clock to FACE (openStage). -->
+  <section class="stage" ref="{{refStage}}" tabindex="-1" aria-label="The clock alone" inert="{{stageIdle}}" data-state="{{stageState}}">
+    <div class="stage__room" ref="{{refStageRoom}}" aria-hidden="true"><div class="stage__wall" ref="{{refStageWall}}"></div><div class="stage__floor" ref="{{refStageFloor}}"></div><div class="stage__grain"></div><div class="stage__spill" ref="{{refStageSpill}}"></div><div class="stage__shade" ref="{{refStageShade}}"></div></div>
+    <div class="stage__clock" ref="{{refStageClock}}" role="img" aria-label="{{faceSays}}">
+      <div class="stage__rig" ref="{{refFoldStage}}">
         <div class="board" ref="{{refTimeHalf}}"><canvas ref="{{refEntryTime}}"></canvas></div>
         <div class="pivot" ref="{{refLinkWrap}}">
           <div class="board" ref="{{refDateHalf}}"><canvas ref="{{refEntryDate}}"></canvas></div>
           <div class="hinge" ref="{{refLinkPlate}}"><span class="pin" ref="{{refPinTop}}"></span><span class="pin" ref="{{refPinBot}}"></span></div>
         </div>
       </div>
-      <button class="entry__open" ref="{{refHint}}" onClick="{{onEntryClick}}" aria-label="Open">OPEN<kbd class="entry__key">⏎</kbd></button>
-      <div class="entry__foot" ref="{{refEntryCap}}"><span class="line">PRECISION CLOCK COMPANION <span class="badge">BETA</span></span><span>MK IV FIRMWARE · WEBASSEMBLY</span></div>
     </div>
-  </sc-if>
+    <sc-if value="{{stageBadge}}" hint-placeholder-val="{{false}}"><div class="stage__badge" data-theme="{{stageTone}}"><span class="badge">{{stageBadge}}</span></div></sc-if>
+    <div class="stage__bar" data-theme="{{stageTone}}">
+      <button class="btn btn--primary" onClick="{{onStageOpen}}">Open</button>
+      <div class="line stage__line"><span class="legend">{{stageLine}}</span><span class="legend">PRECISION CLOCK COMPANION</span><span class="badge">BETA</span><sc-if value="{{stageSun}}" hint-placeholder-val="{{true}}"><span class="legend">{{stageSun}}</span></sc-if></div>
+    </div>
+  </section>
 
-  <div class="app__frame" inert="{{entryVisible}}">
+  <div class="app__frame" inert="{{stageUp}}">
     <header class="head" data-docked="{{hdrDocked}}">
       <div class="brand">
         <span class="brand__1">PRECISION CLOCK</span>
         <span class="brand__2"><span class="legend">COMPANION</span><span class="badge">BETA</span></span>
       </div>
       <!-- The docked clock. Open it is one flat line; closed it is folded over its hinge, date above time, and both
-           rows go on. The rig is the entry's: the outer pivot (the pin of the time board) carries the hinge and the
+           rows go on. The rig is the stage's: the outer pivot (the pin of the time board) carries the hinge and the
            inner pivot, and that one (the pin of the date board) carries the date board. sizeHdrBar() lays it out.
            It lies in a pocket. While the clock is on FACE the pocket is empty and shows the clock's outline. -->
       <div class="head__dock" ref="{{refDockSlot}}">
@@ -837,6 +840,6 @@
   </div>
 </div>
 </div>
-<script type="module" src="js/app-controller.js?v=340"></script>
+<script type="module" src="js/app-controller.js?v=341"></script>
 </body>
 </html>

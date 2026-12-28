@@ -27,14 +27,11 @@ test('the keys 1 to 4 open the rooms in the order of the rail', async () => {
     assert.equal(app.roomOf(app.state.section), 'device');
 });
 
-test('behind the entry screen nothing can be reached', async () => {
-    const app = await startApp({ pccd: false });
-    assert.equal(app.state.entryVisible, false, 'reduced motion goes straight in');
-    app.setState({ phase: 'entry', entryVisible: true });
-    assert.deepEqual(all(show(app), 'button').map(name), ['Open']);
+test('behind the stage nothing can be reached', async () => {
+    const app = await startApp({ pccd: false, entry: 'stage' }), names = () => all(show(app), 'button').map(name), frame = () => all(show(app), '.app__frame').length;
+    assert.deepEqual([frame(), names().filter((n) => n === 'Open'), names().includes('FACE')], [0, ['Open'], false]);
     app.onKey({ key: 'Enter', target: {}, preventDefault() {} });
-    assert.equal(app.state.entryVisible, false);
-    assert.ok(all(show(app), 'button').length > 10);
+    assert.deepEqual([app.state.phase, frame(), names().includes('Open'), names().length > 10], ['app', 1, false, true], 'and in the app the stage cannot be');
 });
 
 test('MONITOR: its button says if it is open, and closed it cannot be reached', async () => {

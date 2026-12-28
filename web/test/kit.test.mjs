@@ -203,6 +203,18 @@ test('the mirror image, the red light and the shade belong to a clock at rest', 
     assert.match(says('.face__stage[data-folding] .face__tools'), /z-index:auto/);
 });
 
+// The stage is above all of the page. Its clock flies over the page, so only the wall and the floor are cut.
+test('the stage lies above everything, and never cuts the clock', () => {
+    const z = (part) => +(says(part).match(/z-index:(\d+)/) || [0, 0])[1];
+    for (const m of kit.matchAll(/z-index:(\d+)/g)) assert.ok(+m[1] <= z('.stage'), m[0]);
+    assert.ok(z('.stage') > z('.pop'));
+    assert.match(says('.stage__room'), /position:absolute; inset:0; overflow:hidden/);
+    for (const part of ['.stage', '.stage__clock', '.stage__rig']) assert.doesNotMatch(says(part), /overflow|clip|contain/, part);
+    assert.match(says('.stage[data-state="down"]'), /visibility:hidden; pointer-events:none/);
+    assert.match(says('.stage[data-state="fly"]'), /pointer-events:none/);
+    assert.match(says('.stage__clock[data-pose]'), /-webkit-box-reflect:below 0 linear-gradient\(transparent 52\.8%, var\(--gloss\)\)/);
+});
+
 test('in a narrow room the tools are a row under the bay', () => {
     const narrow = kit.match(/@container room \(max-width: 610px\) \{([^\n]*\.face__tools[^\n]*)\}/)[1];
     assert.match(narrow, /\.face__stage \{ display:flow-root; height:auto; \}/);
@@ -215,7 +227,7 @@ test('the hinge lies over both boards, so no half of its link is hidden', () => 
     const z = (part) => +(kit.match(new RegExp(`(?:^|[\\n,}])\\s*\\.${part}\\s*\\{[^}]*z-index:\\s*(\\d+)`)) || [0, 0])[1];
     const layers = { board: z('board'), pivot: z('pivot'), hinge: z('hinge') };
     assert.ok(layers.hinge > layers.board && layers.hinge > layers.pivot, JSON.stringify(layers));
-    // Each view (entry, header, FACE) has its hinge in the part that turns, after the date board: the order above is theirs.
+    // Each view (stage, header, FACE) has its hinge in the part that turns, after the date board: the order above is theirs.
     const app = read('index.html'), views = [...app.matchAll(/<div class="pivot"[^>]*>([\s\S]*?)<div class="hinge"/g)];
     assert.equal(views.length, 3);
     for (const [, before] of views) assert.match(before, /<div class="board"/);
@@ -282,7 +294,7 @@ test('with the acrylic front the link is of the smoked sheet', () => {
     assert.ok(link && /var\(--clock-glass\)/.test(link[1]) && /var\(--clock-glass-hi\)/.test(link[1]));
 });
 
-// The link turns when the clock folds, and the entry clock's link is a turned part when that clock lies flat. The light
+// The link turns when the clock folds, and the link of the stage's clock is a turned part when that clock lies flat. The light
 // on the clock comes from above all the same: the code says how far the link is turned, and the sheen of the link and
 // the heads of its two screws are turned back by as much.
 test('the light on the link and on its two screws stays above when the link is turned', () => {

@@ -246,8 +246,12 @@ colon_mode       = heartbeat</textarea></div>
                 </div></div><button class="btn btn--mini dock__fold" disabled>Fold</button></div>
               </div>
               <div class="k-stage">
-                <div class="entry"><div class="entry__bg"></div><div class="entry__shadow" style="left:25%;top:40%;width:50%;height:30%;opacity:.7"></div><div class="entry__clock" style="left:calc(50% - 72px);top:34px"><div class="board" style="width:144px;height:34px"></div></div>
-                <button class="entry__open" style="left:50%;top:89px">OPEN<kbd class="entry__key">⏎</kbd></button><div class="entry__foot"><span>PRECISION CLOCK COMPANION</span><span>MK IV FIRMWARE</span></div></div>
+                <div class="stage" data-state="up" style="--wall-a:#131b2f;--wall-b:#1a2440;--floor-a:#101626;--floor-b:#080b13;--lamp:rgba(255,255,255,.06);--gloss:rgba(0,0,0,.3);--spill-a:rgba(255,59,46,.11);--shade-a:rgba(0,0,0,.6)">
+                  <div class="stage__room" aria-hidden="true"><div class="stage__wall" style="height:81px"></div><div class="stage__floor" style="top:81px"></div><div class="stage__grain"></div><div class="stage__spill" style="left:calc(50% - 92px);top:76px;width:184px;height:34px"></div><div class="stage__shade" style="left:calc(50% - 79px);top:84px;width:158px;height:8px"></div></div>
+                  <div class="stage__clock" data-pose="stacked" style="left:calc(50% - 72px);top:52px;width:144px;height:36px"><div class="stage__rig" style="left:0;top:18px"><div class="board" style="left:0;top:0;width:144px;height:18px"></div><div class="board" style="left:0;top:-18px;width:144px;height:18px"></div></div></div>
+                  <div class="stage__badge" data-theme="dark"><span class="badge">SIMULATION</span></div>
+                  <div class="stage__bar" data-theme="dark"><button class="btn btn--primary">Open</button><div class="line stage__line"><span class="legend">STANDBY, NO CLOCK</span></div></div>
+                </div>
               </div>
             </div>
           </section>

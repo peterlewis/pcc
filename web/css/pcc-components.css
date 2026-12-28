@@ -391,16 +391,22 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .face__stage[data-folding] .face__tools { z-index:auto; }
 @container room (max-width: 610px) { .face__stage { display:flow-root; height:auto; } .face__room { bottom:auto; height:var(--bay-h); } .face__tools { position:static; margin-top:calc(var(--bay-h) + var(--sp-4)); } }
 
-/* The entry screen: the clock alone, before it opens. */
-.entry { position:absolute; inset:0; z-index:40; }
-.entry__bg { position:absolute; inset:0; background:radial-gradient(115% 85% at 50% 40%, var(--bg) 52%, color-mix(in oklab, var(--bg) 85%, black)); }
-.entry__shadow { position:absolute; opacity:0; background:radial-gradient(closest-side, var(--shade), transparent 74%); }
-.entry__clock { position:absolute; width:0; height:0; cursor:pointer; }
-.entry__open { position:absolute; display:grid; justify-items:center; gap:var(--sp-3); padding:var(--sp-3) var(--sp-5); transform:translateX(-50%); background:none; border:0; border-radius:var(--r-1); color:var(--txt2); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); cursor:pointer; }
-.entry__open::before { content:""; width:1px; height:var(--sp-5); background:var(--line2); }
-.entry__open:hover, .entry__clock:hover ~ .entry__open { color:var(--txt-hi); }
-.entry__key { padding:0 var(--sp-2); border:1px solid var(--line2); font:inherit; }
-.entry__foot { position:absolute; inset:auto 0 0; display:flex; justify-content:space-between; flex-wrap:wrap; gap:var(--sp-2) var(--sp-5); padding:var(--sp-5); color:var(--txt3); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); }
+/* The stage: the clock alone, above the whole page. Only the wall and the floor are cut at its edge, never the clock.
+   data-state: up, fly (the clock only, and nothing takes the pointer), down (nothing is seen). */
+.stage { position:absolute; inset:0; z-index:300; outline:none; }
+.stage[data-state="down"] { visibility:hidden; pointer-events:none; }
+.stage[data-state="fly"] { pointer-events:none; }
+.stage[data-state="fly"] :is(.stage__room, .stage__badge, .stage__bar) { visibility:hidden; }
+.stage__room { position:absolute; inset:0; overflow:hidden; background:var(--wall-a); }
+.stage__clock { position:absolute; transform-origin:0 0; }
+.stage__clock:not([data-pose]) { visibility:hidden; }
+.stage__clock[data-pose] { -webkit-box-reflect:below 0 linear-gradient(transparent 52.8%, var(--gloss)); }
+.stage__rig { position:absolute; }
+/* What is written on the stage is on a plate, in the tone of the backdrop. */
+.stage__bar, .stage__badge { position:absolute; left:50%; z-index:3; padding:var(--sp-3) var(--sp-4); transform:translateX(-50%); background:linear-gradient(var(--panel-hi), var(--panel)); border:1px solid var(--line2); border-radius:var(--r-2); box-shadow:inset 0 1px 0 var(--edge-hi), 0 var(--sp-3) var(--sp-6) var(--shade); color:var(--txt); }
+.stage__badge { top:var(--sp-4); padding:var(--sp-2) var(--sp-3); }
+.stage__bar { bottom:var(--sp-6); display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:var(--sp-3) var(--sp-4); width:max-content; max-width:calc(100% - 2 * var(--sp-4)); }
+.stage__line { flex:1 0 100%; justify-content:center; gap:0 var(--sp-4); }
 
 /* The clock's two buttons, and both together. */
 .mbtn { display:grid; min-width:var(--w-field-1); padding:var(--sp-2) var(--sp-4); background:linear-gradient(var(--panel-hi), var(--panel)); border:1px solid var(--line2); border-radius:var(--r-1); box-shadow:inset 0 1px 0 var(--edge-hi), 0 1px 0 var(--edge-lo); color:var(--txt-hi); font:700 var(--fs-3)/var(--lh-2) var(--mono); text-align:center; cursor:pointer; -webkit-user-select:none; user-select:none; touch-action:none; transition:border-color var(--t-2); }

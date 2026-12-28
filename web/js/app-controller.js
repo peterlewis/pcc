@@ -20,7 +20,8 @@ import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './p
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 import { horizon } from './horizon.js?v=1';
 import { HEAD, PANE, PIVOT, partList } from './clock-parts.js?v=3';
-import { bayFree, bayRest } from './stage-measures.js?v=1';
+import { bayFree, bayRest, mapBox, stageFold, stageRest } from './stage-measures.js?v=1';
+import { DROPS, backdrop, ownColour } from './backdrops.js?v=1';
 import * as DL from './datalink/transmission.js?v=1';
 import { decodeWatch } from './datalink/datalink-decode.mjs?v=1';
 
@@ -65,11 +66,25 @@ const LOCAL_APP_URL = 'http://localhost:4192/';
 // A turn of the hinge's link about one of its pins: a frame of a fold, or a pose that is held. --link-turn says how far.
 // The kit turns the sheen of the link and the heads of its two screws back by as much, so the light on them stays above.
 const linkTurn = (deg) => ({ transform: `rotate(${deg}deg)`, '--link-turn': `${deg}deg` });
+const FOLD_EASE = 'cubic-bezier(.5,.03,.16,1)';
 const holdLinkTurn = (el, deg) => { el.style.transform = deg ? `rotate(${deg}deg)` : ''; if (deg) el.style.setProperty('--link-turn', `${deg}deg`); else el.style.removeProperty('--link-turn'); };
+
+// What is behind a clock at rest: `rest` says where (stage-measures.js). The lines are in whole pixels.
+const whole = (v) => Math.round(v) + 'px';
+function layRoom(wall, floor, spill, shade, rest) {
+  if (wall) wall.style.height = whole(rest.horizon);
+  if (floor) floor.style.top = whole(rest.horizon);
+  for (const [el, box] of [[spill, rest.spill], [shade, rest.shade]]) if (el) Object.assign(el.style, { left: whole(box.x), top: whole(box.y), width: whole(box.w), height: whole(box.h) });
+}
 
 class Component extends DcLite {
   state = {
-    phase: 'boot', entryVisible: true, docked: false, drawerOpen: false, hdrPose: 'open',
+    phase: 'boot',     // boot, stage (the clock alone, where the page opens), leaving (the clock goes to FACE), app
+    // The stage keeps its backdrop, a colour of your own for it, and its pose. A kept value that is none of these is not taken.
+    stageDrop: DROPS.includes(kept.get('pccweb.stageDrop')) ? kept.get('pccweb.stageDrop') : 'sky',
+    stageOwn: ownColour(kept.get('pccweb.stageOwn')),
+    stagePose: kept.get('pccweb.stagePose') === 'flat' ? 'flat' : 'stacked',
+    docked: false, drawerOpen: false, hdrPose: 'open',
     facePose: (kept.get('pccweb.facePose')) || 'flat',
     // The front of the drawn clock: mitxela's smoked acrylic front, or the bare clock. Not every clock has the front.
     faceFront: (kept.get('pccweb.faceFront')) === 'bare' ? 'bare' : 'acrylic',
@@ -131,6 +146,7 @@ class Component extends DcLite {
   componentDidMount() {
     this.els = this.els || {};
     this.faces = {};
+    this.dressStage();                     // before the page is painted for the first time
     // The browser's recorder, for a real clock without pccd. It never records a simulation.
     try { this.telemetryLog = new TelemetryLog(); } catch (e) { this.telemetryLog = null; }
     // The browser's answer to "keep this log" (navigator.storage.persist) shows in the log's stats line.
@@ -140,6 +156,7 @@ class Component extends DcLite {
     window.addEventListener('pagehide', () => { try { this.endScroll(); } catch (e) {} try { this.telemetryLog && this.telemetryLog.endSession(); } catch (e) {} });
     this.hwConfig = this.loadHwConfig();   // editable board-furniture positions (calibration overlay)
     this.MM = { W: PANE.x1 - PANE.x0, H: PANE.h, PIN: PIVOT.fromSeam }; // one board in mm (clock-parts.js): 265.365 by 34.56, its pin 6 mm from the seam
+    this.layStage();                       // the wall and the floor. The clock comes when its faces are there
     this.globeRot = { lon: -0.0015, lat: 51.4779 };   // Royal Observatory Greenwich — matches the emulator's default observer
     const savedTheme = kept.get('pccweb.theme') === 'light' ? 'light' : 'dark';
     document.documentElement.dataset.theme = savedTheme;
@@ -213,9 +230,9 @@ class Component extends DcLite {
       this.ready = true;
       this.onTickStats();
       for (const k of Object.keys(this.els)) this.initEl(k, this.els[k]);
-      this.layoutEntry();
-      if (this.props.entry === 'skip' || this.reduced) this.jumpToApp();
-      else this.setState({ phase: 'entry' });
+      this.layStage();
+      if (this.props.entry === 'skip') this.jumpToApp();
+      else this.setState({ phase: 'stage' }, () => { if (this.els.stage) this.els.stage.focus({ preventScroll: true }); });
       this.startLoops();
     });
     this.onResize = () => this.handleResize();
@@ -223,7 +240,7 @@ class Component extends DcLite {
     this.onKey = (e) => {
       const t0 = e.target, tag0 = t0 && t0.tagName;
       const typing = tag0 === 'INPUT' || tag0 === 'TEXTAREA' || tag0 === 'SELECT' || (t0 && t0.isContentEditable);
-      if ((e.key === 'Enter' || e.key === ' ') && this.state.phase === 'entry') { e.preventDefault(); this.beginFold(); return; }
+      if (this.state.phase === 'stage') { this.stageKey(e, typing || tag0 === 'BUTTON'); return; }
       if (this.state.phase !== 'app') return;
       if (e.key === 'Escape' && this.closeTop()) { e.preventDefault(); return; }
       // 1, 2, 3… open the rooms in the order of the rail.
@@ -234,8 +251,8 @@ class Component extends DcLite {
     // The status menu closes at a click beside it.
     this.onPointerDown = (e) => { const menu = this.els.statusMenu; if (this.state.hdrPop && menu && !menu.contains(e.target)) this.setState({ hdrPop: false }); };
     document.addEventListener('pointerdown', this.onPointerDown);
-    // If the tab is hidden mid-fold, rAF/WAAPI stall — don't strand the user; jump to the app.
-    this.onVis = () => { if (document.visibilityState === 'hidden' && (this.state.phase === 'folding' || this.state.phase === 'docking')) this.jumpToApp(); };
+    // A page that is out of sight plays no animation. The clock is in its place at once.
+    this.onVis = () => { if (document.visibilityState === 'hidden' && this.state.phase === 'leaving') this.jumpToApp(); };
     document.addEventListener('visibilitychange', this.onVis);
   }
 
@@ -281,7 +298,7 @@ class Component extends DcLite {
         el.parentElement.appendChild(holder);
         const faceOpts = Object.assign({}, faceDefs[name], { tokens: this.faceTokens() });
         // Every board carries the real furniture — switch-cover buttons, edge screws, light sensor —
-        // identically in ALL views (open display, folded entry, AND the menu-bar miniature), so the
+        // identically in ALL views (open display, the stage, AND the menu-bar miniature), so the
         // clock always reads as the same physical object. Interaction (button taps, calibration drag)
         // is wired only on the full-size boards; the tiny header clock shows the furniture but is inert.
         if (name === 'dispDate' || name === 'dispTime' || name === 'entryDate' || name === 'entryTime' ||
@@ -302,7 +319,7 @@ class Component extends DcLite {
       }
       this.faces[name] = f;
       if (name === 'hdrDate' || name === 'dispDate') f.setInverted(true);
-      if (name === 'entryDate') f.setInverted(this.state.phase === 'app');
+      if (name === 'entryDate') f.setInverted(!!this.rig && this.rig.pose === 'flat');
       if (name === 'hdrDate' || name === 'hdrTime') this.sizeHdrBar(); // faithful miniature — board aspect + hinge
       if (name === 'dispDate' || name === 'dispTime') this.sizeDispBar();
       f.render(Date.now());
@@ -406,7 +423,7 @@ class Component extends DcLite {
   }
   allFaces(fn) { for (const k of Object.keys(this.faces || {})) { const f = this.faces[k]; if (!f) continue; try { fn(f); } catch (e) {} } }
 
-  // The faces of the clock: the intro, the header and FACE. The firmware in the emulator draws them all (driveEmu).
+  // The faces of the clock: the stage, the header and FACE. The firmware in the emulator draws them all (driveEmu).
   EMU_FACES = ['entryTime', 'entryDate', 'hdrDate', 'hdrTime', 'dispDate', 'dispTime'];
 
 
@@ -690,7 +707,7 @@ class Component extends DcLite {
   // TIM2 PWM path (the field's colon values come from computeField as usual).
   driveCuckoo(frame) {
     if (!this.emu || !this.emu.cuckooActive) return;
-    // Both time faces: the open display AND the folded entry clock — a cuckoo that fires while
+    // Both time faces: the open display AND the clock on the stage — a cuckoo that fires while
     // the clock is folded plays on the fold. (The firmware separately refuses to start pieces
     // in MODE_STANDBY, the hardware's true "closed" state, and displayOff aborts a running one.)
     const targets = [this.faces.dispTime, this.faces.entryTime, this.faces.hdrTime].filter((f) => f && f.setSegField);
@@ -937,79 +954,66 @@ class Component extends DcLite {
     this.drawChart('dacCurve');
   }
 
-  // ---------- entry fold ----------
-  layoutEntry() {
-    const E = this.els;
-    if (!E.foldStage || !E.timeHalf) return;
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const M = this.MM;
-    // Scale to FILL the viewport at any resolution (1080p → 6K) — no hard cap. Four rails,
-    // whichever binds (each keeps the clock on-screen through the WHOLE fold, not just at rest):
-    //   kWidth  — never exceed 92% of the width (a safety rail; rarely binds).
-    //   kHeight — never exceed 72% of the height with the STACKED (2·H) entry pose. (The old
-    //             code divided by M.W here, not 2·M.H, mis-measuring the height and then leaning
-    //             on the 4.2 cap — which is why big/tall displays never filled.)
-    //   kSwing  — HORIZONTAL fold clearance: a dead-centre hinge folds the date half Wk to the
-    //             LEFT, reaching vw/2 − 1.5·Wk; require that to clear MARGIN → Wk ≤ (vw−2·MARGIN)/3
-    //             ≈ vw/3. Clearance becomes a SCALE cap, not a shift — stays dead-centre, no clip.
-    //   kFold   — VERTICAL fold clearance: mid-fold the date half swings UP through vertical, so
-    //             its far corner reaches its full DIAGONAL √(W²+H²) above the hinge (at SEAM_FRAC·vh).
-    //             Require diag·k ≤ SEAM_FRAC·vh − MARGIN or it overhangs the top edge on short/
-    //             landscape windows. (This is the rail the removed 4.2 cap had been masking.)
-    const MARGIN = 40;
-    // Hinge sits a hair BELOW centre. The fold sweeps UP, so room ABOVE the hinge (== SEAM_FRAC·vh)
-    // is what caps the size via kFold. Dead-centre (0.5) gives the least room → smallest clock;
-    // 0.56 buys fold room for a bigger clock while still reading as centred. Horizontal stays vw/2.
-    const SEAM_FRAC = 0.56;
-    const diag = Math.sqrt(M.W * M.W + M.H * M.H);
-    const kWidth = 0.92 * vw / (2 * M.W);
-    const kHeight = 0.72 * vh / (2 * M.H);
-    const kSwing = (0.5 * vw - MARGIN) / (1.5 * M.W);
-    const kFold = (SEAM_FRAC * vh - MARGIN) / diag;
-    const k = Math.max(1.0, Math.min(kWidth, kHeight, kSwing, kFold));
-    this.k = k;
-    const Wk = M.W * k, Hk = M.H * k, pin = M.PIN * k;
-    // Horizontally dead-centre: kSwing guarantees the leftward fold clears MARGIN, so no rightward
-    // floor is needed — centre == vw/2 at every resolution and aspect ratio.
-    const cxF = 0.5 * vw;
-    const originX = Math.round(cxF - Wk / 2), seamY = Math.round(SEAM_FRAC * vh);
-    E.foldStage.style.left = originX + 'px';
-    E.foldStage.style.top = seamY + 'px';
-    const half = (el, top) => { el.style.left = '0px'; el.style.top = top + 'px'; el.style.width = Wk + 'px'; el.style.height = Hk + 'px'; };
-    half(E.timeHalf, 0);
-    if (E.dateHalf) {
-      half(E.dateHalf, -Hk);
-      E.dateHalf.style.transformOrigin = pin + 'px ' + (Hk - pin) + 'px';
-    }
-    if (E.linkWrap) E.linkWrap.style.transformOrigin = pin + 'px ' + pin + 'px';
-    if (E.linkPlate) {
-      const pw = 12 * k, ph = 24 * k; // r6 caps about the pins — flush with the left edge
-      E.linkPlate.style.left = '0px';
-      E.linkPlate.style.top = (-ph / 2) + 'px';
-      E.linkPlate.style.width = pw + 'px';
-      E.linkPlate.style.height = ph + 'px';
-      E.linkPlate.style.borderRadius = (pw / 2) + 'px';
-      const pd = 2 * HEAD.r * k;   // each pin of the link is the head of a screw
-      // linkPlate has a 1px border; its pins anchor to the content box (inside it), which
-      // shoves them 1px off centre — the SAME bug fixed on the disp hinge. Compensate so the
-      // fold's hinge matches the docked/display hinge exactly and doesn't jump 1px at the swap.
-      const bw = 1;
-      const pinEl = (el, cy) => { if (!el) return; el.style.left = (pw / 2 - bw - pd / 2) + 'px'; el.style.top = (cy - bw - pd / 2) + 'px'; el.style.width = pd + 'px'; el.style.height = pd + 'px'; };
-      pinEl(E.pinTop, ph / 2 - pin);
-      pinEl(E.pinBot, ph / 2 + pin);
-    }
-    if (E.entryDate) this.sizeFaceCanvas('entryDate', E.entryDate, E.dateHalf, k);
-    if (E.entryTime) this.sizeFaceCanvas('entryTime', E.entryTime, E.timeHalf, k);
-    if (E.hint) { E.hint.style.top = (seamY + Hk + 42) + 'px'; E.hint.style.left = (originX + Wk / 2) + 'px'; }
-    if (E.floorShadow) {
-      E.floorShadow.style.left = (originX - 8) + 'px';
-      E.floorShadow.style.top = (seamY + Hk - 12) + 'px';
-      E.floorShadow.style.width = (Wk + 16) + 'px';
-      E.floorShadow.style.height = '30px';
-      E.floorShadow.style.opacity = '1'; // revealed only now it's positioned (no stray corner dot)
-    }
-    this.entryGeom = { originX, seamY, Wk, Hk, k };
+  // ---------- the stage ----------
+  // The clock alone, above the whole page: a wall, a floor and the largest clock that fits. `drop` is the backdrop of the
+  // moment (backdrops.js), `rig` is where its clock is: { pose, k, x, y, w, h } in px of the window.
+  drop = { tone: 'dark', says: '' };
+  rig = null;
+  /// Lays the clock of the stage: its box has its upper left corner at (x, y), and k is px for each mm. The rig stands at
+  /// its hinge, the upper left corner of the time board. Flat, the date board and the link are held at the end of the fold.
+  layRig({ pose, k, x, y }) {
+    const E = this.els, M = this.MM, Wk = M.W * k, Hk = M.H * k, pin = M.PIN * k, flat = pose === 'flat', px = (v) => v + 'px';
+    const box = (el, left, top, width, height) => { if (el) Object.assign(el.style, { left: px(left), top: px(top), width: px(width), height: px(height) }); };
+    this.rig = { pose, k, x, y, w: flat ? 2 * Wk : Wk, h: flat ? Hk : 2 * Hk };
+    this.endPlays();
+    if (!E.stageClock || !E.foldStage || !E.timeHalf || !E.dateHalf || !E.linkWrap || !E.linkPlate) return;
+    box(E.stageClock, x, y, this.rig.w, this.rig.h);
+    if (this.ready) E.stageClock.dataset.pose = pose;  // it can be seen from here on
+    box(E.foldStage, flat ? Wk : 0, flat ? 0 : Hk, 0, 0);
+    box(E.timeHalf, 0, 0, Wk, Hk);
+    box(E.dateHalf, 0, -Hk, Wk, Hk);
+    E.dateHalf.style.transformOrigin = px(pin) + ' ' + px(Hk - pin);
+    E.dateHalf.style.transform = flat ? 'rotate(-90deg)' : '';
+    E.linkWrap.style.transformOrigin = px(pin) + ' ' + px(pin);
+    holdLinkTurn(E.linkWrap, flat ? -90 : 0);
+    const pw = 12 * k, ph = 24 * k, bw = 1;            // the pins of the link are placed inside its border
+    const pd = 2 * HEAD.r * k;
+    box(E.linkPlate, 0, -ph / 2, pw, ph);
+    E.linkPlate.style.borderRadius = px(pw / 2);
+    for (const [el, cy] of [[E.pinTop, ph / 2 - pin], [E.pinBot, ph / 2 + pin]]) box(el, pw / 2 - bw - pd / 2, cy - bw - pd / 2, pd, pd);
+    if (E.entryDate) this.sizeFaceCanvas('entryDate', E.entryDate, E.dateHalf);
+    if (E.entryTime) this.sizeFaceCanvas('entryTime', E.entryTime, E.timeHalf);
+    if (this.faces.entryDate) { if (flat) this.faces.entryDate.turn(true); else this.faces.entryDate.setInverted(false); }
   }
+  /// The clock at rest on the stage, and the wall and the floor behind it, for the window as it is.
+  layStage() {
+    const E = this.els, pose = this.state.stagePose, rest = stageRest(window.innerWidth, window.innerHeight, this.MM, pose);
+    this.layRig({ pose, k: rest.k, x: rest.clock.x, y: rest.clock.y });
+    layRoom(E.stageWall, E.stageFloor, E.stageSpill, E.stageShade, rest);
+  }
+  /// The backdrop of this moment: its colours as variables on the stage, and the colour of each key's chip. The sky is that
+  /// of the place and the time that the page shows.
+  dressStage() {
+    const place = this.placeShown(), E = this.els, el = place.lat == null ? NaN : ASTRO.sunPos(this.viewNowMs(), place.lat, place.lon).el;
+    const of = (name) => backdrop(name, { own: this.state.stageOwn, el }), drop = this.drop = of(this.state.stageDrop);
+    this._dressed = { at: Date.now(), place: place.name };
+    if (E.stage) for (const [name, value] of [['wall-a', drop.wallA], ['wall-b', drop.wallB], ['floor-a', drop.floorA], ['floor-b', drop.floorB], ['lamp', drop.lamp],
+      ['gloss', drop.gloss], ['spill-a', `rgba(255,59,46,${drop.spill})`], ['shade-a', drop.shade]]) E.stage.style.setProperty('--' + name, value);
+    this.setState({});
+  }
+  /// In each frame. The sky changes once a minute, and at once when the page shows another place.
+  stageTick(now) {
+    if (this.state.phase !== 'stage') return;
+    if (Math.abs(now - this._dressed.at) >= 60000 || this._dressed.place !== this.placeShown().name) this.dressStage();
+  }
+  /// A key while the stage is up. `held`: a control has the focus, and Enter and Space are for it.
+  stageKey(e, held) {
+    if (e.key === 'Escape' || ((e.key === 'Enter' || e.key === ' ') && !held)) { e.preventDefault(); this.openStage(); }
+  }
+  // What plays on the stage. Each animation holds its end until the clock is laid again.
+  _plays = [];
+  play(el, frames, opts) { const a = el.animate(frames, { fill: 'forwards', ...opts }); this._plays.push(a); return a; }
+  endPlays() { for (const a of this._plays.splice(0)) { try { a.cancel(); } catch (e) {} } }
 
   sizeFaceCanvas(key, canvas, holder) {
     if (!canvas || !holder) return;
@@ -1042,79 +1046,67 @@ class Component extends DcLite {
   // the animation can neither play nor ever "finish"; reduced-motion users opt out entirely.
   canAnimate() { return !this.reduced && typeof document !== 'undefined' && document.visibilityState !== 'hidden'; }
 
-  async beginFold() {
-    if (this.state.phase !== 'entry' || !this.ready) return;
-    this.go('display');                       // the clock lands on FACE
-    // The fold is pure decoration — never gate entering the app on it. If we can't animate,
-    // enter instantly (a microtask render, unaffected by rAF/timer throttling).
+  /// Open: the clock goes from the stage to its place on FACE.
+  async openStage() {
+    if (this.state.phase !== 'stage') return;
+    this.go('display');
+    // Nothing waits for the move: a page that cannot play it is open at once.
     if (!this.canAnimate()) { this.jumpToApp(); return; }
-    // The entry clock lands in the pose of the clock on FACE. It stands stacked: onto a stacked clock it goes as it
-    // is. It does not open first, to be shut in one step when it lands.
-    const E = this.els, wide = E.dispWrap ? E.dispWrap.clientWidth : 0;
-    const stacked = (wide > 1 ? this.facePoseIn(this.faceWidth(E.dispWrap)) : this.state.facePose) === 'stacked';
-    this.setState({ phase: 'folding', facePose: stacked ? 'stacked' : 'flat' });
-    const tempo = 1 / (this.props.foldTempo || 1);
-    const ease = 'cubic-bezier(.5,.03,.16,1)';
-    if (E.hint) E.hint.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' });
-    const run = (el, dur, delay, frame = (deg) => ({ transform: `rotate(${deg}deg)` })) => el && el.animate(
-      [frame(0), frame(-90)],
-      { duration: dur * tempo, delay: (delay || 0) * tempo, easing: ease, fill: 'forwards' });
-    if (stacked) { await this.sleep(190 * tempo); if (this.state.phase === 'folding') await this.dockBar(true); return; }
-    await this.settle(run(E.dateHalf, 540, 70), (540 + 70) * tempo);
-    if (E.floorShadow && this.entryGeom) {
-      const g2 = this.entryGeom;
-      E.floorShadow.animate(
-        [{ left: (g2.originX - 8) + 'px', width: (g2.Wk + 16) + 'px' },
-         { left: (g2.originX - g2.Wk - 8) + 'px', width: (2 * g2.Wk + 16) + 'px' }],
-        { duration: 770 * tempo, easing: ease, fill: 'forwards' });
+    await new Promise((drawn) => this.setState({ phase: 'leaving' }, drawn));      // FACE is laid out now, and can be measured
+    if (this.state.phase !== 'leaving') return;
+    // The clock lands in the pose of the clock on FACE. It does not open first, to be shut in one step when it lands.
+    const E = this.els, wide = E.dispWrap ? E.dispWrap.clientWidth : 0, tempo = 1 / (this.props.foldTempo || 1);
+    const pose = (wide > 1 ? this.facePoseIn(this.faceWidth(E.dispWrap)) : this.state.facePose) === 'stacked' ? 'stacked' : 'flat';
+    this.setState({ facePose: pose });
+    if (this.rig.pose !== pose) {
+      if (pose === 'stacked') { this.jumpToApp(); return; }
+      await this.unfoldStage(tempo);
     }
-    await this.settle(run(E.linkWrap, 620, 150, linkTurn), (620 + 150) * tempo);   // the link rides this wrap
-    if (this.faces.entryDate) this.faces.entryDate.turn(true); // the hinge switch — firmware swaps to the pre-rotated LUT
+    if (this.state.phase !== 'leaving') return;
     await this.sleep(190 * tempo);
-    if (this.state.phase === 'folding') await this.dockBar();       // else the page went out of sight, and is open already
+    if (this.state.phase === 'leaving') await this.flyToBay();
   }
-
-  /// The entry clock goes to the place of the clock on FACE. `stacked`: it was not opened.
-  async dockBar(stacked) {
-    this.setState({ phase: 'docking', docked: true });
+  /// The fold of the stage, from stacked to flat: first the date board about its pin, then the link with it.
+  async unfoldStage(tempo) {
+    const E = this.els, fold = stageFold(window.innerWidth, window.innerHeight, this.MM), away = () => this.state.phase !== 'leaving';
+    const turn = async (el, dur, delay, frame) => {
+      if (el) await this.settle(this.play(el, [frame(0), frame(-90)], { duration: dur * tempo, delay: delay * tempo, easing: FOLD_EASE }), (dur + delay) * tempo);
+    };
+    this.layRig({ pose: 'stacked', k: fold.k, x: fold.stacked.x, y: fold.stacked.y });
+    await turn(E.dateHalf, 540, 70, (deg) => ({ transform: `rotate(${deg}deg)` }));
+    if (away()) return;
+    await turn(E.linkWrap, 620, 150, linkTurn);
+    if (away()) return;
+    this.layRig({ pose: 'flat', k: fold.k, x: fold.flat.x, y: fold.flat.y });      // this turns the switch in the hinge too
+  }
+  /// The clock of the stage flies to the place of the clock on FACE.
+  async flyToBay() {
+    this.setState({ docked: true });
     await this.raf2();
-    if (this.state.phase !== 'docking') return;
-    // Size the Display bar to its computed width NOW, before the dock animation measures the
-    // target's box below. Otherwise it measures the 620px default and the clock zooms to that,
-    // then snaps to the real (smaller) size once the docked face takes over.
-    this.sizeDispBar();
-    const E = this.els, g = this.entryGeom;
-    if (!E.foldStage || !g) { this.jumpToApp(); return; }
-    const target = E.dispBar;
-    if (target) target.style.visibility = 'hidden';
-    // The entry clock as it stands now. Opened, it is two boards wide and begins one board to the left of the hinge.
-    // Stacked, it is two boards high and begins one board above the seam.
-    const bar = stacked ? { x: g.originX, y: g.seamY - g.Hk, h: 2 * g.Hk } : { x: g.originX - g.Wk, y: g.seamY, h: g.Hk };
-    let tx = 24 - bar.x, ty = 12 - bar.y, s = 40 / bar.h;
-    if (target) { const r = target.getBoundingClientRect(); tx = r.left - bar.x; ty = r.top - bar.y; s = r.height / bar.h; }
-    E.foldStage.style.transformOrigin = (bar.x - g.originX) + 'px ' + (bar.y - g.seamY) + 'px';
+    if (this.state.phase !== 'leaving') return;
+    this.sizeDispBar();                       // the bay has its size before it is measured
+    const E = this.els, bar = E.dispBar, r = bar && bar.getBoundingClientRect();
+    if (!r || !r.width || !E.stageClock) { this.jumpToApp(); return; }
+    bar.style.visibility = 'hidden';
     const dur = 680 / (this.props.foldTempo || 1);
-    const move = E.foldStage.animate(
-      [{ transform: 'translate(0px,0px) scale(1)' }, { transform: 'translate(' + tx + 'px,' + ty + 'px) scale(' + s + ')' }],
-      { duration: dur, easing: 'cubic-bezier(.55,.02,.14,1)', fill: 'forwards' });
-    if (E.entryBg) E.entryBg.animate([{ opacity: 1 }, { opacity: 0 }], { duration: dur * 0.7, delay: dur * 0.3, fill: 'forwards', easing: 'ease-out' });
-    if (E.entryCap) E.entryCap.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' });
-    if (E.floorShadow) E.floorShadow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: dur * 0.5, fill: 'forwards', easing: 'ease-out' });
-    await this.settle(move, dur);
-    if (this.state.phase === 'docking') this.jumpToApp();
+    if (E.stageRoom) this.play(E.stageRoom, [{ opacity: 1 }, { opacity: 0 }], { duration: dur * 0.7, delay: dur * 0.3, easing: 'ease-out' });
+    await this.settle(this.play(E.stageClock, [{ transform: 'none' }, { transform: mapBox(this.rig, this.rig, { x: r.left, y: r.top, w: r.width, h: r.height }) }], { duration: dur, easing: FOLD_EASE }), dur);
+    if (this.state.phase === 'leaving') this.jumpToApp();
   }
 
+  /// The app, at once: the clock is on FACE, and the stage is away with its clock at rest.
   jumpToApp() {
-    if (this.els.dispBar) this.els.dispBar.style.visibility = '';      // dockBar hides it until the clock has landed
-    this.setState({ phase: 'app', entryVisible: false, docked: true });
+    const { main, dispBar } = this.els, left = ['stage', 'leaving'].includes(this.state.phase);
+    if (dispBar) dispBar.style.visibility = '';                            // flyToBay hides it until the clock has landed
+    this.setState({ phase: 'app', docked: true }, () => { if (left && main) main.focus({ preventScroll: true }); });
+    this.layStage();
   }
 
-
-  // Closing the docked clock IS closing the hinge, and it is THE ENTRY FOLD RUN BACKWARDS —
+  // Closing the docked clock IS closing the hinge, and it is THE STAGE'S FOLD RUN BACKWARDS —
   // in-plane, about the seam pins, the hinge axis pointing at the viewer (never a 3D turn: the
   // Mk IV has no such axis). The reverse of stacked->flat is flat->STACKED, so the closed dock
   // is the DESK POSE: date row above time row, both ticking, hinge plate vertical at their left
-  // — the entry splash at header scale. Nothing is ever hidden.
+  // — the clock of the stage at header scale. Nothing is ever hidden.
   //
   // The reverse arc swings the leaf ABOVE the hinge and the header sits at the viewport top, so
   // the fold does what a person would: TAKE THE CLOCK OFF THE SHELF, FOLD IT, PUT IT BACK.
@@ -1139,10 +1131,10 @@ class Component extends DcLite {
     const ease = 'cubic-bezier(.5,.03,.16,1)', easeMove = 'cubic-bezier(.55,.02,.14,1)';
     const face = () => this.faces.hdrDate;
     const anims = [];
-    const T = 1 / (this.props.stackFoldTempo || 1);   // same convention as the entry's foldTempo: a speed divisor
+    const T = 1 / (this.props.stackFoldTempo || 1);   // same convention as the stage's foldTempo: a speed divisor
     const nap = (ms) => this.sleep(ms * T);
     const play = (el, kf, opts) => { const a = el.animate(kf, { ...opts, duration: opts.duration * T, delay: (opts.delay || 0) * T }); anims.push(a); return a; };
-    // THE ENTRY'S LINKAGE, copied: the leaf rotates 90° about the DATE-SIDE pin (inner wrap) while
+    // THE STAGE'S LINKAGE, copied: the leaf rotates 90° about the DATE-SIDE pin (inner wrap) while
     // the outer wrap — CARRYING THE PLATE — rotates 90° about the TIME-SIDE pin. The plate never
     // animates on its own; it rides the outer wrap, exactly like the original unfold. The glide
     // home is MEASURED from the leaf's landed position, so the linkage's true geometry (not an
@@ -1206,7 +1198,7 @@ class Component extends DcLite {
         play(dock, [{ width: Wc + 'px' }, { width: (2 * Wk) + 'px' }],
           { duration: 300, easing: ease, fill: 'forwards' });
         await nap(310);
-        // The unfold — the entry's own order: leaf first, wrap (with the plate) following.
+        // The unfold — the stage's own order: leaf first, wrap (with the plate) following.
         holdLinkTurn(wrap, 0); inner.style.transform = '';
         play(inner, [{ transform: 'rotate(90deg)' }, { transform: 'rotate(0deg)' }],
           { duration: 500, easing: ease, fill: 'forwards' });
@@ -1305,16 +1297,14 @@ class Component extends DcLite {
     const bar = E.dispBar, dh = E.dispDateHalf, th = E.dispTimeHalf, fw = E.dispFoldWrap;
     for (const el of [dh, th]) { el.style.width = Wk + 'px'; el.style.height = Hk + 'px'; }
     // The clock stands on the floor of its bay. What the bay takes in the page is in whole pixels.
-    const rest = bayRest(wrap.clientWidth, M, stacked ? 'stacked' : 'flat', k, this.bayNarrow), whole = (v) => Math.round(v) + 'px';
+    const rest = bayRest(wrap.clientWidth, M, stacked ? 'stacked' : 'flat', k, this.bayNarrow);
     if (bar) { bar.style.left = rest.clock.x + 'px'; bar.style.top = rest.clock.y + 'px'; bar.style.width = rest.clock.w + 'px'; bar.style.height = rest.clock.h + 'px'; bar.style.transform = ''; }
     wrap.style.setProperty('--bay-h', whole(rest.height)); wrap.style.setProperty('--bay-under', rest.floor + 'px');
-    if (E.dispWall) E.dispWall.style.height = whole(rest.horizon);
-    if (E.dispFloor) E.dispFloor.style.top = whole(rest.horizon);
-    for (const [el, box] of [[E.dispSpill, rest.spill], [E.dispShade, rest.shade]]) if (el) Object.assign(el.style, { left: whole(box.x), top: whole(box.y), width: whole(box.w), height: whole(box.h) });
+    layRoom(E.dispWall, E.dispFloor, E.dispSpill, E.dispShade, rest);
     if (fw) { fw.style.display = ''; fw.style.transform = ''; }
     if (E.dispFoldInner) E.dispFoldInner.style.transform = '';
     if (stacked) {
-      // The desk pose: date directly above time, shared left edge — the entry stage's own layout.
+      // The desk pose: date directly above time, shared left edge — the stage's own layout.
       dh.style.left = '0px'; dh.style.top = '0px'; dh.style.transform = '';
       th.style.left = '0px'; th.style.top = Hk + 'px';
       if (!forcePose && this.faces.dispDate) this.faces.dispDate.setInverted(false);
@@ -1336,7 +1326,7 @@ class Component extends DcLite {
       const bw = 1;
       const pinEl = (el, cx, cy) => { if (!el) return; el.style.left = (cx - bw - pd / 2) + 'px'; el.style.top = (cy - bw - pd / 2) + 'px'; el.style.width = pd + 'px'; el.style.height = pd + 'px'; };
       if (stacked) {
-        // Vertical plate straddling the row seam at the shared left edge — the entry's own hinge.
+        // Vertical plate straddling the row seam at the shared left edge — the stage's own hinge.
         L.style.left = '0px'; L.style.top = (Hk - 12 * k) + 'px';
         L.style.width = (12 * k) + 'px'; L.style.height = (24 * k) + 'px'; L.style.borderRadius = (6 * k) + 'px';
         pinEl(E.dispPinA, 6 * k, 6 * k); pinEl(E.dispPinB, 6 * k, 18 * k);
@@ -1371,10 +1361,10 @@ class Component extends DcLite {
     const face = () => this.faces.dispDate;
     const link = E.dispLink;
     const anims = [];
-    const T = 1 / (this.props.stackFoldTempo || 1);   // same convention as the entry's foldTempo: a speed divisor
+    const T = 1 / (this.props.stackFoldTempo || 1);   // same convention as the stage's foldTempo: a speed divisor
     const nap = (ms) => this.sleep(ms * T);
     const play = (el, kf, opts) => { const a = el.animate(kf, { ...opts, duration: opts.duration * T, delay: (opts.delay || 0) * T }); anims.push(a); return a; };
-    // The entry's linkage, same as the header fold: leaf 90° about the DATE-SIDE pin (inner wrap),
+    // The stage's linkage, same as the header fold: leaf 90° about the DATE-SIDE pin (inner wrap),
     // outer wrap — carrying the plate — 90° about the TIME-SIDE pin. The plate rides the wrap.
     // The glide home is MEASURED, with the centred bar's recentering folded into the target.
     try {
@@ -1492,7 +1482,7 @@ class Component extends DcLite {
     if (this._hdrFolding) return;           // a fold is choreographing the dock — don't fight it
     const closed = this.state.hdrPose === 'closed';
     // OPEN = the flat line (2 boards wide, 1 row tall). CLOSED = the desk pose (1 board wide,
-    // 2 rows tall — the entry splash at header scale, both rows ticking). The height is HDR_H at most
+    // 2 rows tall — the clock of the stage at header scale, both rows ticking). The height is HDR_H at most
     // either way, so the closed rows are half-height; width budget is what the header spares.
     const k = closed
       ? Math.min(this.HDR_H / (2 * M.H), Math.max(avail, 0) / M.W)
@@ -1521,7 +1511,7 @@ class Component extends DcLite {
     if (wrap) { wrap.style.display = ''; wrap.style.transform = ''; }
     if (E.hdrFoldInner) E.hdrFoldInner.style.transform = '';
     if (closed) {
-      // Desk pose: date directly above time, left edges shared — the entry stage's own layout.
+      // Desk pose: date directly above time, left edges shared — the stage's own layout.
       dh.style.left = '0px'; dh.style.top = '0px'; dh.style.transform = '';            // stacked mounting: no flip
       th.style.left = '0px'; th.style.top = Hk + 'px';
       if (this.faces.hdrDate) this.faces.hdrDate.setInverted(false);                   // stacked LUT
@@ -1538,7 +1528,7 @@ class Component extends DcLite {
       const pd = 2 * HEAD.r * k, bw = 1;   // each pin of the link is the head of a screw, as on FACE
       const pinEl = (el, cx, cy) => { if (!el) return; el.style.left = (cx - bw - pd / 2) + 'px'; el.style.top = (cy - bw - pd / 2) + 'px'; el.style.width = pd + 'px'; el.style.height = pd + 'px'; };
       if (closed) {
-        // Vertical plate straddling the row seam at the shared left edge — exactly the entry's.
+        // Vertical plate straddling the row seam at the shared left edge — exactly the stage's.
         L.style.left = '0px'; L.style.top = (Hk - 12 * k) + 'px';
         L.style.width = (12 * k) + 'px'; L.style.height = (24 * k) + 'px'; L.style.borderRadius = (6 * k) + 'px';
         pinEl(E.hdrPinA, 6 * k, 6 * k); pinEl(E.hdrPinB, 6 * k, 18 * k);
@@ -1553,7 +1543,8 @@ class Component extends DcLite {
 
   handleResize() {
     if (!this.ready) return;
-    if (this.state.phase === 'entry') this.layoutEntry();
+    if (this.state.phase === 'stage') this.layStage();
+    else if (this.state.phase === 'leaving') this.jumpToApp();      // the clock is on its way to a place that has moved
     this.sizeDispBar();
     this.sizeHdrBar();
     this.hdrUnhide();
@@ -1583,6 +1574,7 @@ class Component extends DcLite {
           if (Math.abs((parseFloat(this.els.dispDateHalf.style.width) || 0) - w) > 1) this.sizeDispBar();
         }
         this.driveEmu();
+        this.stageTick(now);
         this.allFaces((f) => f.render(now));
         if (s.section === 'ground' && s.groundProj !== 'flat' && s.phase === 'app' && (s.globeRotate || this._globeDrag)) {
           // Long computed trails (24h ≈ 24k points) are costly to reproject each frame, so throttle
@@ -2515,7 +2507,7 @@ class Component extends DcLite {
   // a tap, a hold and both together are, and the firmware of the time board steps through the modes or opens its menu.
   // They are fixed to the board. When the clock is folded it hangs upside down, and its firmware changes the two: the one
   // above goes on and the one below goes back, in both poses.
-  folded() { return this.state.phase !== 'app' || this.state.facePose === 'stacked'; }
+  folded() { return (this.state.phase === 'app' ? this.state.facePose : this.state.stagePose) === 'stacked'; }
   onFaceButtonDown(id, least) {
     if (this._reviewing) return;               // the face shows a recording, and the clock goes on behind it
     if (!this.emu) { this.cycleMode((id === 'd-btn-1') === this.folded() ? 1 : -1); return; }
@@ -2728,7 +2720,11 @@ class Component extends DcLite {
       // REC lamp: who keeps the clock's record right now. Opens the RECORDER panel.
       ...(() => { const r = this.recorderState(); return { recLamp: r.lamp, recLampState: r.on && 'rec', onRecLamp: () => this.openRecorder() }; })(),
       onExitReview: () => this.exitReview(),
-      entryVisible: st.entryVisible,
+      // The stage: the clock alone, above the page. While it is up the page behind it cannot be reached.
+      stageUp: st.phase !== 'app', stageState: st.phase === 'app' ? 'down' : 'up', stageIdle: st.phase === 'app',
+      stageTone: this.drop.tone, stageSun: this.drop.says, stageLine: ci.state + ', ' + ci.sub,
+      // A picture that is not of a clock now says so, also when the bar is gone.
+      stageBadge: this._reviewing ? 'REVIEW' : this.appMode() === 'simulation' ? 'SIMULATION' : '',
       // One clock, one home: it lives in the Display panel while you're on Display, and in the
       // pocket of the header on every other section. On Display the pocket shows its outline. There is no "close" — closing
       // IS the fold: the date half swings shut over the hinge and the clamshell stays docked as a
@@ -2746,7 +2742,7 @@ class Component extends DcLite {
       // clobber sizeHdrBar's inline width/transform writes — cursor is set by sizeHdrBar instead)
       onHdrFold: () => this.foldHdrClock(st.hdrPose !== 'closed'),
       onHdrDockClick: () => { if (this.state.hdrPose === 'closed') this.foldHdrClock(false); },
-      onEntryClick: () => this.beginFold(),
+      onStageOpen: () => this.openStage(),
       connSt: ci.st, connState: ci.state, connSub: ci.sub,
       // The status in the header opens a menu with the details of the connection and the way to connect.
       onHdrStatus: () => this.setState({ hdrPop: !this.state.hdrPop }),
@@ -4548,7 +4544,7 @@ class Component extends DcLite {
 }
 
 // ---- boot ----
-const PROPS = { glowIntensity: 0.55, ghostIntensity: 1, foldTempo: 0.8, stackFoldTempo: 0.66, entry: 'fold' };
+const PROPS = { glowIntensity: 0.55, ghostIntensity: 1, foldTempo: 0.8, stackFoldTempo: 0.66, entry: 'stage' };
 const app = new Component(PROPS);
 window.__pcc = app;
 app.mount(document.getElementById('root'));

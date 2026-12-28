@@ -80,7 +80,7 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     app.bridge = bridge; app.geo = geo;
     app.rv = () => app.renderVals();
     /// `ms` of the app's running time, one drawn frame every 100 ms.
-    app.frame = (ms = 100) => { for (let t = 0; t < ms; t += 100) { app._emuLast = app._idleLast = performance.now() - 100; app.driveEmu(); } };
+    app.frame = (ms = 100) => { for (let t = 0; t < ms; t += 100) { app._emuLast = app._idleLast = performance.now() - 100; app.driveEmu(); app.stageTick(Date.now()); } };
     for (let i = 0; i < 200 && !(app.ready && app.emuReady); i++) await tick(10);
     await app.emuReady;
     await tick();
@@ -125,7 +125,7 @@ export function run(app, seconds, opts = {}) {
 }
 
 export const until = async (ok, what) => { for (let i = 0; i < 200; i++) { if (ok()) return; await tick(10); } assert.fail('never happened: ' + what); };
-/// Past the entry screen.
+/// From the stage into the app.
 export const inside = (app) => { app.jumpToApp(); return app; };
 /// The app with a clock that has run for two minutes, its file read.
 export async function withClock(opts = {}) {

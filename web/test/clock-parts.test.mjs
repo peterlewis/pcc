@@ -162,7 +162,7 @@ test('the head of a screw is that of an M3 button head, and the pins of the link
     assert.ok(HEAD.r > HOLE.screw && HEAD.r * 2 < BLOCK.w / 2 + 1, 'wider than its hole, and well inside the 12 mm column');
     near(HEAD.hex * Math.cos(Math.PI / 6), 1, 'a 2 mm hex socket');
     const app = readFileSync(new URL('../js/app-controller.js', import.meta.url), 'utf8');
-    assert.equal((app.match(/const pd = 2 \* HEAD\.r \* k\b/g) || []).length, 3, 'entry, header and FACE size their pins from the head');
+    assert.equal((app.match(/const pd = 2 \* HEAD\.r \* k\b/g) || []).length, 3, 'stage, header and FACE size their pins from the head');
     assert.doesNotMatch(app, /3\.2 \* k\b/);
 });
 

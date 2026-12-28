@@ -2,6 +2,7 @@
 process.env.TZ = 'Europe/London';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mapBox, stageFold } from '../js/stage-measures.js';
 import { inside, run, setTime, startApp, until, withClock, withSim } from './app.mjs';
 import { all, control, has, name, one, press, pressOn, room, show, words } from './markup.mjs';
 
@@ -304,56 +305,9 @@ test('PLACE AND ZONE: the zone is Auto, UTC, or the one that DEVICE has set', as
     app.exitReview();
 });
 
-// ---- the way in
-test('a page that goes out of sight while the clock unfolds is open at once, and stays open', async () => {
-    for (const when of ['folding', 'docking']) {
-        const app = await standby(), phases = [], set = app.setState, still = { finished: Promise.resolve() };
-        app.setState = function (patch, then) { if (patch.phase) phases.push(patch.phase); return set.call(this, patch, then); };
-        app.canAnimate = () => true; app.sizeDispBar = () => {}; app.props.foldTempo = 40;
-        app.els.dispBar = { style: {}, dataset: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 10 }) };
-        app.els.foldStage = { style: {}, animate: () => still }; app.entryGeom = { originX: 100, seamY: 50, Wk: 100, Hk: 10 };
-        app.setState({ phase: 'entry' });
-        const opening = app.beginFold();
-        await until(() => app.state.phase === when, when);
-        document.visibilityState = 'hidden'; app.onVis(); document.visibilityState = 'visible';
-        await opening;
-        assert.deepEqual([phases, app.els.dispBar.style.visibility || ''], [when === 'folding' ? ['entry', 'folding', 'app'] : ['entry', 'folding', 'docking', 'app'], ''], when);
-    }
-});
-
-// The clock on FACE is stacked in a narrow window, and where the person left it so. The entry clock stands stacked
-// too: it goes to its place as it is. It does not open first, to be shut in one step when it lands.
-test('the entry clock lands in the pose of the clock on FACE: stacked as it stands, or opened flat', async () => {
-    const geom = { originX: 500, seamY: 400, Wk: 400, Hk: 40 };                 // the entry clock: 400 by 80, its top left at 500, 360
-    const cases = [
-        { why: 'left stacked', local: { 'pccweb.facePose': 'stacked' }, pose: 'stacked' },
-        { why: 'left flat', local: { 'pccweb.facePose': 'flat' }, pose: 'flat' },
-        { why: 'a phone', local: {}, wrap: 360, pose: 'stacked' },
-        { why: 'a wide window', local: {}, wrap: 2400, pose: 'flat' },
-    ];
-    for (const c of cases) {
-        const app = await standby({ local: c.local }), still = { finished: Promise.resolve() }, moves = [];
-        const part = (name) => ({ style: {}, animate: (frames) => { moves.push(name + ' ' + frames.at(-1).transform); return still; } });
-        app.canAnimate = () => true; app.sizeDispBar = () => {}; app.props.foldTempo = 40;
-        Object.assign(app.els, { dateHalf: part('date'), linkWrap: part('link'), foldStage: part('stage') });
-        if (c.wrap) app.els.dispWrap = { clientWidth: c.wrap };
-        // The place of the clock on FACE: half the size of the entry clock, at 300, 100.
-        app.els.dispBar = { style: {}, dataset: {}, getBoundingClientRect: () => (c.pose === 'stacked' ? { left: 300, top: 100, width: 200, height: 40 } : { left: 300, top: 100, width: 400, height: 20 }) };
-        let turned = 0; app.faces = { entryDate: new Proxy({}, { get: (_, call) => (v) => { if (call === 'turn' && v) turned++; } }) };
-        app.entryGeom = geom;
-        app.setState({ phase: 'entry' });
-        await app.beginFold();
-        const want = c.pose === 'stacked'
-            ? { moves: ['stage translate(-200px,-260px) scale(0.5)'], about: '0px -40px', turned: 0 }
-            : { moves: ['date rotate(-90deg)', 'link rotate(-90deg)', 'stage translate(200px,-300px) scale(0.5)'], about: '-400px 0px', turned: 1 };
-        assert.deepEqual({ moves, about: app.els.foldStage.style.transformOrigin, turned }, want, c.why);
-        assert.deepEqual([app.state.facePose, app.state.phase], [c.pose, 'app'], c.why);
-    }
-});
-
-// The link is a turned part while the clock folds, and for good on the entry clock that was opened flat. Its turn goes
+// The link is a turned part while the clock folds, and for good on the stage's clock while that one is flat. Its turn goes
 // with every frame and with every pose that is held, so the kit can turn its sheen and its screw heads back: the light
-// on them stays above, and nothing on them changes when a fold ends or when the clock on FACE takes the entry clock's place.
+// on them stays above, and nothing on them changes when a fold ends or when the clock on FACE takes the place of the other.
 const turns = (frames) => frames.map((f) => [f.transform, f['--link-turn']]);
 const folding = (log, held) => (name) => ({
     style: { width: '400px', height: '40px', setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } }, dataset: {},
@@ -362,15 +316,60 @@ const folding = (log, held) => (name) => ({
 });
 const of = (log, name) => log.filter((l) => l[0] === name);
 
-test('the entry clock\'s link says how far it is turned', async () => {
-    const app = await standby({ local: { 'pccweb.facePose': 'flat' } }), log = [], part = folding(log, () => null);
+// ---- from the stage to FACE
+/// The app on the stage, with parts that write down how they move. The clock on FACE lies at `box`.
+async function onStage({ local, box }) {
+    const app = await standby({ local }), log = [], part = folding(log, () => null);
     app.canAnimate = () => true; app.sizeDispBar = () => {}; app.props.foldTempo = 40;
-    Object.assign(app.els, { dateHalf: part('date'), linkWrap: part('link'), foldStage: part('stage'), dispBar: part('bar') });
-    app.entryGeom = { originX: 500, seamY: 400, Wk: 400, Hk: 40 };
-    app.setState({ phase: 'entry' });
-    await app.beginFold();
-    assert.deepEqual(of(log, 'link').map((l) => l[1]), [[['rotate(0deg)', '0deg'], ['rotate(-90deg)', '-90deg']]]);
-    assert.deepEqual(of(log, 'date').map((l) => l[1]), [[['rotate(0deg)', undefined], ['rotate(-90deg)', undefined]]], 'a board has no link of its own');
+    for (const name of ['stageClock', 'foldStage', 'timeHalf', 'dateHalf', 'linkWrap', 'linkPlate', 'pinTop', 'pinBot']) app.els[name] = part(name);
+    app.els.dispBar = { style: {}, dataset: {}, getBoundingClientRect: () => ({ left: box.x, top: box.y, width: box.w, height: box.h }) };
+    app.setState({ phase: 'stage' }); app.layStage();
+    return { app, log };
+}
+const stacked = { x: 300, y: 100, w: 200, h: 40 * 200 / 153.6 }, flat = { x: 300, y: 100, w: 400, h: 26 };
+
+test('a page that goes out of sight while the clock leaves the stage is open at once, and stays open', async () => {
+    for (const facePose of ['stacked', 'flat']) for (const when of ['fold', 'flight']) {
+        if (facePose === 'stacked' && when === 'fold') continue;
+        const { app } = await onStage({ local: { 'pccweb.facePose': facePose }, box: facePose === 'flat' ? flat : stacked }), phases = [], set = app.setState;
+        app.setState = function (patch, then) { if (patch.phase) phases.push(patch.phase); return set.call(this, patch, then); };
+        const part = app.els[when === 'fold' ? 'dateHalf' : 'stageClock'], move = part.animate; let began = false;
+        part.animate = (...a) => { began = when === 'fold' || app.els.dispBar.style.visibility === 'hidden'; return began ? { cancel() {} } : move(...a); };
+        const opening = app.openStage();
+        await until(() => began, when);
+        document.visibilityState = 'hidden'; app.onVis(); document.visibilityState = 'visible';
+        assert.equal(app.state.phase, 'app', 'at once');
+        await opening;
+        assert.deepEqual([phases, app.els.dispBar.style.visibility, app.rv().stageUp, app.rig.pose], [['leaving', 'app'], '', false, 'stacked'], facePose + ', ' + when);
+    }
+});
+
+// The clock on FACE is stacked in a narrow window, and where the person left it so. The clock on the stage stands stacked
+// too: it goes to its place as it is. It does not open first, to be shut in one step when it lands.
+test('the clock of the stage lands in the pose of the clock on FACE: stacked as it stands, or opened flat', async () => {
+    const cases = [
+        { why: 'left stacked', local: { 'pccweb.facePose': 'stacked' }, pose: 'stacked' },
+        { why: 'left flat', local: { 'pccweb.facePose': 'flat' }, pose: 'flat' },
+        { why: 'a phone', local: {}, wrap: 360, pose: 'stacked' },
+        { why: 'a wide window', local: {}, wrap: 2400, pose: 'flat' },
+    ];
+    for (const c of cases) {
+        const box = c.pose === 'stacked' ? stacked : flat, { app, log } = await onStage({ local: c.local, box });
+        if (c.wrap) app.els.dispWrap = { clientWidth: c.wrap };
+        let turned = 0; app.faces = { entryDate: new Proxy({}, { get: (_, call) => (v) => { if (call === 'turn' && v) turned++; } }) };
+        const fold = stageFold(window.innerWidth, window.innerHeight, app.MM), from = c.pose === 'stacked' ? app.rig : fold.flat;
+        await app.openStage();
+        assert.deepEqual(log.at(-1).slice(0, 2), ['stageClock', [['none', undefined], [mapBox(from, from, box), undefined]]], c.why);
+        assert.deepEqual([...of(log, 'dateHalf'), ...of(log, 'linkWrap')].map((l) => l[1].at(-1)[0]), c.pose === 'stacked' ? [] : ['rotate(-90deg)', 'rotate(-90deg)'], c.why);
+        assert.deepEqual([turned, app.state.facePose, app.state.phase], [c.pose === 'stacked' ? 0 : 1, c.pose, 'app'], c.why);
+    }
+});
+
+test('the link of the stage\'s clock says how far it is turned', async () => {
+    const { app, log } = await onStage({ local: { 'pccweb.facePose': 'flat' }, box: flat });
+    await app.openStage();
+    assert.deepEqual(of(log, 'linkWrap').map((l) => l[1]), [[['rotate(0deg)', '0deg'], ['rotate(-90deg)', '-90deg']]]);
+    assert.deepEqual(of(log, 'dateHalf').map((l) => l[1]), [[['rotate(0deg)', undefined], ['rotate(-90deg)', undefined]]], 'a board has no link of its own');
 });
 
 test('the link of the clock on FACE says how far it is turned, in each frame of a fold and while it is held folded', async () => {
