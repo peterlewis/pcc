@@ -1201,9 +1201,10 @@ class Component extends DcLite {
     await this.sleep(190 * tempo);
     if (this.state.phase === 'leaving') await this.flyToBay();
   }
-  /// Clock only: the clock goes from its place on FACE to the stage. There it folds, if it stands in another pose.
+  /// Clock only: the clock goes from its place on FACE to the stage. There it folds, if it stands in another pose. While it
+  /// folds on FACE this waits.
   async showStage() {
-    const here = () => this.state.phase === 'app' && this.state.section === 'display' && !this._faceFolding;      // it is in the bay
+    const here = () => this.state.phase === 'app' && this.state.section === 'display';
     if (here()) await this.move(() => (here() ? this.leaveBay() : null));
   }
   async leaveBay() {
@@ -1402,6 +1403,13 @@ class Component extends DcLite {
     }
   }
 
+  /// The fold key beside the pocket, and a click on the folded clock.
+  foldPocket(toClosed) {
+    if (this._hdrFolding || this.hdrEmpty) return;
+    const fold = () => this.foldHdrClock(toClosed);
+    return this.canAnimate() ? this.move(fold) : fold();
+  }
+
   // Pixels for one mm of the clock in a page this wide. Always the whole clock. Flat it is two boards wide. Stacked it
   // is one, and 1.618 times as large as flat. On a phone, where that is still small, it takes the whole width.
   faceScale(width, pose) {
@@ -1544,7 +1552,19 @@ class Component extends DcLite {
     const link = E.dispLink;
     const anims = [];
     const T = 1 / (this.props.stackFoldTempo || 1);   // same convention as the stage's foldTempo: a speed divisor
-    const nap = (ms) => this.sleep(ms * T);
+    // The end of the fold: its own, or endFaceFold() before that. Each wait says if the fold is over.
+    let stop; const over = new Promise((yes) => { stop = () => yes(true); });
+    const nap = (ms) => Promise.race([this.sleep(ms * T), over]);
+    const land = this._endFaceFold = () => {
+      if (this._endFaceFold !== land) return;
+      this._endFaceFold = null; stop();
+      this._faceFolding = false;
+      wrap.style.removeProperty('--link-turn');
+      delete frame.dataset.folding;
+      this.setState({ facePose: pose });
+      this.sizeDispBar();
+      for (const a of anims) { try { a.cancel(); } catch (e) {} }
+    };
     const play = (el, kf, opts) => { const a = el.animate(kf, { ...opts, duration: opts.duration * T, delay: (opts.delay || 0) * T }); anims.push(a); return a; };
     // The stage's linkage, same as the header fold: leaf 90° about the DATE-SIDE pin (inner wrap),
     // outer wrap — carrying the plate — 90° about the TIME-SIDE pin. The plate rides the wrap.
@@ -1566,8 +1586,8 @@ class Component extends DcLite {
           { duration: 560, delay: 140, easing: ease, fill: 'forwards' });
         play(inner, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }],
           { duration: 500, delay: 320, easing: ease, fill: 'forwards' });
-        nap(520).then(() => face() && face().turn(false));
-        await nap(840);
+        nap(520).then((ended) => !ended && face() && face().turn(false));
+        if (await nap(840)) return;
         // Measured glide: take the landed stack to where the stacked statics will paint it —
         // the bar recentres when its width narrows, so the target shifts right by half the delta.
         const S = dh.getBoundingClientRect();
@@ -1598,29 +1618,31 @@ class Component extends DcLite {
         const sc = C.width / L0.width;
         const tx = (C.left - OB.left) - sc * (L0.left - OB.left), ty = (C.top - OB.top) - sc * (L0.top - OB.top);
         bar.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + sc + ')';
-        await this.raf2();
+        if (await Promise.race([this.raf2(), over])) return;
         play(bar, [{ transform: bar.style.transform }, { transform: 'translateY(' + D + 'px)' }],
           { duration: 300, easing: ease, fill: 'forwards' });
-        await nap(310);
+        if (await nap(310)) return;
         holdLinkTurn(wrap, 0); inner.style.transform = '';
         play(inner, [{ transform: 'rotate(90deg)' }, { transform: 'rotate(0deg)' }],
           { duration: 500, easing: ease, fill: 'forwards' });
         play(wrap, [linkTurn(90), linkTurn(0)],
           { duration: 560, delay: 180, easing: ease, fill: 'both' });
-        nap(340).then(() => face() && face().turn(true));
-        await nap(760);
+        nap(340).then((ended) => !ended && face() && face().turn(true));
+        if (await nap(760)) return;
         play(bar, [{ transform: 'translateY(' + D + 'px)' }, { transform: 'translateY(0px)' }],
           { duration: 280, easing: easeMove, fill: 'forwards' });
         await nap(300);
       }
-    } finally {
-      this._faceFolding = false;
-      wrap.style.removeProperty('--link-turn');
-      delete frame.dataset.folding;
-      this.setState({ facePose: pose });
-      this.sizeDispBar();
-      for (const a of anims) { try { a.cancel(); } catch (e) {} }
-    }
+    } finally { land(); }
+  }
+  /// The fold on FACE is over at once, in its final pose.
+  _endFaceFold = null;
+  endFaceFold() { if (this._endFaceFold) this._endFaceFold(); }
+  /// A pose key of FACE. Without motion there is nothing to wait for.
+  setFacePose(pose) {
+    if (this._faceFolding || pose === this.state.facePose) return;
+    const fold = () => this.foldFacePose(pose === 'stacked');
+    return this.canAnimate() ? this.move(fold) : fold();
   }
 
 
@@ -1732,8 +1754,8 @@ class Component extends DcLite {
     this.hdrUnhide();
     // The clock folded itself for want of width: it unfolds when it fits open again.
     if (this.state.hdrPoseAuto && this.state.hdrPose === 'closed' && !this._hdrFolding && this.hdrDockAvail() >= this.hdrNeeds('open') + 24) {
-      if (this.hdrEmpty) { this.setState({ hdrPose: 'open', hdrPoseAuto: false }); this.sizeHdrBar(); }       // the outline does not fold
-      else this.foldHdrClock(false);
+      if (this.hdrEmpty || this.state.phase !== 'app') { this.setState({ hdrPose: 'open', hdrPoseAuto: false }); this.sizeHdrBar(); }       // the outline does not fold, and behind the stage nobody sees it
+      else this.foldPocket(false);
     }
     this.drawCharts();
   }
@@ -2417,6 +2439,7 @@ class Component extends DcLite {
     if (prev === sec || this.state.phase !== 'app' || !this.state.docked) return;
     const entering = sec === 'display' && prev !== 'display';
     const leaving = prev === 'display' && sec !== 'display';
+    if (leaving) this.endFaceFold();        // its place leaves the page
     if ((!entering && !leaving) || !this.canAnimate()) return;
     if (this.state.hdrPose !== 'open' || this.state.hdrAutoHide || this._hdrFolding) return;
     const fly = (el, src, z) => {
@@ -2923,8 +2946,8 @@ class Component extends DcLite {
       hdrDockTitle: st.hdrPose === 'closed' ? 'Closed clock — click to unfold' : '',
       // (dock layout style is STATIC markup: a bound style attr would rewrite on every render and
       // clobber sizeHdrBar's inline width/transform writes — cursor is set by sizeHdrBar instead)
-      onHdrFold: () => this.foldHdrClock(st.hdrPose !== 'closed'),
-      onHdrDockClick: () => { if (this.state.hdrPose === 'closed') this.foldHdrClock(false); },
+      onHdrFold: () => this.foldPocket(st.hdrPose !== 'closed'),
+      onHdrDockClick: () => { if (this.state.hdrPose === 'closed') this.foldPocket(false); },
       stageRests: st.barRest, stageLift: st.lifted, barFit: st.barFit,
       drops: DROPS.map((k) => ({ k, name: k[0].toUpperCase() + k.slice(1), on: k === st.stageDrop, pick: (e) => { this.setStageDrop(k); if (k === 'own') this.openOwn(e); } })),
       onStageOwn: (e) => this.setStageOwn(e.target.value), onStageOwnEnd: () => this.endOwn(),
@@ -3105,7 +3128,7 @@ class Component extends DcLite {
       btnNote: rv ? 'The buttons are off in REVIEW.' : off ? 'Hold 1 + 2 for the menu, and to choose in it. Tap 1 or 2 to move.'
         : (one ? 'Only one mode is on: DEVICE has more, under DISPLAY MODES. ' : `Tap 1 or 2 for another mode${real ? ', on the clock too' : ''}. `)
           + (real ? 'The menu (hold 1 + 2) changes nothing on the clock.' : 'Hold 1 + 2 for the menu, and to choose in it.'),
-      poses: pick([['flat', 'Flat'], ['stacked', 'Stacked']], st.facePose === 'stacked' ? 'stacked' : 'flat', (k) => this.foldFacePose(k === 'stacked')),
+      poses: pick([['flat', 'Flat'], ['stacked', 'Stacked']], st.facePose === 'stacked' ? 'stacked' : 'flat', (k) => this.setFacePose(k)),
       onClockOnly: () => this.showStage(),
       stagePoses: pick([['stacked', 'Stacked'], ['flat', 'Flat']], st.stagePose, (k) => this.setStagePose(k)),
       fronts: pick([['acrylic', 'Acrylic'], ['bare', 'Bare']], st.faceFront, (k) => this.setFaceFront(k)),

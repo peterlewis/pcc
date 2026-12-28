@@ -58,10 +58,11 @@ const BAY = { stacked: { x: 300, y: 100, w: 200, h: 400 * board.H / board.W }, f
 const FLIES = ['stageClock', 'dateHalf', 'linkWrap'], SEEN = ['stageRoom', 'stageBar', 'stageBadge'], ms = (n) => n / 40;
 /// The app with the parts of the stage in its page. `log` has each animation, and what was so when it began. `held`: the
 /// parts whose animations go on until the test ends them, or only the second one of a part ('stageClock 2'). A clock on FACE has this pose.
+/// Its box is that of its pose, and it has the parts of its own fold.
 async function page({ entry = 'stage', bay = 'flat', pose = 'stacked', held = [] } = {}) {
-    const app = await startApp({ pccd: false, entry, local: { 'pccweb.facePose': bay, 'pccweb.stagePose': pose } }), log = [], phases = [app.state.phase], turns = [], focus = [], set = app.setState, box = BAY[bay];
+    const app = await startApp({ pccd: false, entry, local: { 'pccweb.facePose': bay, 'pccweb.stagePose': pose } }), log = [], phases = [app.state.phase], turns = [], focus = [], set = app.setState, box = BAY[bay], bayBox = () => { const b = BAY[app.state.facePose]; return { left: b.x, top: b.y, width: b.w, height: b.h }; };
     const part = (name) => ({
-        style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } }, dataset: {}, offsetHeight: 55, matches: () => false, contains: () => false, querySelectorAll: () => [],
+        style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } }, dataset: {}, offsetHeight: 55, matches: () => false, contains: () => false, querySelectorAll: () => [], getBoundingClientRect: bayBox,
         focus() { focus.push(name); document.activeElement = this; },
         animate(frames, opts) {
             const n = log.filter((a) => a.name === name).length + 1, { done, end } = later(), a = { name, frames, opts, finished: held.includes(name) || held.includes(name + ' ' + n) ? done : Promise.resolve(), finish() { a.ended = true; end(); }, cancel() { a.gone = true; end(); },
@@ -70,9 +71,10 @@ async function page({ entry = 'stage', bay = 'flat', pose = 'stacked', held = []
         },
     });
     for (const name of ['stage', 'stageWall', 'stageFloor', 'stageSpill', 'stageShade', 'foldStage', 'timeHalf', 'linkPlate', 'pinTop', 'pinBot', 'clockOnly', ...FLIES, ...SEEN]) app.els[name] = part(name);
-    app.els.dispBar = { style: {}, dataset: {}, getBoundingClientRect: () => ({ left: box.x, top: box.y, width: box.w, height: box.h }) };
+    for (const name of ['dispBar', 'dispFoldWrap', 'dispFoldInner', 'dispDateHalf', 'dispTimeHalf']) app.els[name] = part(name);
+    Object.assign(app.els.dispDateHalf.style, { width: '200px', height: '26px' }); app.els.dispBar.parentElement = { dataset: {}, clientWidth: 1000 };
     app.faces = { entryDate: { turn: (open) => turns.push(open), setInverted() {}, resize() {}, render() {}, setStandby() {}, setColonMode() {}, setBrightness() {}, applyDeviceFrame() {} } };
-    app.canAnimate = () => document.visibilityState !== 'hidden'; app.sizeDispBar = () => {}; app.props.foldTempo = 40;
+    app.canAnimate = () => document.visibilityState !== 'hidden'; app.sizeDispBar = () => {}; app.props.foldTempo = app.props.stackFoldTempo = 40;
     app.layStage(); turns.length = 0;
     app.setState = function (patch, then) { if (patch.phase) phases.push(patch.phase); return set.call(this, patch, then); };
     const clock = () => log.filter((a) => FLIES.includes(a.name));
@@ -289,7 +291,7 @@ test('the floor of the bay has no light and no shade while the clock is away', a
     assert.match(readFileSync(new URL('../css/pcc-components.css', import.meta.url), 'utf8'), /\.face__stage\[data-away\] :is\(\.stage__spill, \.stage__shade\) \{ opacity:0; \}/);
 });
 
-test('Clock only is offered in FACE only, and does nothing while the clock is not in the bay', async () => {
+test('Clock only is offered in FACE only, does nothing in another room, and waits while the clock folds in the bay', async () => {
     const app = await page({ entry: 'skip' }), offered = (section) => all(shownPage(app, section), 'button').some((b) => name(b) === 'Clock only');
     for (const section of ['timing', 'sky', 'device']) {
         assert.equal(offered(section), false, section);
@@ -297,7 +299,12 @@ test('Clock only is offered in FACE only, and does nothing while the clock is no
     }
     assert.equal(offered('display'), true);
     assert.deepEqual(all(one(shownPage(app, 'display'), '.face__tools'), 'button').map(name), ['Flat', 'Stacked', 'Acrylic', 'Bare', 'Clock only']);
-    app._faceFolding = true; await app.showStage(); assert.equal(app.state.phase, 'app', 'it folds in the bay'); app._faceFolding = false;
+    // It folds in the bay: Clock only waits for the fold, and then plays from the new pose.
+    const folds = await page({ entry: 'skip', bay: 'flat' }); pressFace(folds, 'Stacked'); assert.equal(folds._faceFolding, true);
+    press(folds, 'display', 'Clock only'); assert.deepEqual([folds.state.phase, folds.clock().length], ['app', 0], 'the fold goes on');
+    await until(() => !folds._moving, 'the stage');
+    assert.deepEqual([folds._faceFolding, folds.state.facePose, folds.clock().length], [false, 'stacked', 1]);
+    isFlight(folds.clock()[0], from(BAY.stacked, rest('stacked')), 680, 'from the stacked clock'); atRest(folds, 'stacked');
     const open = await page(); await open.showStage();
     assert.deepEqual([open.phases, open.log], [['stage'], []], 'it is on the stage');
 });
@@ -327,4 +334,37 @@ test('the date row of the clock that leaves the bay is the right way up at once'
     await app.showStage();
     const at = calls.findIndex(([what, open]) => what === 'stands' && open), turned = calls.findIndex(([what, open]) => what === 'turn' && open);
     assert.ok(at >= 0 && at < turned, JSON.stringify(calls));
+});
+
+// ---- the keys of FACE and of the pocket
+const pressFace = (app, label) => all(one(show(app), '.face__tools'), 'button').find((b) => name(b) === label).fire('click');
+
+test('a pose key of FACE goes through the one door, and a second press during the fold does nothing', async () => {
+    const app = await page({ entry: 'skip', bay: 'flat' }), bay = () => app.log.filter((a) => a.name === 'dispFoldWrap').length;
+    pressFace(app, 'Stacked'); assert.deepEqual([app._moving, app._faceFolding], [true, true]);
+    for (const label of ['Flat', 'Stacked']) pressFace(app, label);
+    assert.equal(app._next, null); await until(() => !app._moving, 'the fold');
+    assert.deepEqual([bay(), app.state.facePose, app.els.dispBar.parentElement.dataset], [1, 'stacked', {}]);
+    pressFace(app, 'Stacked'); assert.equal(app._moving, false, 'it stands so');
+});
+
+test('endFaceFold() ends the fold on FACE at once, in its final pose, and nothing of it comes after', async () => {
+    for (const [was, pose] of [['flat', 'stacked'], ['stacked', 'flat']]) {
+        const app = await page({ entry: 'skip', bay: was }), hinge = []; app.props.stackFoldTempo = 8; let laid = 0;
+        app.faces.dispDate = { turn: (open) => hinge.push(open), setInverted() {} };
+        app.endFaceFold(); assert.equal(app.state.facePose, was, 'no fold runs');
+        const fold = app.setFacePose(pose); await new Promise((done) => setTimeout(done, 20));
+        app.sizeDispBar = () => { laid++; };
+        app.endFaceFold(); const n = app.log.length;
+        const there = () => assert.deepEqual([app._faceFolding, app.state.facePose, laid, app.els.dispBar.parentElement.dataset, app.log.length, app.log.every((a) => a.gone)], [false, pose, 1, {}, n, true], pose);
+        there(); await fold; assert.equal(app._moving, false);
+        await new Promise((done) => setTimeout(done, 200)); there(); assert.deepEqual(hinge, [], 'the switch does not turn after it');
+    }
+});
+
+test('a room change ends the fold on FACE at once, in its final pose', async () => {
+    const app = await page({ entry: 'skip', bay: 'flat' }); app.props.stackFoldTempo = 8;
+    app.setFacePose('stacked'); assert.equal(app._faceFolding, true);
+    app.go('timing'); assert.deepEqual([app._faceFolding, app.state.facePose, app.state.section], [false, 'stacked', 'timing']);
+    await until(() => !app._moving, 'the end');
 });
