@@ -1236,7 +1236,7 @@ class Component extends DcLite {
     return facePose;
   }
   /// Clock only: the clock goes from its place on FACE to the stage. There it folds, if it stands in another pose. While it
-  /// folds on FACE this waits.
+  /// folds on FACE this waits. A clock that the room cuts does not fly: it is on the stage at once.
   async showStage() {
     const here = () => this.state.phase === 'app' && this.state.section === 'display';
     if (here()) await this.move(async () => {
@@ -1245,15 +1245,16 @@ class Component extends DcLite {
     });
   }
   async leaveBay() {
-    const E = this.els, bar = E.dispBar, r = bar && bar.getBoundingClientRect(), was = this.state.facePose === 'stacked' ? 'stacked' : 'flat', pose = this.state.stagePose;
-    if (!this.canAnimate() || !r || !r.width || !E.stageClock) { this.toStage(); return; }
+    const E = this.els, bay = this.bayClock(), pose = this.state.stagePose;
+    if (!this.canAnimate() || !bay || !this.inRoom(bay) || !E.stageClock) { this.toStage(); return; }
+    const was = bay.pose;
     // All of this is in one frame: the stage's clock lies where the other one was.
-    bar.style.visibility = 'hidden';
+    E.dispBar.style.visibility = 'hidden';
     this.raiseStage('arriving');
     if (was !== pose) { const at = this.foldAt; this.standRig(was); this.layRig({ pose: was, k: at.k, x: at[was].x, y: at[was].y }); }
     const dur = 680 / (this.props.foldTempo || 1);
     for (const el of [E.stageRoom, E.stageBar, E.stageBadge]) if (el) this.play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: dur, easing: 'ease-out' });
-    await this.flight(E.stageClock, mapBox(this.rig, this.rig, { x: r.left, y: r.top, w: r.width, h: r.height }), 'none', dur, FOLD_EASE);
+    await this.flight(E.stageClock, mapBox(this.rig, this.rig, bay), 'none', dur, FOLD_EASE);
     if (was !== pose) {
       if (this.state.lifted) await this.foldOnStage(pose);
       if (this.state.lifted) await this.glide(stageRest(window.innerWidth, window.innerHeight, this.MM, pose).clock, 377);

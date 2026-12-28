@@ -181,6 +181,17 @@ test('Clock only, same pose: one flight', async (t) => {
     }
 });
 
+test('Clock only while the room cuts the clock: no flight, and the clock is at rest on the stage at once', async () => {
+    const cut = { top: { y: 54 }, bottom: { y: 790 }, left: { x: 90 }, right: { x: 1000 }, 'nothing, at the upper edge': { y: 55 }, 'nothing, at the lower edge': { y: 800 - BAY.flat.h } };
+    for (const pose of ['flat', 'stacked']) for (const [what, at] of Object.entries(cut)) {
+        const app = await page({ entry: 'skip', bay: 'flat', pose }), b = { ...BAY.flat, ...at }, says = `${what}, to ${pose}`, whole = what.startsWith('nothing');
+        app.els.dispBar.getBoundingClientRect = () => ({ left: b.x, top: b.y, width: b.w, height: b.h });
+        press(app, 'display', 'Clock only'); await until(() => !app._moving, says);
+        if (whole) isFlight(app.clock()[0], from(b, pose === 'flat' ? rest('flat') : fold.flat), 680, says); else assert.deepEqual(app.log, [], says);
+        assert.deepEqual([app.phases, app.focused, app.state.facePose], [whole ? ['app', 'arriving', 'stage'] : ['app', 'stage'], ['stage'], 'flat'], says); atRest(app, pose, says);
+    }
+});
+
 test('Clock only, poses differ: a flight, the fold on the stage, larger', async () => {
     for (const [bay, pose] of [['flat', 'stacked'], ['stacked', 'flat']]) {
         const app = await page({ entry: 'skip', bay, pose });
