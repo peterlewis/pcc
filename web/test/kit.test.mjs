@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { classes, faults, used } from '../kit-check.mjs';
 import { RANGE } from '../js/prefilter.mjs';
+import { clockZone } from '../js/zones.js';
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
 const bare = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -93,6 +94,19 @@ test('the measures of the header add up to the clock in its pocket', () => {
     assert.match(says('.tray:not([data-empty])::after'), /opacity:1;.*transition:opacity var\(--t-3\) var\(--ease\) var\(--t-2\)/);
 });
 
+/// The parts of each list [a, b, c] that is written out in this source.
+function lists(src) {
+    const done = [], open = []; let before = '';
+    for (const [token] of src.replace(/\/\/.*/g, '').matchAll(/'[^']*'|`[^`]*`|\s+|[\s\S]/g)) {
+        if (']})'.includes(token)) { const l = open.pop(); if (l?.literal) done.push(l.parts.map((p) => p.trim())); }
+        if (token === ',' && open.at(-1)?.parts) open.at(-1).parts.push('');
+        for (const l of token === ',' ? open.slice(0, -1) : open) if (l.parts) l.parts[l.parts.length - 1] += token;
+        if ('[{('.includes(token)) open.push(token === '[' ? { parts: [''], literal: !/[\w\])]\s*$/.test(before) || /\breturn\s*$/.test(before) } : {});
+        before = (before + token).slice(-40);
+    }
+    return done;
+}
+
 // B612 Mono advances 0.65 em for each glyph, in both weights (measured in a browser). fit() leaves 8 characters at the
 // full size and 11 at the size of a word. The large readouts begin at the first golden width of a room where both fit.
 test('a readout is not cut', () => {
@@ -144,27 +158,86 @@ test('a readout is not cut', () => {
         return bad.length ? [`"${text}" is cut in ${n} columns, in rooms of ${bad[0]} to ${bad.at(-1)} px`] : [];
     }));
 
-    // ASSUMPTION: below the step, a value with a unit is no longer than these. Nothing in the code limits it. A longer one
-    // of up to 8 characters is cut at the narrowest widths of six columns, and the page then shows an ellipsis. A new row
-    // with a unit needs a place here. (FACE's values with a unit have 3 characters at most.)
-    const LONGEST = { Recorded: '99999', 'Phase jitter': '99999.9', 'Peak to peak': '99999.9', 'Osc drift': '-9999.9', Holdover: '9999.9', 'Die temp': '-40', Stream: '99999', Config: '99999', 'Pulse phase': '-999.99' };
-    const withUnit = rows.filter(([, u]) => u);
-    assert.deepEqual([...new Set(withUnit.map(([k]) => k))].filter((k) => !LONGEST[k]), [], 'a row with a unit that this test does not know');
-    const some = [value('8'.repeat(full)), value('A'.repeat(word)), ...withUnit.map(([k, u]) => value(LONGEST[k], u))];
-    assert.deepEqual(cut([...some, line('SENSOR IN THE CHIP')], false), [], 'on top of a room');
+    // ASSUMPTION: below the step, a value with a unit is no longer than these. Nothing in the code limits most of them. A
+    // longer one of up to 8 characters is cut at the narrowest widths of six columns, and the page then shows an ellipsis.
+    // Each row with a unit is here, with the reason for its length. A new one needs a place here.
+    const LONGEST = {
+        Recorded: ['99999', 'passes: whole ones'],
+        'Phase jitter': ['99999.9', 'tiny(): one decimal, up to a tenth of a second in µs'], 'Peak to peak': ['99999.9', 'the same'],
+        'Osc drift': ['-9999.9', 'ppm with a sign and one decimal'],
+        Holdover: ['9999.9', 'lasted(): one decimal under 600 s and from 10 h, so 416 days'],
+        'Die temp': ['-40', 'whole degrees, down to the end of the scale of the chip'],
+        Stream: ['99999', 'lines in a second: whole ones'], Config: ['99999', 'keys in config.txt: whole ones'],
+        'Pulse phase': ['-999.99', 'µs with a sign and two decimals, up to a millisecond'],
+    };
+    const longest = (table, list) => { assert.deepEqual([...new Set(list.map(([k]) => k))].filter((k) => !table[k]), [], 'a row with a unit that this test does not know'); return list.map(([k, u]) => value(table[k][0], u)); };
+    const withUnit = rows.filter(([, u]) => u), block = (from, to) => { const at = code.indexOf(from), end = code.indexOf(to, at); assert.ok(at > 0 && end > at, from); return code.slice(at, end); };
+    const face = block('\n  faceRack() {', '\n    return [['), faceUnits = { "'%'": value('100', '%'), unit: value('0.1', 'ms') };         // Brightness, and Significant to: 1 ms, 10 ms, 0.1 s or 1 s
+    assert.deepEqual([...new Set(lists(face).filter((l) => l.length === 4 && l[1] !== "''" && !l.every((x) => /^'\w+'$/.test(x))).map((l) => l[1]))].sort(), Object.keys(faceUnits).sort(), 'the units on FACE');
+    const some = [value('8'.repeat(full)), value('A'.repeat(word)), ...longest(LONGEST, withUnit), ...Object.values(faceUnits)];
+    assert.deepEqual(cut(some, false), [], 'on top of a room');
+
+    // The lines under the values on top of SKY, TIMING, DEVICE and FACE, from the source. What the code puts together is
+    // here at its longest. A new line of that kind needs a place here.
+    const strings = (src) => [...src.matchAll(/'([^']*)'/g)].map((m) => m[1]), onLine = (from) => strings(block(from, '\n'));
+    const CITY = 14, cities = Intl.supportedValuesOf('timeZone').map((z) => clockZone(z).split('/').pop().length);
+    assert.ok(Math.max(...cities) <= CITY, 'the longest name of a city');
+    const assumed = 'C'.repeat(CITY) + ' · ASSUMED', summer = 'C'.repeat(CITY) + ' · DST';
+    const GROWS = {
+        "inViewBySystem(S.sats, ' ')": ['G14 R10 E12 C20 J5'], "'HIGHEST ' + num(S.peakEl, 0, '°')": ['HIGHEST 90°'], "v.sObs + ' READINGS'": ['9999.9k READINGS'],
+        "'FROM ' + (this._review.source === 'pccd' ? 'pccd' : 'THIS BROWSER')": ['FROM THIS BROWSER'], 'v.tHoldSub': onLine('tHoldSub: '), "'DROPPED ' + v.tDrop": ['DROPPED 999999'],
+        "'pccd ' + String((bi && bi.version) || '').split('+')[0]": ['pccd 10.10.10'], 'age.rkAge': [], "'pccd · ' + (days.stream || days).retain + ' DAYS'": ['pccd · 9999 DAYS'],
+        "(num(S && S.fix.sats) + ' OF ' + num(S && S.viewed)).replace(/^— OF —$/, 'SATS NOT GIVEN') + (S && S.viewed != null ? ' SATS' : '')": ['SATS NOT GIVEN', '99 OF 99 SATS'],
+        'p.name': [...onLine('placeName() {'), ...strings(block('  placeShown() {', '\n  }'))],
+        "'±' + (pr.uUs < 1 ? '<1' : pr.uUs) + ' µs'": ['±9999999 µs'], "'NO PULSE · ' + lasted(age).join(' ')": ['NO PULSE · 599.9 s', 'NO PULSE · 999.9 h'],
+        "'AUTO · LIGHT ' + b.adc": ['AUTO · LIGHT 4095'], "'AUTO · LIGHT ' + at.adc": ['AUTO · LIGHT 4095'],
+        "city + ' · ASSUMED'": [assumed], "city + (z.summer ? ' · DST' : '')": [summer],
+    };
+    const top = block('\n  rackOf(room, v) {', '\n    const cells ='), grid = block('\n  gridCell() {', '\n  }'), met = new Set();
+    const cellRows = [...lists(top), ...lists(grid)].filter((l) => l.length >= 5 && /^'/.test(l[0])), under = [...cellRows.map((l) => l[3]), ...lists(face).filter((l) => l.length === 4).map((l) => l[2]).filter((x) => x !== 'why')];
+    assert.equal(cellRows.length, 18, 'the rows of SKY, TIMING and DEVICE, with Grid');
+    const written = under.flatMap((src) => {
+        const found = Object.keys(GROWS).filter((part) => src.includes(part)); let rest = src;
+        for (const part of found) { met.add(part); rest = rest.replace(part, ''); }
+        assert.doesNotMatch(rest.replace(/'[^']*'/g, ''), /\+|\bv\.|\$\{|\b(num|String|lasted)\(/, 'a line that this test does not know: ' + src);
+        return [...found.flatMap((part) => GROWS[part]), ...strings(rest)];
+    });
+    assert.deepEqual(Object.keys(GROWS).filter((part) => !met.has(part)), [], 'not in the source any more');
+    const reasons = [...(top + face).matchAll(/\b(?:why|none)\(([^()]*)\)/g)].flatMap((m) => strings(m[1])), old = [...strings(block('\n  rackFresh() {', '\n  }')), '59 MIN AGO'];
+    const subs = [...new Set([...written, ...reasons, ...old])];
+    for (const known of ['SENSOR IN THE CHIP', 'GPS DISCIPLINED', 'LOCATION DENIED', 'SETTINGS NOT READ', 'NO DATA RECEIVED', 'REMEMBERED DRIVE', 'NOTHING SEEN YET']) assert.ok(subs.includes(known), known);
+    // The two exceptions, both under Zone on FACE: a city with a long name.
+    const LONG = { [assumed]: 24, [summer]: 20 };
+    assert.equal(Math.floor(has(988, false) / (ADVANCE * px('fs-1'))), 18, 'what a cell holds at 988 px');
+    assert.deepEqual(Object.fromEntries(subs.filter((text) => [...text].length > 18).map((text) => [text, [...text].length])), LONG);
+    assert.deepEqual(cut(subs.filter((text) => !LONG[text]).map(line), false), []);
 
     // The two racks in a module, with every text that they have in the source, at the ends of the sliders of SIGNAL PATH.
-    const block = (from, to) => code.slice(code.indexOf(from), code.indexOf(to, code.indexOf(from)));
     const rewind = block('rvRack: this.rackCells([', ']),'), path = block('spRack: st ? [', '] : []');
     const names = (src) => [...src.matchAll(/(?:k: |^ +\[)'([^']*)'/gm)].map((m) => name(m[1]));
     const largest = { 'sp.floorUs': RANGE.floorUs[1], 'sp.group': RANGE.group[1], 'Math.sqrt(sp.group).toFixed(2)': Math.sqrt(RANGE.group[1]).toFixed(2) };
     const texts = (src) => [...src.matchAll(/'([^']*)'|`([^`]*)`/g)].map((m) => line(m[1] ?? m[2].replace(/\$\{([^}]*)\}/g, (_, x) => largest[x] ?? assert.fail(x))));
     assert.deepEqual([names(rewind).length, names(path).length], [6, 6]);
-    const held = [value('8'.repeat(full)), value('51.47790° N'), value('-999.99', 'µs'), value('99999.9', 'µs'), value('1', 'per ' + RANGE.group[1] + ' pulses'), ...[rewind, path].flatMap((src) => [...names(src), ...texts(src)])];
+    // SIGNAL PATH writes its rows in another way, so they have a list of their own.
+    const PATH = {
+        'Raw, RMS': ['99999.9', 'one decimal, up to a tenth of a second in µs'], 'Filtered, RMS': ['99999.9', 'the same'],
+        Rate: ['1', 'always one mean, for so many pulses'], Gate: ['±99999', 'whole µs with their sign, up to a tenth of a second'],
+    };
+    const pathUnits = [...path.matchAll(/\{ k: '([^']*)', v: .+?, u: (?:'([^']*)'|'per ' \+ sp\.group \+ ' pulses'), s: /g)].map((m) => [m[1], m[2] ?? `per ${RANGE.group[1]} pulses`]);
+    assert.equal(pathUnits.length, 6);
+    // The latitude in REWIND has no unit, but it is as long as a word can be: two digits, five decimals and its letter.
+    const held = [value('8'.repeat(full)), value('51.47790° N'), ...longest(LONGEST, withUnit.filter(([k]) => rewind.includes(`['${k}'`))), ...longest(PATH, pathUnits.filter(([, u]) => u)), ...[rewind, path].flatMap((src) => [...names(src), ...texts(src)])];
     assert.ok(held.some((t) => t.text === 'SENSOR IN THE CHIP'));
     // The one exception: the line under Gate in SIGNAL PATH, with the floor at its largest.
     const known = ['"AT THE FLOOR OF 20 µs" is cut in 2 columns, in rooms of 360 to 389 px', '"AT THE FLOOR OF 20 µs" is cut in 6 columns, in rooms of 988 to 1073 px'];
     assert.deepEqual(cut(held, true), known, 'in a module only this is cut: ' + known.join('; '));
+});
+
+// The code lays the bay for a narrow room, and the kit lays its tools for one. Both change at the same width.
+test('the bay is narrow at the same width in the code and in the kit', () => {
+    const [, code] = read('js/app-controller.js').match(/get bayNarrow\(\) \{[^\n]*clientWidth <= (\d+);/) || assert.fail('bayNarrow has no width');
+    const [, css] = kit.match(/@container room \(max-width: (\d+)px\) \{ \.face__stage \{/) || assert.fail('the kit has no narrow bay');
+    assert.equal(code, css);
 });
 
 test('what a column holds cannot make it wider than its place', () => {
