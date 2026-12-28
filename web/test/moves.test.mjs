@@ -35,7 +35,8 @@ test('move() keeps one move at a time', async () => {
     assert.deepEqual([el.runs[2].gone, el.runs[2].ended], [true, undefined]);
 });
 
-/// What the page writes to its console as an error, until the test ends.
+/// This test expects errors: what the page writes to its console as one, until the test ends. Without this a move that fails
+/// makes the test fail (app.mjs).
 function errors(t) { const lost = [], real = console.error; console.error = (...a) => lost.push(a); t.after(() => { console.error = real; }); return lost; }
 
 test('a move that fails, and a flight that cannot be ended, do not close the door', async (t) => {
@@ -254,9 +255,19 @@ test('a move that fails leaves the clock in its place, and the next one plays', 
         await act(app);
         assert.equal(thrown(), 1, what); assert.deepEqual([lost.length, lost[0].at(-1).message], [1, 'animate'], what);
         if (phase === 'stage') atRest(app, what === 'a pose key' ? 'flat' : 'stacked', what);
+        assert.ok(app.log.every((a) => a.gone), what + ': no move holds its end');
         assert.deepEqual([app.state.phase, app.state.lifted, app.els.dispBar.style.visibility || '', inert(app), app._moving], [phase, false, '', phase === 'app' ? [false, true] : [true, false], false], what);
         await next(app); assert.ok(app.clock().length > 0, what + ': the next one plays'); assert.equal(lost.length, 1, what);
     }
+});
+
+test('the landing after a move that failed throws too: both errors are said, and the door opens', async (t) => {
+    const lost = errors(t), app = await page({ bay: 'stacked' }), no = (what) => () => { throw new Error(what); }, { jumpToApp } = app;
+    app.els.stageClock.animate = no('animate'); app.jumpToApp = no('land');
+    let next = 0; await app.openStage(); await app.move(async () => { next++; });
+    assert.deepEqual(lost.map((a) => [a[0], a.at(-1).message]), [['[pcc] a move of the clock failed:', 'animate'], ['[pcc] the clock is not in its place:', 'land']]);
+    assert.deepEqual([next, app._moving, app._next], [1, false, null]);
+    app.jumpToApp = jumpToApp;
 });
 
 test('without motion each of these is its final state at once', async () => {

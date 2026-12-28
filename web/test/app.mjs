@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { after, afterEach } from 'node:test';
 import { fakeBridge, frame, gpsOrbits, tick } from './fakes.mjs';
 import { DEFAULT_CONFIG } from '../js/default-config.js';
 
@@ -14,6 +15,14 @@ const store = (init = {}) => {
 };
 const set = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 let n = 0;
+
+// move() catches what fails in a move of the clock, and logs it. No test that starts an app passes over that: the test in
+// which it happened fails. One that expects the error takes console.error for itself (errors() in moves.test.mjs).
+const MOVE_FAILED = /^\[pcc\] (a move of the clock failed|the clock is not in its place)/, failed = [], say = console.error;
+console.error = (...a) => { if (MOVE_FAILED.test(a[0])) failed.push(a.map((v) => v?.stack || String(v)).join(' ')); say.apply(console, a); };
+const noFailedMove = () => { const all = failed.splice(0); assert.equal(all.length, 0, all.join('\n')); };
+afterEach(noFailedMove);
+after(noFailedMove);                                 // what came when the last test was over
 
 const bytes = (v) => (typeof v === 'string' ? new TextEncoder().encode(v) : new Uint8Array(v));
 
