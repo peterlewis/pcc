@@ -402,6 +402,11 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .stage__clock:not([data-pose]) { visibility:hidden; }
 .stage__clock[data-pose] { -webkit-box-reflect:below 0 linear-gradient(transparent 52.8%, var(--gloss)); }
 .stage__rig { position:absolute; }
+.stage__room :is(.stage__spill, .stage__shade) { transition:opacity var(--t-3); }
+/* The clock folds or flies: nothing under it, and it passes over the bar. */
+.stage[data-lift] .stage__clock { z-index:4; -webkit-box-reflect:none; }
+.stage[data-lift] :is(.stage__spill, .stage__shade) { opacity:0; }
+.stage[data-lift] .stage__bar { pointer-events:none; }
 /* What is written on the stage is on a plate, in the tone of the backdrop. */
 .stage__bar, .stage__badge { position:absolute; left:50%; z-index:3; padding:var(--sp-3) var(--sp-4); transform:translateX(-50%); background:linear-gradient(var(--panel-hi), var(--panel)); border:1px solid var(--line2); border-radius:var(--r-2); box-shadow:inset 0 1px 0 var(--edge-hi), 0 var(--sp-3) var(--sp-6) var(--shade); color:var(--txt); }
 .stage__badge { top:var(--sp-4); padding:var(--sp-2) var(--sp-3); }

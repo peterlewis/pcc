@@ -223,6 +223,12 @@ test('the bar of the stage rests, and takes less room', () => {
     assert.match(kit, /\.stage__bar\[data-fit="3"\] \.stage__line \{ display:none; \}/);
 });
 
+test('the clock that leaves the stage has no mirror image, no red light and no shade, and passes over the bar', () => {
+    assert.match(says('.stage[data-lift] .stage__clock'), /z-index:4; -webkit-box-reflect:none/);
+    assert.match(kit, /\.stage\[data-lift\] :is\(\.stage__spill, \.stage__shade\) \{ opacity:0; \}/);
+    assert.match(says('.stage[data-lift] .stage__bar'), /pointer-events:none/);
+});
+
 test('in a narrow room the tools are a row under the bay', () => {
     const narrow = kit.match(/@container room \(max-width: 610px\) \{([^\n]*\.face__tools[^\n]*)\}/)[1];
     assert.match(narrow, /\.face__stage \{ display:flow-root; height:auto; \}/);

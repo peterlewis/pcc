@@ -29,7 +29,7 @@
 
   <!-- The stage: the clock alone, above the whole page. The page opens here. The code lays the wall, the floor and the
        clock (layStage), gives them the colours of the backdrop (dressStage), and takes the clock to FACE (openStage). -->
-  <section class="stage" ref="{{refStage}}" tabindex="-1" aria-label="The clock alone" inert="{{stageIdle}}" data-state="{{stageState}}" data-rest="{{stageRests}}">
+  <section class="stage" ref="{{refStage}}" tabindex="-1" aria-label="The clock alone" inert="{{stageIdle}}" data-state="{{stageState}}" data-lift="{{stageLift}}" data-rest="{{stageRests}}">
     <div class="stage__room" ref="{{refStageRoom}}" aria-hidden="true"><div class="stage__wall" ref="{{refStageWall}}"></div><div class="stage__floor" ref="{{refStageFloor}}"></div><div class="stage__grain"></div><div class="stage__spill" ref="{{refStageSpill}}"></div><div class="stage__shade" ref="{{refStageShade}}"></div></div>
     <div class="stage__clock" ref="{{refStageClock}}" role="img" aria-label="{{faceSays}}">
       <div class="stage__rig" ref="{{refFoldStage}}">
@@ -40,7 +40,7 @@
         </div>
       </div>
     </div>
-    <sc-if value="{{stageBadge}}" hint-placeholder-val="{{false}}"><div class="stage__badge" data-theme="{{stageTone}}"><span class="badge">{{stageBadge}}</span></div></sc-if>
+    <sc-if value="{{stageBadge}}" hint-placeholder-val="{{false}}"><div class="stage__badge" ref="{{refStageBadge}}" data-theme="{{stageTone}}"><span class="badge">{{stageBadge}}</span></div></sc-if>
     <div class="stage__bar" ref="{{refStageBar}}" data-theme="{{stageTone}}" data-fit="{{barFit}}" onClick="{{onStageBar}}">
       <div class="seg" role="group" aria-label="Backdrop"><sc-for list="{{drops}}" as="d" hint-placeholder-count="7"><button class="seg__btn" aria-label="{{d.name}}" aria-pressed="{{d.on}}" onClick="{{d.pick}}"><span class="chip"></span><span class="seg__name">{{d.name}}</span></button></sc-for></div>
       <input class="stage__own" type="color" tabindex="-1" aria-label="Your own colour" ref="{{refStageOwn}}" onInput="{{onStageOwn}}" onChange="{{onStageOwnEnd}}">

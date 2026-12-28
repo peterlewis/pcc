@@ -87,6 +87,7 @@ class Component extends DcLite {
     barRest: false,       // the bar of the stage and the pointer are gone: nobody has moved for 3 s
     barFit: 0,            // how much that bar gives up to stay clear of the clock (barLevel)
     full: false,          // the page fills the screen
+    lifted: false,        // the clock of the stage is off its floor: it folds or flies
     docked: false, drawerOpen: false, hdrPose: 'open',
     facePose: (kept.get('pccweb.facePose')) || 'flat',
     // The front of the drawn clock: mitxela's smoked acrylic front, or the bare clock. Not every clock has the front.
@@ -1076,6 +1077,11 @@ class Component extends DcLite {
   // What plays on the stage. Each animation holds its end until the clock is laid again.
   _plays = [];
   play(el, frames, opts) { const a = el.animate(frames, { fill: 'forwards', ...opts }); this._plays.push(a); return a; }
+  /// Moves `el` from one CSS transform to another. The promise comes when it is there, or when somebody ends `_flight`.
+  flight(el, from, to, ms, ease) {
+    this._flight = this.play(el, [{ transform: from }, { transform: to }], { duration: ms, easing: ease });
+    return this.settle(this._flight, ms);
+  }
   endPlays() { for (const a of this._plays.splice(0)) { try { a.cancel(); } catch (e) {} } }
 
   sizeFaceCanvas(key, canvas, holder) {
@@ -1129,9 +1135,13 @@ class Component extends DcLite {
     await this.sleep(190 * tempo);
     if (this.state.phase === 'leaving') await this.flyToBay();
   }
-  /// The fold of the stage, from stacked to flat: first the date board about its pin, then the link with it.
+  /// The fold of the stage, from stacked to flat. The clock gets smaller, so that it stays in the window. Then the date
+  /// board turns about its pin, and the link with it about the other.
   async unfoldStage(tempo) {
     const E = this.els, fold = stageFold(window.innerWidth, window.innerHeight, this.MM), away = () => this.state.phase !== 'leaving';
+    this.setState({ lifted: true });
+    if (E.stageClock) await this.flight(E.stageClock, 'none', mapBox(this.rig, this.rig, fold.stacked), 377 * tempo, FOLD_EASE);
+    if (away()) return;
     const turn = async (el, dur, delay, frame) => {
       if (el) await this.settle(this.play(el, [frame(0), frame(-90)], { duration: dur * tempo, delay: delay * tempo, easing: FOLD_EASE }), (dur + delay) * tempo);
     };
@@ -1144,7 +1154,7 @@ class Component extends DcLite {
   }
   /// The clock of the stage flies to the place of the clock on FACE.
   async flyToBay() {
-    this.setState({ docked: true });
+    this.setState({ docked: true, lifted: true });
     await this.raf2();
     if (this.state.phase !== 'leaving') return;
     this.sizeDispBar();                       // the bay has its size before it is measured
@@ -1152,8 +1162,8 @@ class Component extends DcLite {
     if (!r || !r.width || !E.stageClock) { this.jumpToApp(); return; }
     bar.style.visibility = 'hidden';
     const dur = 680 / (this.props.foldTempo || 1);
-    if (E.stageRoom) this.play(E.stageRoom, [{ opacity: 1 }, { opacity: 0 }], { duration: dur * 0.7, delay: dur * 0.3, easing: 'ease-out' });
-    await this.settle(this.play(E.stageClock, [{ transform: 'none' }, { transform: mapBox(this.rig, this.rig, { x: r.left, y: r.top, w: r.width, h: r.height }) }], { duration: dur, easing: FOLD_EASE }), dur);
+    for (const el of [E.stageRoom, E.stageBar, E.stageBadge]) if (el) this.play(el, [{ opacity: 0 }], { duration: dur, easing: 'ease-out' });      // from what is seen now: the bar may be gone
+    await this.flight(E.stageClock, 'none', mapBox(this.rig, this.rig, { x: r.left, y: r.top, w: r.width, h: r.height }), dur, FOLD_EASE);
     if (this.state.phase === 'leaving') this.jumpToApp();
   }
 
@@ -1161,7 +1171,7 @@ class Component extends DcLite {
   jumpToApp() {
     const { main, dispBar } = this.els, left = ['stage', 'leaving'].includes(this.state.phase);
     if (dispBar) dispBar.style.visibility = '';                            // flyToBay hides it until the clock has landed
-    this.setState({ phase: 'app', docked: true, barRest: false }, () => { if (left && main) main.focus({ preventScroll: true }); });
+    this.setState({ phase: 'app', docked: true, barRest: false, lifted: false }, () => { if (left && main) main.focus({ preventScroll: true }); });
     this.layStage();
   }
 
@@ -2806,7 +2816,7 @@ class Component extends DcLite {
       // clobber sizeHdrBar's inline width/transform writes — cursor is set by sizeHdrBar instead)
       onHdrFold: () => this.foldHdrClock(st.hdrPose !== 'closed'),
       onHdrDockClick: () => { if (this.state.hdrPose === 'closed') this.foldHdrClock(false); },
-      stageRests: st.barRest, barFit: st.barFit,
+      stageRests: st.barRest, stageLift: st.lifted, barFit: st.barFit,
       drops: DROPS.map((k) => ({ k, name: k[0].toUpperCase() + k.slice(1), on: k === st.stageDrop, pick: () => {
         const own = this.els.stageOwn;
         this.setStageDrop(k);

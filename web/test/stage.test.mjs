@@ -6,7 +6,7 @@ import { setTime, startApp, until } from './app.mjs';
 import { all, has, name, one, show, words } from './markup.mjs';
 import * as ASTRO from '../js/astro-fw.js';
 import { DROPS, OWN, backdrop, sky } from '../js/backdrops.js';
-import { barLevel, stageFold, stageRest } from '../js/stage-measures.js';
+import { barLevel, mapBox, stageFold, stageRest } from '../js/stage-measures.js';
 
 const board = { W: 265.365, H: 34.56 }, near = (a, b, what) => assert.ok(Math.abs(a - b) < 0.01, `${what}: ${a} is not ${b}`);
 /// An element that keeps what the code gives it, and writes down in `log` how it is moved.
@@ -287,4 +287,73 @@ test('the stage has the focus when it comes up, so Enter is Open', async () => {
     app.els.stage = { ...part('stage'), focus() { focused++; } };
     app.toStage(); await until(() => focused === 1, 'the focus');
     assert.equal(stage(app).getAttribute('tabindex'), '-1');
+});
+
+// ---- Open
+const BAY = { stacked: { x: 300, y: 100, w: 200, h: 400 * board.H / board.W }, flat: { x: 300, y: 100, w: 400, h: 200 * board.H / board.W } }, EASE = 'cubic-bezier(.5,.03,.16,1)';
+/// The app on its stage in a page that can move, with the clock on FACE in this pose.
+async function toLeave(pose, local = {}) {
+    const app = await onStage({ local: { 'pccweb.facePose': pose, ...local } }), box = BAY[pose], phases = [app.state.phase], set = app.setState;
+    app.canAnimate = () => true; app.sizeDispBar = () => {}; app.props.foldTempo = 40;
+    for (const name of ['stageBar', 'stageBadge']) app.els[name] = Object.assign(bar(), part(name, app.log));
+    app.els.dispBar = { style: {}, dataset: {}, getBoundingClientRect: () => ({ left: box.x, top: box.y, width: box.w, height: box.h }) };
+    app.setState = function (patch, then) { if (patch.phase) phases.push(patch.phase); return set.call(this, patch, then); };
+    // Where the rig is, and what the page shows, at the start of each move.
+    for (const name of ['stageClock', 'dateHalf', 'linkWrap']) { const el = app.els[name], move = el.animate; el.animate = (...a) => Object.assign(move.apply(el, a), { rig: { ...app.rig }, lift: app.rv().stageLift, bay: app.els.dispBar.style.visibility }); }
+    return Object.assign(app, { phases, box });
+}
+const ms = (n) => n / 40, moves = (app, ...names) => app.log.filter((m) => names.includes(m.name));
+
+test('Open, with a stacked clock on FACE: one flight', async () => {
+    const app = await toLeave('stacked'), rest = { ...app.rig };
+    assert.equal(app.rv().stageLift, false);
+    await app.openStage();
+    const clock = moves(app, 'stageClock', 'dateHalf', 'linkWrap');
+    assert.equal(clock.length, 1);
+    assert.deepEqual(clock[0].frames, [{ transform: 'none' }, { transform: mapBox({ x: rest.x, y: rest.y }, rest, app.box) }]);
+    assert.deepEqual([clock[0].opts.duration, clock[0].opts.easing, clock[0].bay, clock[0].lift], [ms(680), EASE, 'hidden', true]);
+    for (const name of ['stageRoom', 'stageBar', 'stageBadge']) {
+        const [clears, ...more] = moves(app, name);
+        assert.deepEqual([clears.frames, clears.opts.duration, more.length], [[{ opacity: 0 }], ms(680), 0], name + ' clears over the flight');
+    }
+    assert.deepEqual(app.phases, ['stage', 'leaving', 'app']);
+    // The clock on FACE is in its place, and the stage's clock lies at rest again for the next time.
+    assert.deepEqual([app.els.dispBar.style.visibility, app.rv().stageState, app.rv().stageLift, app.rig], ['', 'down', false, rest]);
+    assert.ok(app.log.every((m) => m.ended), 'no move holds its end');
+});
+
+test('Open, with a flat clock on FACE: smaller, the fold, and the flight', async () => {
+    const app = await toLeave('flat'), rest = { ...app.rig }, fold = stageFold(1280, 800, board);
+    await app.openStage();
+    const [less, date, link, fly, ...more] = moves(app, 'stageClock', 'dateHalf', 'linkWrap');
+    assert.equal(more.length, 0);
+    assert.deepEqual([less.name, less.frames, less.opts.duration, less.opts.easing, less.lift], ['stageClock', [{ transform: 'none' }, { transform: mapBox(rest, rest, fold.stacked) }], ms(377), EASE, true]);
+    assert.deepEqual([date.name, date.frames, date.opts.duration, date.opts.delay, date.opts.easing], ['dateHalf', [{ transform: 'rotate(0deg)' }, { transform: 'rotate(-90deg)' }], ms(540), ms(70), EASE]);
+    assert.deepEqual([link.name, link.frames.map((f) => [f.transform, f['--link-turn']]), link.opts.duration, link.opts.delay], ['linkWrap', [['rotate(0deg)', '0deg'], ['rotate(-90deg)', '-90deg']], ms(620), ms(150)]);
+    for (const beat of [date, link]) near(beat.rig.y + beat.rig.h, fold.base, 'the time board stands on the floor while the clock folds');
+    assert.deepEqual([fly.name, fly.frames, fly.opts.duration, fly.bay], ['stageClock', [{ transform: 'none' }, { transform: mapBox(fold.flat, fold.flat, app.box) }], ms(680), 'hidden']);
+    assert.equal(fly.rig.pose, 'flat');
+    assert.deepEqual([app.phases, app.state.facePose, app.rig], [['stage', 'leaving', 'app'], 'flat', rest]);
+});
+
+test('Open from a flat stage to a flat clock on FACE: one flight', async () => {
+    const app = await toLeave('flat', { 'pccweb.stagePose': 'flat' }), rest = { ...app.rig };
+    await app.openStage();
+    assert.deepEqual(moves(app, 'stageClock', 'dateHalf', 'linkWrap').map((m) => [m.name, m.frames[1].transform]), [['stageClock', mapBox(rest, rest, app.box)]]);
+    assert.equal(rest.pose, 'flat');
+});
+
+test('a second Open while the first runs does nothing', async () => {
+    const app = await toLeave('flat'), first = app.openStage(), second = app.openStage();
+    app.onKey({ key: 'Enter', target: {}, preventDefault() { assert.fail('no key is for the stage now'); } });
+    await Promise.all([first, second]); await app.openStage();
+    assert.deepEqual([app.phases, moves(app, 'stageClock').length], [['stage', 'leaving', 'app'], 2]);
+});
+
+test('a flight can be ended: its clock is there at once', async () => {
+    const app = await toLeave('stacked'), el = app.els.stageClock; let end;
+    el.animate = () => ({ finished: new Promise((done) => { end = done; }), finish() { end(); }, cancel() {} });
+    const flight = app.flight(el, 'none', 'scale(2)', 60000, EASE);
+    app._flight.finish();
+    await flight;
 });
