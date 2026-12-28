@@ -58,6 +58,13 @@ test('for the fold the clock has one size, and both poses share the hinge', () =
     isNear(stageFold(390, 844, board).k, 0.6842, 0.002, 'k at 390 by 844');
 });
 
+test('at rest and at both ends of the fold the clock is inside the window', () => {
+    for (const [w, h] of [[1728, 1000], [1280, 720], [820, 1180], [390, 844], [844, 390]]) {
+        const fold = stageFold(w, h, board), boxes = { 'fold, flat': fold.flat, 'fold, stacked': fold.stacked, ...Object.fromEntries(POSES.map((pose) => ['at rest, ' + pose, stageRest(w, h, board, pose).clock])) };
+        for (const [what, b] of Object.entries(boxes)) assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= h, `${w} by ${h}, ${what}: ${JSON.stringify(b)}`);
+    }
+});
+
 test('the clock is whole in every frame of the fold', () => {
     // A turn against the clock about a pin, on a page whose y goes down.
     const turn = ([x, y], [px, py], deg) => {

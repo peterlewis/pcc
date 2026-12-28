@@ -23,14 +23,16 @@ const bytes = (v) => (typeof v === 'string' ? new TextEncoder().encode(v) : new 
 /// DISCONNECT in this tab before, so the app does not connect by itself.
 /// `health` is added to what pccd answers on /health. `lost(path, n)`: does the nth question for that path get no answer?
 /// `web` holds pages of the network that a data source may read: { url: () => answer }.
+/// `entry`: 'skip' starts in the app, as most tests want it, and 'stage' where the page opens for a person.
 /// `app.geo` answers the browser's question for the location: app.geo.answer(lat, lon) or app.geo.refuse().
-export async function startApp({ files = {}, clock = true, pccd = true, local = {}, left = false, health = {}, lost, web: pages = {} } = {}) {
+export async function startApp({ files = {}, clock = true, pccd = true, local = {}, left = false, health = {}, lost, web: pages = {}, entry = 'skip' } = {}) {
     const listeners = () => ({ addEventListener() {}, removeEventListener() {} });
     const page = { protocol: 'http:', hostname: 'localhost', host: 'localhost:4192', port: '4192', pathname: '/', search: '', hash: '', origin: 'http://localhost:4192', href: 'http://localhost:4192/', reload() {}, replace() {}, assign() {} };
     const bar = { content: '' };                     // <meta name="theme-color">
     set('document', { baseURI: web.href, getElementById: () => ({ nodeType: 9 }), querySelector: (q) => (q.startsWith('meta') ? bar : null), documentElement: { dataset: {} }, visibilityState: 'visible', ...listeners() });
     set('getComputedStyle', (el) => ({ getPropertyValue: (name) => (el || document.documentElement).dataset.theme + ' ' + name }));
-    set('window', { ...listeners(), matchMedia: () => ({ matches: true, ...listeners() }), location: page, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1 });
+    let started = null;                              // the app puts itself here before it starts: then its way in is chosen
+    set('window', { get __pcc() { return started; }, set __pcc(app) { started = app; app.props.entry = entry; }, ...listeners(), matchMedia: () => ({ matches: true, ...listeners() }), location: page, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1 });
     set('location', page);
     const geo = { asked: [], answer: (lat, lon) => geo.asked.splice(0).forEach((q) => q.yes({ coords: { latitude: lat, longitude: lon } })), refuse: () => geo.asked.splice(0).forEach((q) => q.no({ code: 1 })) };
     set('navigator', { geolocation: { getCurrentPosition: (yes, no) => geo.asked.push({ yes, no }) } });
