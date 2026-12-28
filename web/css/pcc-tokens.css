@@ -11,7 +11,7 @@
   --fs-2:14px;   /* rows, fields, sentences */
   --fs-3:18px;   /* a word in the rack */
   --fs-4:23px;   /* a number in the rack */
-  --fs-5:29px;   /* the main number of a room */
+  --fs-5:29px;   /* the main number of a room, and a number in a wide rack */
   --fs-6:37px;   /* one number for a whole screen */
   /* Lines: a half step over the type for rows and numbers, a whole step for sentences */
   --lh-1:18px; --lh-2:23px; --lh-3:29px; --lh-4:37px; --lh-5:47px;

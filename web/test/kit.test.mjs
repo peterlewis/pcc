@@ -65,6 +65,39 @@ test('the kit has one lamp', () => {
     assert.deepEqual(['plate', 'pocket', 'groove'].filter((word) => !names.includes(word)), []);
 });
 
+// B612 Mono advances 0.65 em for each glyph, in both weights (measured in a browser). fit() leaves 8 characters at the
+// full size and 11 at the size of a word. The large readouts begin at the first golden width of a room where both fit.
+test('a readout is not cut', () => {
+    const ADVANCE = 0.65, code = read('js/app-controller.js'), px = (name) => +tokens.match(new RegExp(`--${name}:\\s*(\\d+)px`))[1];
+    const size = (body) => px(body.match(/font-size:var\(--(fs-\d)\)/)[1]), wide = (n, at) => n * ADVANCE * at;
+    const [, from, large] = [...kit.matchAll(/@container room \(min-width: (\d+)px\) \{((?:[^{}]*\{[^{}]*\})*)/g)].find((m) => m[2].includes('.rack__v')) || assert.fail('the kit has no step to large readouts');
+    const own = (part) => large.split('}').find((r) => r.split('{')[0].trim() === part) || assert.fail(part + ' has no large size');
+    assert.match(own('.rack__v'), /font-size:var\(--fs-5\); line-height:var\(--lh-4\)/);
+    assert.match(own('.rack__v[data-size="word"]'), /font-size:var\(--fs-4\)/);
+    assert.deepEqual(says('.rack__v[data-size="long"]').match(/--fs-\d/g), ['--fs-2'], 'a long value has one size everywhere');
+    assert.match(says('.rack__cell'), /padding:var\(--sp-4\) var\(--sp-5\)/);
+
+    // fit() itself: how many characters it leaves at each size.
+    const fit = new Function('v', code.match(/\n  fit\(v\) \{(.*)\}\n/)[1]), most = (sign, kept) => { let n = 1; while (fit(sign.repeat(n + 1)) === kept) n++; return n; };
+    const full = most('8', false), word = most('A', 'word');
+    assert.deepEqual([full, word], [8, 11]);
+
+    // The units in the source, in the third place of a row. One that is computed (v.tJitterU) is short: ns, µs, s, min or h.
+    const units = [...code.matchAll(/^ +\['[\w ]+', .+?, (?:'([^']*)'|v\.\w+U), /gm)].map((m) => m[1] || '');
+    assert.equal(units.length, 23, 'the rows of SKY, TIMING, DEVICE and REWIND');
+    const unit = Math.max(...units.map((u) => [...u].length));
+    assert.equal(unit, 'lines/s'.length);
+    // One cell has a longer unit: "per 16 pulses", in the rack of SIGNAL PATH. Its value is always the digit 1.
+    assert.match(code, /v: '1', u: 'per ' \+ sp\.group \+ ' pulses'/);
+    const need = Math.max(wide(full, size(own('.rack__v'))) + px('sp-1') + wide(unit, px('fs-1')), wide(word, size(own('.rack__v[data-size="word"]'))), wide(1, px('fs-5')) + px('sp-1') + wide('per 16 pulses'.length, px('fs-1')));
+
+    // Six cells side by side: the padding of the page and of the cell, the border of the rack, five lines between the cells.
+    // The rack in a module (REWIND, SIGNAL PATH) also loses the border and the padding of that module.
+    const room = (R, lost) => (Math.min(R, px('w-page')) - 2 * px('sp-5') - lost - 2 - 5) / 6 - 2 * px('sp-5'), module = 2 + 2 * px('sp-4');
+    assert.deepEqual([need, room(1255, 0), room(1597, 0)].map((n) => +n.toFixed(2)), [203.85, 159, 216]);
+    assert.equal(+from, [1255, 1597].find((R) => need <= room(R, module)));
+});
+
 test('what a column holds cannot make it wider than its place', () => {
     for (const part of ['.page', '.room', '.stack', '.group', '.mod__body', '.face', '.split', '.half']) {
         const own = says(part);
