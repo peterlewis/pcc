@@ -405,8 +405,20 @@ button.head__part:focus-visible { outline-offset:-2px; }
 /* What is written on the stage is on a plate, in the tone of the backdrop. */
 .stage__bar, .stage__badge { position:absolute; left:50%; z-index:3; padding:var(--sp-3) var(--sp-4); transform:translateX(-50%); background:linear-gradient(var(--panel-hi), var(--panel)); border:1px solid var(--line2); border-radius:var(--r-2); box-shadow:inset 0 1px 0 var(--edge-hi), 0 var(--sp-3) var(--sp-6) var(--shade); color:var(--txt); }
 .stage__badge { top:var(--sp-4); padding:var(--sp-2) var(--sp-3); }
-.stage__bar { bottom:var(--sp-6); display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:var(--sp-3) var(--sp-4); width:max-content; max-width:calc(100% - 2 * var(--sp-4)); }
+.stage__bar { bottom:var(--sp-6); display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:var(--sp-3) var(--sp-4); width:max-content; max-width:calc(100% - 2 * var(--sp-4)); transition:opacity var(--t-3) var(--ease); }
 .stage__line { flex:1 0 100%; justify-content:center; gap:0 var(--sp-4); }
+/* The colour field of the browser is opened by the key of your own colour, and opens beside it. */
+.stage__own { position:absolute; left:50%; top:0; width:1px; height:1px; padding:0; border:0; opacity:0; pointer-events:none; }
+.chip { flex:none; width:var(--sp-4); height:var(--sp-4); border:1px solid var(--line2); background:var(--c); }
+.seg__btn:has(.chip) { display:inline-flex; align-items:center; justify-content:center; gap:var(--sp-2); }
+/* data-fit: how much the bar gives up to stay clear of the clock. First the names of the backdrops, then its distance
+   from the edge, then its line. */
+.stage__bar:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .seg__name { display:none; }
+.stage__bar:is([data-fit="2"], [data-fit="3"]) { bottom:var(--sp-4); }
+.stage__bar[data-fit="3"] .stage__line { display:none; }
+/* At rest the bar and the pointer are gone. */
+.stage[data-rest] .stage__bar { opacity:0; pointer-events:none; }
+.stage[data-rest] { cursor:none; }
 
 /* The clock's two buttons, and both together. */
 .mbtn { display:grid; min-width:var(--w-field-1); padding:var(--sp-2) var(--sp-4); background:linear-gradient(var(--panel-hi), var(--panel)); border:1px solid var(--line2); border-radius:var(--r-1); box-shadow:inset 0 1px 0 var(--edge-hi), 0 1px 0 var(--edge-lo); color:var(--txt-hi); font:700 var(--fs-3)/var(--lh-2) var(--mono); text-align:center; cursor:pointer; -webkit-user-select:none; user-select:none; touch-action:none; transition:border-color var(--t-2); }

@@ -215,6 +215,14 @@ test('the stage lies above everything, and never cuts the clock', () => {
     assert.match(says('.stage__clock[data-pose]'), /-webkit-box-reflect:below 0 linear-gradient\(transparent 52\.8%, var\(--gloss\)\)/);
 });
 
+test('the bar of the stage rests, and takes less room', () => {
+    assert.match(kit, /\.stage\[data-rest\] \.stage__bar \{ opacity:0; pointer-events:none; \}/);
+    assert.match(says('.stage[data-rest]'), /cursor:none/);
+    assert.match(kit, /\.stage__bar:is\(\[data-fit="1"\], \[data-fit="2"\], \[data-fit="3"\]\) \.seg__name \{ display:none; \}/);
+    assert.match(kit, /\.stage__bar:is\(\[data-fit="2"\], \[data-fit="3"\]\) \{ bottom:var\(--sp-4\); \}/);
+    assert.match(kit, /\.stage__bar\[data-fit="3"\] \.stage__line \{ display:none; \}/);
+});
+
 test('in a narrow room the tools are a row under the bay', () => {
     const narrow = kit.match(/@container room \(max-width: 610px\) \{([^\n]*\.face__tools[^\n]*)\}/)[1];
     assert.match(narrow, /\.face__stage \{ display:flow-root; height:auto; \}/);

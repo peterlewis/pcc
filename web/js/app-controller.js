@@ -20,7 +20,7 @@ import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './p
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 import { horizon } from './horizon.js?v=1';
 import { HEAD, PANE, PIVOT, partList } from './clock-parts.js?v=3';
-import { bayFree, bayRest, mapBox, stageFold, stageRest } from './stage-measures.js?v=1';
+import { barLevel, bayFree, bayRest, mapBox, stageFold, stageRest } from './stage-measures.js?v=1';
 import { DROPS, backdrop, ownColour } from './backdrops.js?v=1';
 import * as DL from './datalink/transmission.js?v=1';
 import { decodeWatch } from './datalink/datalink-decode.mjs?v=1';
@@ -84,6 +84,9 @@ class Component extends DcLite {
     stageDrop: DROPS.includes(kept.get('pccweb.stageDrop')) ? kept.get('pccweb.stageDrop') : 'sky',
     stageOwn: ownColour(kept.get('pccweb.stageOwn')),
     stagePose: kept.get('pccweb.stagePose') === 'flat' ? 'flat' : 'stacked',
+    barRest: false,       // the bar of the stage and the pointer are gone: nobody has moved for 3 s
+    barFit: 0,            // how much that bar gives up to stay clear of the clock (barLevel)
+    full: false,          // the page fills the screen
     docked: false, drawerOpen: false, hdrPose: 'open',
     facePose: (kept.get('pccweb.facePose')) || 'flat',
     // The front of the drawn clock: mitxela's smoked acrylic front, or the bare clock. Not every clock has the front.
@@ -232,7 +235,7 @@ class Component extends DcLite {
       for (const k of Object.keys(this.els)) this.initEl(k, this.els[k]);
       this.layStage();
       if (this.props.entry === 'skip') this.jumpToApp();
-      else this.setState({ phase: 'stage' }, () => { if (this.els.stage) this.els.stage.focus({ preventScroll: true }); });
+      else this.toStage();
       this.startLoops();
     });
     this.onResize = () => this.handleResize();
@@ -252,8 +255,15 @@ class Component extends DcLite {
     this.onPointerDown = (e) => { const menu = this.els.statusMenu; if (this.state.hdrPop && menu && !menu.contains(e.target)) this.setState({ hdrPop: false }); };
     document.addEventListener('pointerdown', this.onPointerDown);
     // A page that is out of sight plays no animation. The clock is in its place at once.
-    this.onVis = () => { if (document.visibilityState === 'hidden' && this.state.phase === 'leaving') this.jumpToApp(); };
+    this.onVis = () => {
+      if (document.visibilityState === 'hidden') { this._lit = null; if (this.state.phase === 'leaving') this.jumpToApp(); }      // the browser has let the wake lock go
+      else this.stayLit();
+    };
     document.addEventListener('visibilitychange', this.onVis);
+    document.addEventListener('fullscreenchange', () => this.onFullScreen());
+    // Before anything on the page gets it: a touch may be for the bar only.
+    for (const type of ['pointermove', 'pointerdown', 'click']) window.addEventListener(type, (e) => this.onStagePointer(e), true);
+    if (document.fonts) document.fonts.ready.then(() => this.fitBar());
   }
 
   // DATALINK is not on the page yet: its light is a preview that no watch can read. DATALINK_SHOW brings the room in.
@@ -990,6 +1000,17 @@ class Component extends DcLite {
     const E = this.els, pose = this.state.stagePose, rest = stageRest(window.innerWidth, window.innerHeight, this.MM, pose);
     this.layRig({ pose, k: rest.k, x: rest.clock.x, y: rest.clock.y });
     layRoom(E.stageWall, E.stageFloor, E.stageSpill, E.stageShade, rest);
+    this._underClock = window.innerHeight - rest.base;
+    this.fitBar();
+  }
+  /// The bar at the level at which it stays clear of the clock. Its height is measured at each level.
+  fitBar() {
+    const bar = this.els.stageBar;
+    if (!bar || this.state.phase === 'app') return;
+    const heights = [0, 1, 2, 3].map((n) => { bar.dataset.fit = n; return bar.offsetHeight; }), barFit = barLevel(this._underClock, heights);
+    bar.dataset.fit = barFit;
+    this._barSaid = bar.textContent;
+    this.setState({ barFit });
   }
   /// The backdrop of this moment: its colours as variables on the stage, and the colour of each key's chip. The sky is that
   /// of the place and the time that the page shows.
@@ -999,15 +1020,57 @@ class Component extends DcLite {
     this._dressed = { at: Date.now(), place: place.name };
     if (E.stage) for (const [name, value] of [['wall-a', drop.wallA], ['wall-b', drop.wallB], ['floor-a', drop.floorA], ['floor-b', drop.floorB], ['lamp', drop.lamp],
       ['gloss', drop.gloss], ['spill-a', `rgba(255,59,46,${drop.spill})`], ['shade-a', drop.shade]]) E.stage.style.setProperty('--' + name, value);
-    this.setState({});
+    this.setState({}, () => {                              // the keys are in the page then
+      if (E.stageBar) E.stageBar.querySelectorAll('.chip').forEach((chip, n) => { const d = of(DROPS[n]); chip.style.setProperty('--c', d.name === 'sky' ? `linear-gradient(${d.wallA}, ${d.wallB})` : d.wallB); });
+    });
   }
-  /// In each frame. The sky changes once a minute, and at once when the page shows another place.
+  /// The stage is up. It has the focus itself, not one of its keys: so Enter is Open, and the bar can go.
+  toStage() {
+    this._idle = null;
+    this.setState({ phase: 'stage', barRest: false }, () => this.focusStage());
+  }
+  focusStage() { if (this.els.stage) this.els.stage.focus({ preventScroll: true }); }
+  /// In each frame. The sky changes once a minute, and at once when the page shows another place. The bar goes 3 s after
+  /// the last movement, key or touch, and stays while the pointer is on it or the focus is in it.
   stageTick(now) {
     if (this.state.phase !== 'stage') return;
+    this._idle ??= now;
+    const bar = this.els.stageBar, held = !!bar && ((!this._touched && bar.matches(':hover')) || bar.contains(document.activeElement));
+    if (!this.state.barRest && !held && Math.abs(now - this._idle) >= 3000) this.setState({ barRest: true });
     if (Math.abs(now - this._dressed.at) >= 60000 || this._dressed.place !== this.placeShown().name) this.dressStage();
+  }
+  wakeBar() { this._idle = null; if (this.state.barRest) this.setState({ barRest: false }); }
+  /// The pointer on the stage. A touch that brings the bar back does nothing else: its click goes nowhere.
+  onStagePointer(e) {
+    if (this.state.phase !== 'stage') return;
+    const stop = () => { e.stopPropagation(); e.preventDefault(); };
+    if (e.type === 'click') { if (this._wakes) { this._wakes = false; stop(); } return; }
+    const at = e.screenX + ' ' + e.screenY;
+    if (e.type === 'pointermove' && at === this._pointerAt) return;      // the page has changed under a pointer that lies still
+    this._pointerAt = at;
+    this._touched = e.pointerType === 'touch';
+    if (e.type === 'pointerdown') { this._wakes = this._touched && this.state.barRest; if (this._wakes) stop(); }
+    this.wakeBar();
+  }
+  /// The backdrop, or the colour of your own. The choice is kept.
+  setStageDrop(name) { kept.set('pccweb.stageDrop', name); this.setState({ stageDrop: name }); this.dressStage(); }
+  setStageOwn(colour) { const own = ownColour(colour); kept.set('pccweb.stageOwn', own); this.setState({ stageOwn: own }); this.setStageDrop('own'); }
+  /// Full screen, on or off. The browser may refuse, and its own key ends it too: onFullScreen hears what is so.
+  async toggleFull() {
+    try { await (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()); } catch (e) {}
+  }
+  onFullScreen() { this.setState({ full: !!document.fullscreenElement }); this.stayLit(); }
+  /// In full screen, and only there, the screen stays on.
+  stayLit() {
+    const drop = (lock) => Promise.resolve(lock.release()).catch(() => {});
+    if (!this.state.full) { if (this._lit) drop(this._lit); this._lit = null; return; }
+    if (this._lit || !navigator.wakeLock) return;
+    navigator.wakeLock.request('screen').then((lock) => { if (this.state.full && !this._lit) this._lit = lock; else drop(lock); }, () => {});
   }
   /// A key while the stage is up. `held`: a control has the focus, and Enter and Space are for it.
   stageKey(e, held) {
+    this._wakes = false;
+    this.wakeBar();
     if (e.key === 'Escape' || ((e.key === 'Enter' || e.key === ' ') && !held)) { e.preventDefault(); this.openStage(); }
   }
   // What plays on the stage. Each animation holds its end until the clock is laid again.
@@ -1098,7 +1161,7 @@ class Component extends DcLite {
   jumpToApp() {
     const { main, dispBar } = this.els, left = ['stage', 'leaving'].includes(this.state.phase);
     if (dispBar) dispBar.style.visibility = '';                            // flyToBay hides it until the clock has landed
-    this.setState({ phase: 'app', docked: true }, () => { if (left && main) main.focus({ preventScroll: true }); });
+    this.setState({ phase: 'app', docked: true, barRest: false }, () => { if (left && main) main.focus({ preventScroll: true }); });
     this.layStage();
   }
 
@@ -1607,6 +1670,7 @@ class Component extends DcLite {
 
   onTick() {
     if (!this.session) return;
+    if (this.state.phase === 'stage' && this.els.stageBar && this.els.stageBar.textContent !== this._barSaid) this.fitBar();      // other words, another height
     // Docked-clock fit: converge within a second in every scenario (fold reveal, font load, rotate,
     // dock toggle) — the observer/mount triggers all have gaps, and the apply-guard makes this a
     // no-op (two rect reads) when the size is already right.
@@ -2742,6 +2806,16 @@ class Component extends DcLite {
       // clobber sizeHdrBar's inline width/transform writes — cursor is set by sizeHdrBar instead)
       onHdrFold: () => this.foldHdrClock(st.hdrPose !== 'closed'),
       onHdrDockClick: () => { if (this.state.hdrPose === 'closed') this.foldHdrClock(false); },
+      stageRests: st.barRest, barFit: st.barFit,
+      drops: DROPS.map((k) => ({ k, name: k[0].toUpperCase() + k.slice(1), on: k === st.stageDrop, pick: () => {
+        const own = this.els.stageOwn;
+        this.setStageDrop(k);
+        if (k === 'own' && own) { own.value = st.stageOwn; own.focus(); own.click(); }
+      } })),
+      onStageOwn: (e) => this.setStageOwn(e.target.value), onStageOwnEnd: () => this.focusStage(),
+      // A key that the pointer pressed gives the focus back. The colour field keeps it while it is open.
+      onStageBar: (e) => { if (e.detail && st.phase === 'stage' && e.target.closest('button') && document.activeElement !== this.els.stageOwn) this.focusStage(); },
+      fullOn: !!document.fullscreenEnabled, fullIs: st.full, onFull: () => this.toggleFull(),
       onStageOpen: () => this.openStage(),
       connSt: ci.st, connState: ci.state, connSub: ci.sub,
       // The status in the header opens a menu with the details of the connection and the way to connect.

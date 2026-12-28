@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { setTime, startApp } from './app.mjs';
-import { all, one, show, words } from './markup.mjs';
+import { setTime, startApp, until } from './app.mjs';
+import { all, has, name, one, show, words } from './markup.mjs';
 import * as ASTRO from '../js/astro-fw.js';
-import { OWN, backdrop, sky } from '../js/backdrops.js';
-import { stageFold, stageRest } from '../js/stage-measures.js';
+import { DROPS, OWN, backdrop, sky } from '../js/backdrops.js';
+import { barLevel, stageFold, stageRest } from '../js/stage-measures.js';
 
 const board = { W: 265.365, H: 34.56 }, near = (a, b, what) => assert.ok(Math.abs(a - b) < 0.01, `${what}: ${a} is not ${b}`);
 /// An element that keeps what the code gives it, and writes down in `log` how it is moved.
@@ -135,4 +135,156 @@ test('layRig lays both poses', async () => {
     const fold = stageFold(1280, 800, board), hinge = () => [app.rig.x + parseFloat(E.foldStage.style.left), app.rig.y + parseFloat(E.foldStage.style.top)], places = [];
     for (const pose of ['stacked', 'flat']) { app.layRig({ pose, k: fold.k, ...{ x: fold[pose].x, y: fold[pose].y } }); places.push(hinge()); }
     for (const [x, y] of places) { near(x, fold.hinge.x, 'hinge, across'); near(y, fold.hinge.y, 'hinge, down'); near(y + fold.k * board.H, fold.base, 'the time board stands on the floor'); }
+});
+
+// ---- the bar
+const keys = (app) => all(one(stage(app), '.stage__bar'), 'button'), key = (app, label) => keys(app).find((b) => name(b) === label);
+/// A bar in the page. It is `heights[n]` px high at the level n. `over`: the pointer is on it. `inside`: the element in it that has the focus.
+const bar = (heights = [89, 89, 89, 55]) => ({ ...part('bar'), get offsetHeight() { return heights[+this.dataset.fit]; }, over: false, inside: null, matches(q) { return q === ':hover' && this.over; }, contains(el) { return !!el && el === this.inside; }, chips: DROPS.map(() => part('chip')), querySelectorAll() { return this.chips; } });
+let moved = 0;
+const pointer = (type, more = {}) => { const e = { type, pointerType: 'mouse', screenX: ++moved, screenY: 5, stopped: false, preventDefault() {}, stopPropagation() { e.stopped = true; }, ...more }; return e; };
+
+test('the bar has a key for each backdrop, the fronts, and Open', async () => {
+    const app = await onStage(), pressed = () => keys(app).filter((b) => b.getAttribute('aria-pressed') === 'true').map(name);
+    assert.deepEqual(keys(app).map(name), ['Sky', 'Ink', 'Pine', 'Plum', 'Stone', 'Black', 'Own', 'Acrylic', 'Bare', 'Open']);
+    assert.deepEqual(app.rv().drops.map((d) => d.k), DROPS);
+    assert.deepEqual(pressed(), ['Sky', 'Acrylic']);
+    key(app, 'Bare').fire('click');
+    assert.deepEqual([pressed(), app.state.faceFront, localStorage.getItem('pccweb.faceFront')], [['Sky', 'Bare'], 'bare', 'bare'], 'one choice for every drawn clock');
+    key(app, 'Open').fire('click');
+    assert.equal(app.state.phase, 'app');
+});
+
+test('SKY without a kept choice, and a choice is kept', async () => {
+    const app = await onStage();
+    assert.equal(app.state.stageDrop, 'sky');
+    key(app, 'Pine').fire('click');
+    assert.deepEqual([localStorage.getItem('pccweb.stageDrop'), app.els.stage.style['--wall-b'], app.rv().stageSun], ['pine', backdrop('pine').wallB, ''], 'and only the sky speaks of the sun');
+    const next = await onStage({ local: { 'pccweb.stageDrop': 'pine' } });
+    assert.deepEqual([next.state.stageDrop, next.rv().drops.filter((d) => d.on).map((d) => d.k)], ['pine', ['pine']]);
+});
+
+test('OWN opens the colour field of the browser, and its colour is kept', async () => {
+    const app = await onStage(), field = app.els.stageOwn = { ...part('own'), value: '', opened: 0, click() { this.opened++; } };
+    key(app, 'Own').fire('click');
+    assert.deepEqual([field.opened, field.value, app.state.stageDrop, app.els.stage.style['--wall-b']], [1, OWN, 'own', OWN]);
+    assert.equal(document.activeElement, field, 'the bar stays while a colour is chosen');
+    app.rv().onStageOwn({ target: { value: '#a0b0c0' } });
+    assert.deepEqual([localStorage.getItem('pccweb.stageOwn'), app.els.stage.style['--wall-b'], app.state.stageDrop], ['#a0b0c0', '#a0b0c0', 'own']);
+    app.rv().onStageOwnEnd(); assert.equal(document.activeElement, app.els.stage);
+    const input = one(stage(app), '.stage__own');
+    assert.deepEqual([input.getAttribute('type'), name(input), input.getAttribute('tabindex')], ['color', 'Your own colour', '-1']);
+});
+
+test('each key has a chip of its backdrop', async (t) => {
+    const ms = sunAt(25.3); at(t, ms);
+    const app = await onStage(), b = app.els.stageBar = bar(); app.dressStage(); await quiet();
+    const s = sky(ASTRO.sunPos(ms, 51.4779, -0.0015).el);
+    assert.deepEqual(b.chips.map((c) => c.style['--c']), [`linear-gradient(${s.wallA}, ${s.wallB})`, ...DROPS.slice(1).map((d) => backdrop(d, { own: OWN }).wallB)]);
+});
+
+test('the bar goes after 3 s and comes back', async (t) => {
+    let now = Date.UTC(2027, 5, 21, 12); at(t, now);
+    const app = await onStage(), b = app.els.stageBar = bar(), frame = (ms) => { setTime(now += ms); app.frame(); return app.state.barRest; };
+    const wakes = { 'a pointer move': () => app.onStagePointer(pointer('pointermove')), 'a key': () => app.onKey({ key: 'a', target: {}, preventDefault() {} }), Tab: () => app.onKey({ key: 'Tab', target: {}, preventDefault() { assert.fail('Tab is for the browser'); } }) };
+    for (const [what, wake] of Object.entries(wakes)) {
+        wake(); assert.equal(frame(0), false, what);
+        assert.deepEqual([frame(2999), frame(2)], [false, true], what);
+        assert.ok(has(stage(app), 'data-rest'));
+        wake(); assert.equal(app.state.barRest, false, what);
+        assert.ok(!has(stage(app), 'data-rest'));
+    }
+    frame(0); b.over = true; assert.equal(frame(9000), false, 'the pointer is on it');
+    b.over = false; app.onStagePointer(pointer('pointermove')); frame(0); b.inside = document.activeElement = {}; assert.equal(frame(9000), false, 'the focus is in it');
+    document.activeElement = null; assert.equal(frame(9000), true);
+    // A browser says pointermove too when the page has changed under a pointer that lies still.
+    const still = pointer('pointermove'); app.onStagePointer(still); frame(0); frame(3001); app.onStagePointer({ ...still });
+    assert.equal(app.state.barRest, true, 'nobody has moved');
+    // A finger leaves no pointer behind, whatever the browser says about :hover.
+    app.onStagePointer(pointer('pointerdown', { pointerType: 'touch' })); b.over = true; frame(0); assert.equal(frame(3001), true, 'touch');
+});
+
+test('a touch that brings the bar back does nothing else', async () => {
+    const app = await onStage(), touch = (type) => { const e = pointer(type, { pointerType: 'touch' }); app.onStagePointer(e); return e.stopped; };
+    assert.deepEqual([touch('pointerdown'), touch('click')], [false, false], 'the bar is there: a touch is a touch');
+    app.setState({ barRest: true });
+    assert.deepEqual([touch('pointerdown'), app.state.barRest, touch('click')], [true, false, true]);
+    assert.deepEqual([touch('pointerdown'), touch('click')], [false, false], 'and the next one is free');
+    app.setState({ phase: 'app', barRest: true });
+    assert.deepEqual([touch('pointerdown'), touch('click')], [false, false], 'the app has its own');
+});
+
+// A key that was pressed with the pointer would keep the focus, and the bar would never go.
+test('a key that the pointer pressed gives the focus back to the stage', async () => {
+    const app = await onStage(), focus = (detail, tagName = 'BUTTON') => { document.activeElement = 'key'; app.rv().onStageBar({ detail, target: { closest: (q) => (q === 'button' && tagName === 'BUTTON' ? {} : null) } }); return document.activeElement === app.els.stage; };
+    assert.deepEqual([focus(1), focus(0), focus(1, 'INPUT')], [true, false, false], 'pointer, keyboard, the colour field');
+    document.activeElement = null;
+});
+
+test('the bar takes less room where it would touch the clock', async () => {
+    const app = await onStage();
+    for (const [w, h] of [[1280, 800], [844, 390], [390, 844]]) for (const heights of [[89, 89, 89, 55], [233, 144, 144, 89], [89, 55, 55, 34]]) {
+        window.innerWidth = w; window.innerHeight = h; app.els.stageBar = bar(heights); app.handleResize();
+        const want = barLevel(h - stageRest(w, h, board, 'stacked').base, heights);
+        assert.deepEqual([app.rv().barFit, app.els.stageBar.dataset.fit], [want, want], `${w} by ${h}, ${heights}`);
+    }
+    assert.ok(keys(app).filter((b) => b.getAttribute('aria-label')).length === 7, 'the names of the backdrops are spoken when only the chips are seen');
+    // The words on the bar change with the state of the clock, and its height with them.
+    app.els.stageBar = Object.assign(bar([89, 89, 89, 55]), { textContent: 'STANDBY' }); app.layStage(); const was = app.rv().barFit;
+    app.els.stageBar = Object.assign(bar([999, 21, 21, 21]), { textContent: 'NO SIGNAL' }); app.onTick();
+    assert.notEqual(app.rv().barFit, was);
+});
+
+// ---- full screen
+/// A browser with full screen and a wake lock. `refuse`: it says no.
+function screen(app, { refuse = false } = {}) {
+    const s = { locks: [], asked: 0 };
+    document.fullscreenEnabled = true; document.fullscreenElement = null;
+    s.to = (el) => { document.fullscreenElement = el; app.onFullScreen(); };
+    document.documentElement.requestFullscreen = async () => { if (refuse) throw new TypeError('no'); s.to(document.documentElement); };
+    document.exitFullscreen = async () => s.to(null);
+    navigator.wakeLock = { request: async (kind) => { s.asked++; assert.equal(kind, 'screen'); if (refuse) throw new DOMException('no', 'NotAllowedError'); const lock = { held: true, release: async () => { lock.held = false; } }; s.locks.push(lock); return lock; } };
+    s.held = () => s.locks.filter((l) => l.held).length;
+    return s;
+}
+const quiet = () => new Promise((done) => setTimeout(done, 5));
+
+test('the wake lock is held in full screen only', async () => {
+    const app = await onStage(), s = screen(app), shown = () => key(app, 'Full screen').getAttribute('aria-pressed');
+    assert.deepEqual([shown(), s.held()], ['false', 0]);
+    key(app, 'Full screen').fire('click'); await until(() => s.held() === 1, 'the lock');
+    assert.deepEqual([app.state.full, shown()], [true, 'true']);
+    // A page out of sight loses its lock, and takes it again.
+    document.visibilityState = 'hidden'; s.locks[0].held = false; app.onVis(); await quiet(); assert.equal(s.held(), 0);
+    document.visibilityState = 'visible'; app.onVis(); await until(() => s.held() === 1, 'the lock, again');
+    key(app, 'Full screen').fire('click'); await quiet();
+    assert.deepEqual([app.state.full, shown(), s.held()], [false, 'false', 0]);
+    // The browser's own key ends it too, also before the lock is there.
+    s.to(document.documentElement); s.to(null); await quiet();
+    assert.deepEqual([app.state.full, s.held()], [false, 0]);
+    document.visibilityState = 'hidden'; app.onVis(); document.visibilityState = 'visible'; app.onVis(); await quiet();
+    assert.equal(s.held(), 0, 'not in a window');
+});
+
+test('a refused full screen, a refused lock, and a browser without them', async (t) => {
+    const lost = []; const hear = (e) => lost.push(String(e)); process.on('unhandledRejection', hear); t.after(() => process.off('unhandledRejection', hear));
+    const app = await onStage(), s = screen(app, { refuse: true });
+    key(app, 'Full screen').fire('click'); await quiet();
+    assert.deepEqual([app.state.full, s.asked], [false, 0]);
+    s.to(document.documentElement); await quiet();
+    assert.deepEqual([app.state.full, s.asked], [true, 1], 'full screen without a lock');
+    s.to(null); delete navigator.wakeLock; s.to(document.documentElement); await quiet();
+    assert.equal(app.state.full, true);
+    document.documentElement.requestFullscreen = () => { throw new TypeError('no'); }; s.to(null);
+    app.toggleFull(); await quiet();
+    assert.deepEqual([app.state.full, lost], [false, []]);
+    document.fullscreenEnabled = false;
+    assert.deepEqual([app.rv().fullOn, key(app, 'Full screen')], [false, undefined]);
+});
+
+test('the stage has the focus when it comes up, so Enter is Open', async () => {
+    const app = await startApp({ pccd: false, entry: 'stage' }); let focused = 0;
+    app.els.stage = { ...part('stage'), focus() { focused++; } };
+    app.toStage(); await until(() => focused === 1, 'the focus');
+    assert.equal(stage(app).getAttribute('tabindex'), '-1');
 });
