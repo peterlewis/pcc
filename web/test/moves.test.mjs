@@ -56,24 +56,29 @@ test('a move that fails, and a flight that cannot be ended, do not close the doo
 
 // ---- the clock in a page that can move
 const BAY = { stacked: { x: 300, y: 100, w: 200, h: 400 * board.H / board.W }, flat: { x: 300, y: 100, w: 400, h: 200 * board.H / board.W } };
+const POCKET = { flat: { x: 250, y: 10, w: 68 * board.W / board.H, h: 34 }, stacked: { x: 250, y: 10, w: 17 * board.W / board.H, h: 34 } };
 const FLIES = ['stageClock', 'dateHalf', 'linkWrap'], SEEN = ['stageRoom', 'stageBar', 'stageBadge'], ms = (n) => n / 40;
 /// The app with the parts of the stage in its page. `log` has each animation, and what was so when it began. `held`: the
 /// parts whose animations go on until the test ends them, or only the second one of a part ('stageClock 2'). A clock on FACE has this pose.
-/// Its box is that of its pose, and it has the parts of its own fold.
-async function page({ entry = 'stage', bay = 'flat', pose = 'stacked', held = [] } = {}) {
-    const app = await startApp({ pccd: false, entry, local: { 'pccweb.facePose': bay, 'pccweb.stagePose': pose } }), log = [], phases = [app.state.phase], turns = [], focus = [], set = app.setState, box = BAY[bay], bayBox = () => { const b = BAY[app.state.facePose]; return { left: b.x, top: b.y, width: b.w, height: b.h }; };
+/// Its box is that of its pose, and it has the parts of its own fold. So does the clock in the header.
+async function page({ entry = 'stage', bay = 'flat', pose = 'stacked', held = [], section = 'display' } = {}) {
+    const app = await startApp({ pccd: false, entry, local: { 'pccweb.section': section, 'pccweb.facePose': bay, 'pccweb.stagePose': pose } }), log = [], phases = [app.state.phase], turns = [], focus = [], set = app.setState, box = BAY[bay], bayBox = () => { const b = BAY[app.state.facePose]; return { left: b.x, top: b.y, width: b.w, height: b.h }; };
     const part = (name) => ({
         style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } }, dataset: {}, offsetHeight: 55, matches: () => false, contains: () => false, querySelectorAll: () => [], getBoundingClientRect: bayBox,
         focus() { focus.push(name); document.activeElement = this; },
         animate(frames, opts) {
             const n = log.filter((a) => a.name === name).length + 1, { done, end } = later(), a = { name, frames, opts, finished: held.includes(name) || held.includes(name + ' ' + n) ? done : Promise.resolve(), finish() { a.ended = true; end(); }, cancel() { a.gone = true; end(); },
-                rig: { ...app.rig }, phase: app.state.phase, lift: app.state.lifted, bay: app.els.dispBar.style.visibility, turns: turns.length };
+                rig: { ...app.rig }, phase: app.state.phase, lift: app.state.lifted, bay: app.els.dispBar.style.visibility, turns: turns.length, stage: app.stageShows, pocket: app.state.pocketHas };
             log.push(a); return a;
         },
     });
     for (const name of ['stage', 'stageWall', 'stageFloor', 'stageSpill', 'stageShade', 'foldStage', 'timeHalf', 'linkPlate', 'pinTop', 'pinBot', 'clockOnly', ...FLIES, ...SEEN]) app.els[name] = part(name);
     for (const name of ['dispBar', 'dispFoldWrap', 'dispFoldInner', 'dispDateHalf', 'dispTimeHalf']) app.els[name] = part(name);
     Object.assign(app.els.dispDateHalf.style, { width: '200px', height: '26px' }); app.els.dispBar.parentElement = { dataset: {}, clientWidth: 1000 };
+    for (const name of ['hdrFoldWrap', 'hdrFoldInner', 'hdrDateHalf', 'hdrTimeHalf', 'dock']) app.els[name] = part(name);
+    const dock = app.els.dock; delete app.els.dock; app.els.hdrDateHalf.style.width = '130px'; app.els.hdrDateHalf.style.height = '17px';
+    dock.getBoundingClientRect = () => { const b = POCKET[app.state.hdrPose === 'closed' ? 'stacked' : 'flat']; return { left: b.x, top: b.y, width: b.w, height: b.h }; };
+    app.els.dockSlot = { querySelector: (q) => (q === '[data-dockbar]' ? dock : null) };
     app.faces = { entryDate: { turn: (open) => turns.push(open), setInverted() {}, resize() {}, render() {}, setStandby() {}, setColonMode() {}, setBrightness() {}, applyDeviceFrame() {} } };
     app.canAnimate = () => document.visibilityState !== 'hidden'; app.sizeDispBar = () => {}; app.props.foldTempo = app.props.stackFoldTempo = 40;
     app.layStage(); turns.length = 0;
@@ -298,7 +303,7 @@ test('the floor of the bay has no light and no shade while the clock is away', a
     assert.equal(app.rv().stageUp, true);
     const opening = app.openStage(); await app.began('stageClock'); assert.equal(app.rv().stageUp, true, 'on its way');
     app.clock()[0].finish(); await opening; assert.equal(away(), false, 'it has landed');
-    assert.match(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /<div class="face__stage" ref="\{\{refDispWrap\}\}" data-away="\{\{stageUp\}\}">/);
+    assert.match(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /<div class="face__stage" ref="\{\{refDispWrap\}\}" data-away="\{\{bayAway\}\}">/);
     assert.match(readFileSync(new URL('../css/pcc-components.css', import.meta.url), 'utf8'), /\.face__stage\[data-away\] :is\(\.stage__spill, \.stage__shade\) \{ opacity:0; \}/);
 });
 
@@ -378,4 +383,171 @@ test('a room change ends the fold on FACE at once, in its final pose', async () 
     app.setFacePose('stacked'); assert.equal(app._faceFolding, true);
     app.go('timing'); assert.deepEqual([app._faceFolding, app.state.facePose, app.state.section], [false, 'stacked', 'timing']);
     await until(() => !app._moving, 'the end');
+});
+
+// ---- between FACE and the header
+const toRoom = (app, section) => { app.go(section); return until(() => !app._moving, section); };
+const flat = { entry: 'skip', bay: 'flat' }, atHeader = { ...flat, section: 'timing' };
+/// The clock is in one seat, and nothing is left of a move. In the pocket, or on FACE.
+function seated(app, pocket, what) {
+    const v = app.rv();
+    assert.deepEqual([app.state.pocketHas, v.hdrEmpty, v.stageState, app.state.flying, app.state.lifted, app.els.dispBar.style.visibility || ''], [pocket, !pocket, 'down', false, false, ''], what);
+    if (!pocket) assert.equal(v.bayAway, false, what);
+    assert.ok(app.log.every((a) => a.gone), what + ': no move holds its end');
+}
+
+test('leaving FACE, same pose: one flight from the bay to the pocket', async () => {
+    for (const pose of ['flat', 'stacked']) {
+        const app = await page({ entry: 'skip', bay: pose, held: ['stageClock'] }); app.state.hdrPose = pose === 'flat' ? 'open' : 'closed';
+        seated(app, false, 'before');
+        app.go('timing'); await app.began('stageClock');
+        const [fly] = app.clock();
+        isFlight(fly, to(BAY[pose], POCKET[pose]), 520, pose);
+        for (const side of ['x', 'y', 'w', 'h']) near(fly.rig[side], BAY[pose][side], side);
+        assert.deepEqual([fly.rig.pose, fly.stage, fly.pocket], [pose, 'fly', false]);
+        // The new room is open and can be used. The pocket is empty until the clock is in it, and has no red light before.
+        const v = app.rv(), seen = show(app), stage = all(seen, (el) => el.getAttribute('data-state') === 'fly');
+        assert.deepEqual([app.state.section, v.stageUp, v.stageIdle, v.stageLift, v.hdrEmpty, v.hdrDocked], ['timing', false, true, true, true, true]);
+        assert.deepEqual([all(seen, '.app__frame').length, stage.length, has(one(seen, '.tray'), 'data-empty'), all(seen, '.face__stage').length], [1, 0, true, 0], 'the stage is inert');
+        fly.finish(); await until(() => !app._moving, 'the landing');
+        assert.equal(app.clock().length, 1); seated(app, true, pose);
+        assert.equal(has(one(show(app), '.tray'), 'data-empty'), false);
+    }
+    const css = readFileSync(new URL('../css/pcc-components.css', import.meta.url), 'utf8');
+    for (const rule of [/\.stage\[data-state="fly"\] \{ pointer-events:none; \}/, /\.face__stage\[data-away\] \.face__bar \{ visibility:hidden; \}/, /\.head\[data-docked\] \.tray\[data-empty\] \{ display:block; visibility:hidden; \}/]) assert.match(css, rule);
+});
+
+test('entering FACE, same pose: one flight from the pocket to the bay', async () => {
+    const app = await page({ ...atHeader, held: ['stageClock'] }), away = () => has(one(show(app), '.face__stage'), 'data-away');
+    seated(app, true, 'before');
+    app.go('display'); await app.began('stageClock');
+    const [fly] = app.clock();
+    isFlight(fly, from(POCKET.flat, BAY.flat), 520, 'it is laid at the size of FACE');
+    for (const side of ['x', 'y', 'w', 'h']) near(fly.rig[side], BAY.flat[side], side);
+    assert.deepEqual([fly.pocket, fly.stage, app.rv().hdrEmpty, app.rv().hdrDocked, away()], [false, 'fly', true, false, true]);
+    fly.finish(); await until(() => !app._moving, 'the landing');
+    assert.equal(app.clock().length, 1); seated(app, false, 'FACE'); assert.equal(away(), false);
+});
+
+test('an overtaken flight lands at once, and the next one starts from there', async () => {
+    for (const [first, second, opts] of [['timing', 'display', flat], ['display', 'timing', atHeader]]) {
+        const app = await page({ ...opts, held: ['stageClock'] }), seats = [], set = app.setState;
+        app.go(first); await app.began('stageClock');
+        app.setState = function (patch, then) { if ('pocketHas' in patch) seats.push([patch.pocketHas, patch.flying]); return set.call(this, patch, then); };
+        app.go(second); assert.equal(app.clock()[0].ended, true, first); await app.began('stageClock', 2);
+        const inPocket = first === 'timing';
+        assert.deepEqual(seats, [[inPocket, false], [false, true]], 'it lands in its own seat, and takes off again');
+        isFlight(app.clock()[1], inPocket ? from(POCKET.flat, BAY.flat) : to(BAY.flat, POCKET.flat), 520, second);
+        app.clock()[1].finish(); await until(() => !app._moving, 'the landing');
+        assert.equal(app.clock().length, 2); seated(app, !inPocket, second);
+    }
+});
+
+test('the rooms change faster than the page is drawn: the clock is in the seat of the last one', async () => {
+    const app = await page(flat);
+    for (const section of ['timing', 'display', 'satellites', 'display', 'timing']) app.go(section);
+    await until(() => !app._moving, 'the end'); seated(app, true, 'TIMING');
+});
+
+test('a room change during a fold on FACE: the fold is over at once, and the flight starts from its new pose', async () => {
+    const app = await page(flat); app.state.hdrPose = 'closed'; app.props.stackFoldTempo = 2;
+    app.setFacePose('stacked'); await app.began('dispFoldWrap');
+    app.go('timing'); assert.deepEqual([app._faceFolding, app.state.facePose], [false, 'stacked']);
+    await until(() => !app._moving, 'the landing');
+    assert.equal(app.clock().length, 1); isFlight(app.clock()[0], to(BAY.stacked, POCKET.stacked), 520, 'from the stacked clock'); seated(app, true, 'TIMING');
+});
+
+test('a room change during the header\'s fold waits for it, and until then the clock is in the pocket', async () => {
+    const app = await page({ ...atHeader, bay: 'stacked' }), folds = () => app.log.filter((a) => a.name === 'hdrFoldWrap').length;
+    const key = () => one(show(app), '.dock__fold'); key().fire('click'); assert.deepEqual([app._hdrFolding, app._moving], [true, true]);
+    key().fire('click'); assert.equal(app._next, null, 'a second press does nothing');
+    app.go('display'); await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual([app.state.section, app._hdrFolding, app.clock().length], ['display', true, 0]);
+    // FACE is open, and shows no clock yet. The pocket is in the page, on a phone too.
+    assert.deepEqual([app.rv().hdrEmpty, app.rv().bayAway, app.rv().hdrDocked], [false, true, true]);
+    await until(() => !app._moving, 'the landing');
+    assert.deepEqual([folds(), app.state.hdrPose, app.clock().length], [1, 'closed', 1]);
+    isFlight(app.clock()[0], from(POCKET.stacked, BAY.stacked), 520, 'from the folded clock'); seated(app, false, 'FACE');
+    // Back in the room before the fold is over: there is nothing to do.
+    const back = await page(atHeader); one(show(back), '.dock__fold').fire('click');
+    back.go('display'); back.go('timing'); await until(() => !back._moving, 'the fold'); assert.equal(back.clock().length, 0); seated(back, true, 'TIMING');
+});
+
+test('a key of FACE that takes the place of the waiting room change: the clock comes first', async () => {
+    for (const [label, phase, names] of [['Flat', 'app', ['stageClock']], ['Clock only', 'stage', ['stageClock', 'stageClock']]]) {
+        const app = await page({ ...atHeader, bay: 'stacked' }); one(show(app), '.dock__fold').fire('click');
+        app.go('display'); pressFace(app, label); await until(() => !app._moving, label);
+        assert.deepEqual([app.state.phase, app.state.pocketHas, app.clock().map((a) => a.name)], [phase, false, names], label);
+        isFlight(app.clock()[0], from(POCKET.stacked, BAY.stacked), 520, 'to FACE');
+        if (label === 'Flat') { assert.equal(app.state.facePose, 'flat'); seated(app, false, label); }
+    }
+});
+
+test('no flight where there is none to see: the seats are right at once', async () => {
+    const cases = {
+        'the header has no room': [{}, (app) => { app.state.hdrAutoHide = true; }],
+        'the poses differ': [{ bay: 'stacked' }, () => {}],                // the fold under the pocket comes with the next task
+        'the pocket has no box': [{}, (app) => { app.els.dockSlot.querySelector = () => null; }],
+    };
+    for (const [what, [opts, make]] of Object.entries(cases)) {
+        const app = await page({ ...flat, ...opts }); make(app);
+        await toRoom(app, 'timing'); seated(app, true, what); await toRoom(app, 'display'); seated(app, false, what);
+        assert.deepEqual(app.log, [], what);
+    }
+    const app = await page(flat); app.canAnimate = () => false;
+    app.go('timing'); seated(app, true, 'without motion, at once'); app.go('display'); seated(app, false, 'and back'); assert.deepEqual(app.log, []);
+    const rooms = await page(atHeader); await toRoom(rooms, 'satellites'); await toRoom(rooms, 'connect');
+    assert.deepEqual(rooms.log, []); seated(rooms, true, 'two rooms that are not FACE');
+});
+
+test('the window changes, or the page goes out of sight, during a flight: the clock is in its seat at once', async (t) => {
+    t.after(() => { document.visibilityState = 'visible'; });
+    for (const [section, opts] of [['timing', flat], ['display', atHeader]]) for (const [what, act] of [['resize', (app) => app.handleResize()], ['hidden', (app) => { document.visibilityState = 'hidden'; app.onVis(); }]]) {
+        document.visibilityState = 'visible';
+        const app = await page({ ...opts, held: ['stageClock'] }); app.go(section); await app.began('stageClock');
+        act(app); seated(app, section === 'timing', `${section}, ${what}`);
+        await until(() => !app._moving, 'the end'); seated(app, section === 'timing', `${section}, ${what}`);
+        assert.equal(app.clock().length, 1); assert.deepEqual([app.rv().stageUp, app.state.phase], [false, 'app']);
+    }
+    // A fold on FACE too.
+    document.visibilityState = 'visible'; const app = await page(flat); app.props.stackFoldTempo = 2; app.setFacePose('stacked');
+    document.visibilityState = 'hidden'; app.onVis(); assert.deepEqual([app._faceFolding, app.state.facePose], [false, 'stacked']); seated(app, false, 'the fold');
+});
+
+test('a flight that fails leaves the clock in the seat of the open room', async (t) => {
+    const lost = errors(t);
+    for (const [section, opts] of [['timing', flat], ['display', atHeader]]) {
+        const app = await page(opts), { animate } = app.els.stageClock; lost.length = 0;
+        app.els.stageClock.animate = () => { throw new Error('animate'); };
+        await toRoom(app, section); assert.deepEqual(lost.map((a) => a.at(-1).message), ['animate']); seated(app, section === 'timing', section);
+        app.els.stageClock.animate = animate; await toRoom(app, section === 'timing' ? 'display' : 'timing'); assert.equal(app.clock().length, 1, 'the next one plays');
+    }
+});
+
+test('a face is painted while it shows, and before the page shows it', async () => {
+    const app = await page({ ...flat, held: ['stageClock'] }), seen = [], at = () => (app.state.pocketHas ? 'pocket' : app.stageShows);
+    const face = (k) => ({ setStandby: (on) => seen.push([k, 'blank ' + on, at()]), applyDeviceFrame: () => seen.push([k, 'row', at()]), setInverted: (open) => seen.push([k, 'stands ' + open, at()]), render: () => seen.push([k, 'drawn', at()]), turn() {}, resize() {}, setColonMode() {}, setBrightness() {}, setSegField() {} });
+    app.faces = Object.fromEntries(app.EMU_FACES.map((k) => [k, face(k)]));
+    const of = (what) => { const all = seen.splice(0).filter((s) => s[1] === what).map((s) => s[0]); return [...new Set(all)].sort(); };
+    const FACE = ['dispDate', 'dispTime'], STAGE = ['entryDate', 'entryTime'], HEADER = ['hdrDate', 'hdrTime'];
+    app.driveEmu(); assert.deepEqual(of('row'), FACE); app.nextFrame(); assert.deepEqual(of('drawn'), FACE, 'the loop draws no other');
+    app.state.standby = true; app.driveEmu(); assert.deepEqual(of('blank true'), [...FACE, ...STAGE, ...HEADER], 'BLANK reaches all of them when it changes');
+    app.go('timing'); await app.began('stageClock');
+    const begin = seen.filter((s) => s[2] === 'fly');
+    assert.deepEqual([[...new Set(begin.filter((s) => s[1] === 'row').map((s) => s[0]))].sort(), begin.filter((s) => s[1].startsWith('blank'))], [[...FACE, ...STAGE], []]);
+    assert.ok(seen.some((s) => s[0] === 'entryDate' && s[1] === 'stands true'), 'the date row is the right way up'); seen.length = 0;
+    app.nextFrame(); assert.deepEqual(of('row'), [...FACE, ...STAGE]);
+    app.clock()[0].finish(); await until(() => !app._moving, 'the landing');
+    assert.deepEqual(seen.filter((s) => s[1] === 'row' && s[2] === 'pocket').map((s) => s[0]).sort(), [...FACE, ...HEADER], 'in the frame in which the clock lands'); seen.length = 0;
+    app.nextFrame(); assert.deepEqual(of('drawn'), [...FACE, ...HEADER]);
+    // REVIEW and Standby have another painter.
+    app.paintFaceAt(Date.now()); assert.deepEqual(of('row'), [...FACE, ...HEADER]);
+});
+
+test('a face that dc-lite builds while the clock is blank is dark from the start', async () => {
+    const app = await startApp({ pccd: false }), said = []; app.state.standby = true;
+    app.CFSVG = { createClockFaceSVG: () => ({ setStandby: (on) => said.push('blank ' + on), setInverted: () => said.push('stands'), render: () => said.push('drawn'), resize() {}, destroy() {} }) };
+    const had = document.createElement; document.createElement = () => ({ style: {} });
+    try { app.initEl('dispDate', { style: {}, parentElement: { querySelector: () => null, appendChild() {} } }); } finally { document.createElement = had; }
+    assert.equal(said[0], 'blank true');
 });

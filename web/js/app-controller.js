@@ -88,6 +88,8 @@ class Component extends DcLite {
     barFit: 0,            // how much that bar gives up to stay clear of the clock (barLevel)
     full: false,          // the page fills the screen
     lifted: false,        // the clock of the stage is off its floor: it folds or flies
+    flying: false,        // the clock of the stage flies between FACE and the header, above the open app
+    pocketHas: false,     // the clock is in the pocket of the header, or folds there. Else it is on FACE, or in the air
     docked: false, drawerOpen: false, hdrPose: 'open',
     facePose: (kept.get('pccweb.facePose')) || 'flat',
     // The front of the drawn clock: mitxela's smoked acrylic front, or the bare clock. Not every clock has the front.
@@ -170,6 +172,7 @@ class Component extends DcLite {
       theme: savedTheme,
       section: savedSec && this.SECTIONS.includes(savedSec) ? savedSec : 'display',
     }, () => this.paintBar());
+    this.state.pocketHas = this.state.section !== 'display';
     this.reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (this.reduced) this.state.globeRotate = false;
     // Where the firmware in this page comes from, for UPDATES. build.mjs writes it; without a build there are dashes.
@@ -258,7 +261,7 @@ class Component extends DcLite {
     document.addEventListener('pointerdown', this.onPointerDown);
     // A page that is out of sight plays no animation. The clock is in its place at once.
     this.onVis = () => {
-      if (document.visibilityState === 'hidden') { this._lit = null; this.endMove(); }      // the browser has let the wake lock go
+      if (document.visibilityState === 'hidden') { this._lit = null; this.settleClock(); }      // the browser has let the wake lock go
       else this.stayLit();
     };
     document.addEventListener('visibilitychange', this.onVis);
@@ -330,6 +333,7 @@ class Component extends DcLite {
         f = this.CF.createClockFace(el, Object.assign({}, faceDefs[name], { tokens: this.faceTokens() }));
       }
       this.faces[name] = f;
+      this.blankFace(f);                    // before the browser has seen it: a new face is dark at once, with no fade
       if (name === 'hdrDate' || name === 'dispDate') f.setInverted(true);
       if (name === 'entryDate') f.setInverted(!!this.rig && this.rig.pose === 'flat');
       if (name === 'hdrDate' || name === 'hdrTime') this.sizeHdrBar(); // faithful miniature — board aspect + hinge
@@ -435,10 +439,14 @@ class Component extends DcLite {
   }
   allFaces(fn) { for (const k of Object.keys(this.faces || {})) { const f = this.faces[k]; if (!f) continue; try { fn(f, k); } catch (e) {} } }
 
-  /// 'down': the app is open, and nobody sees the stage.
-  get stageShows() { return this.state.phase === 'app' ? 'down' : 'up'; }
-  /// A face of the stage's clock while the stage is down. No painter spends time on it. toStage() paints it before it comes up.
-  unseen(name) { return this.stageShows === 'down' && (name === 'entryTime' || name === 'entryDate'); }
+  /// 'down': the app is open, and nobody sees the stage. 'fly': only its clock is there, on its way over the open app.
+  get stageShows() { return this.state.phase !== 'app' ? 'up' : this.state.flying ? 'fly' : 'down'; }
+  /// A face that nobody sees: of the stage's clock while the stage is down, of the header's while its pocket is empty. No
+  /// painter spends time on it. Who brings it back paints it first (repaintFace).
+  unseen(name) {
+    if (name === 'entryTime' || name === 'entryDate') return this.stageShows === 'down';
+    return this.hdrEmpty && (name === 'hdrTime' || name === 'hdrDate');
+  }
   // The faces of the clock: the stage, the header and FACE. The firmware in the emulator draws them all (driveEmu).
   EMU_FACES = ['entryTime', 'entryDate', 'hdrDate', 'hdrTime', 'dispDate', 'dispTime'];
 
@@ -704,7 +712,7 @@ class Component extends DcLite {
       const f = this.faces[k];
       if (!f) continue;
       this.blankFace(f);
-      if (this.unseen(k) || (this.hdrEmpty && (k === 'hdrDate' || k === 'hdrTime'))) continue;      // no clock in the pocket
+      if (this.unseen(k)) continue;
       // Track colon/brightness PER FACE: dc-lite may recreate a face (new object) whose colon
       // defaults to heartbeat, so a global "changed?" gate would leave it flashing.
       if (f._emuColon !== colon) { f.setColonMode(colon); f._emuColon = colon; }
@@ -735,7 +743,7 @@ class Component extends DcLite {
       return;
     }
     for (const t of targets) {
-      if ((t === this.faces.hdrTime && this.hdrEmpty) || (t === this.faces.entryTime && this.unseen('entryTime'))) continue;
+      if (this.unseen(t === this.faces.hdrTime ? 'hdrTime' : t === this.faces.entryTime ? 'entryTime' : 'dispTime')) continue;
       const field = t.computeField({ time: frame.time }, Date.now());
       const geo = t.segGeometry();
       for (const e of geo.els) {
@@ -1138,14 +1146,23 @@ class Component extends DcLite {
     this._moving = true;
     try { return await fn(); } catch (e) {
       console.error('[pcc] a move of the clock failed:', e);
-      try { this.endMove(); } catch (e2) { console.error('[pcc] the clock is not in its place:', e2); }
+      try { this.settleClock(); } catch (e2) { console.error('[pcc] the clock is not in its place:', e2); }
     } finally {
       const next = this._next; this._next = null;
       if (next) next(true); else this._moving = false;
     }
   }
-  /// The clock is where its move takes it, at once.
-  endMove() { if (this.state.phase === 'leaving') this.jumpToApp(); else if (this.state.lifted) this.restOnStage(); }
+  /// The clock is where its move takes it, at once: at rest on the stage, or in the seat of the open room.
+  settleClock() {
+    const { phase, lifted, section } = this.state;
+    if (phase === 'leaving') this.jumpToApp();
+    else if (phase !== 'app') { if (lifted) this.restOnStage(); }
+    else {
+      this.endFaceFold();
+      if (this.els.dispBar) this.els.dispBar.style.visibility = '';
+      this.landIn(section !== 'display');
+    }
+  }
   endPlays() { this._flight = null; for (const a of this._plays.splice(0)) { try { a.cancel(); } catch (e) {} } }
 
   sizeFaceCanvas(key, canvas, holder) {
@@ -1188,10 +1205,7 @@ class Component extends DcLite {
     if (!this.canAnimate()) { this.jumpToApp(); return; }
     await new Promise((drawn) => this.setState({ phase: 'leaving' }, drawn));      // FACE is laid out now, and can be measured
     if (this.state.phase !== 'leaving') return;
-    // The clock lands in the pose of the clock on FACE.
-    const E = this.els, wide = E.dispWrap ? E.dispWrap.clientWidth : 0, tempo = 1 / (this.props.foldTempo || 1);
-    const pose = (wide > 1 ? this.facePoseIn(this.faceWidth(E.dispWrap)) : this.state.facePose) === 'stacked' ? 'stacked' : 'flat';
-    this.setState({ facePose: pose });
+    const pose = this.takeBayPose(), tempo = 1 / (this.props.foldTempo || 1);      // it lands in the pose of the clock on FACE
     if (this.rig.pose !== pose) {
       this.setState({ lifted: true });
       await this.glide(this.foldAt[this.rig.pose], 377);
@@ -1201,11 +1215,21 @@ class Component extends DcLite {
     await this.sleep(190 * tempo);
     if (this.state.phase === 'leaving') await this.flyToBay();
   }
+  /// The clock on FACE has the pose for the width that it has now.
+  takeBayPose() {
+    const wrap = this.els.dispWrap, wide = wrap && wrap.clientWidth > 1;
+    const facePose = (wide ? this.facePoseIn(this.faceWidth(wrap)) : this.state.facePose) === 'stacked' ? 'stacked' : 'flat';
+    this.setState({ facePose });
+    return facePose;
+  }
   /// Clock only: the clock goes from its place on FACE to the stage. There it folds, if it stands in another pose. While it
   /// folds on FACE this waits.
   async showStage() {
     const here = () => this.state.phase === 'app' && this.state.section === 'display';
-    if (here()) await this.move(() => (here() ? this.leaveBay() : null));
+    if (here()) await this.move(async () => {
+      if (this.state.pocketHas) await this.changeSeat();      // this took the place of the move that brings it to FACE
+      if (here()) await this.leaveBay();
+    });
   }
   async leaveBay() {
     const E = this.els, bar = E.dispBar, r = bar && bar.getBoundingClientRect(), was = this.state.facePose === 'stacked' ? 'stacked' : 'flat', pose = this.state.stagePose;
@@ -1281,7 +1305,7 @@ class Component extends DcLite {
   jumpToApp() {
     const { dispBar } = this.els, left = this.state.phase !== 'app' && this.state.phase !== 'boot';
     if (dispBar) dispBar.style.visibility = '';                            // flyToBay hides it until the clock has landed
-    this.setState({ phase: 'app', docked: true, barRest: false, lifted: false }, () => { const key = this.els.clockOnly || this.els.main; if (left && key) key.focus({ preventScroll: true }); });      // FACE is in the page then
+    this.setState({ phase: 'app', docked: true, barRest: false, lifted: false, flying: false, pocketHas: this.state.section !== 'display' }, () => { const key = this.els.clockOnly || this.els.main; if (left && key) key.focus({ preventScroll: true }); });      // FACE is in the page then
     this.layStage();
   }
 
@@ -1641,8 +1665,11 @@ class Component extends DcLite {
   /// A pose key of FACE. Without motion there is nothing to wait for.
   setFacePose(pose) {
     if (this._faceFolding || pose === this.state.facePose) return;
-    const fold = () => this.foldFacePose(pose === 'stacked');
-    return this.canAnimate() ? this.move(fold) : fold();
+    if (!this.canAnimate()) return this.foldFacePose(pose === 'stacked');
+    return this.move(async () => {
+      if (this.state.pocketHas) await this.changeSeat();      // this took the place of the move that brings it to FACE
+      await this.foldFacePose(pose === 'stacked');
+    });
   }
 
 
@@ -1667,8 +1694,8 @@ class Component extends DcLite {
   HDR_MIN_H = 24;   // a lower docked clock cannot be read
   // The narrowest docked clock that can be read: open it is two boards wide, folded one board wide and two rows high.
   hdrNeeds(pose) { const M = this.MM; return pose === 'closed' ? M.W * this.HDR_MIN_H / (2 * M.H) : 2 * M.W * this.HDR_MIN_H / M.H; }
-  // The clock is on FACE. The pocket shows its outline.
-  get hdrEmpty() { return this.state.section === 'display'; }
+  // The clock is on FACE, or in the air. The pocket shows its outline.
+  get hdrEmpty() { return !this.state.pocketHas; }
   // Hidden for want of width, the docked clock comes back when it fits again. The 24 px keep it from flickering.
   hdrUnhide() { if (this.state.hdrAutoHide && this.hdrDockAvail() >= this.hdrNeeds('closed') + 24) this.setState({ hdrAutoHide: false }); }
 
@@ -1747,7 +1774,8 @@ class Component extends DcLite {
 
   handleResize() {
     if (!this.ready) return;
-    if (this.state.phase === 'leaving') this.jumpToApp();      // the clock is on its way to a place that has moved
+    // A clock on its way goes to a place that has moved: it is there at once.
+    if (this.state.phase === 'leaving' || this.state.flying) this.settleClock();
     else if (this.state.phase !== 'app') this.restOnStage();   // also a clock that folds or comes
     this.sizeDispBar();
     this.sizeHdrBar();
@@ -2408,8 +2436,8 @@ class Component extends DcLite {
   go(sec) {
     const prevSec = this.state.section;
     (this._lastSub = this._lastSub || {})[this.roomOf(sec)] = sec; // remember the sub-tab per room
-    this.traverseClock(prevSec, sec);   // measure the source BEFORE the rerender (setState is microtask-coalesced)
     this.setState({ section: sec }, () => { const tab = this.els.tabs && this.els.tabs.querySelector('[aria-current="page"]'); if (tab && tab.scrollIntoView) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); this.sizeHdrBar(); this.hdrUnhide(); this.drawCharts(); });
+    this.traverseClock(prevSec, sec);        // the page is drawn again after this (dc-lite.js), so the seat that the clock leaves is still in it
     kept.set('pccweb.section', sec);
     if (this.els.main) this.els.main.scrollTop = 0;
     if (sec !== 'datalink') this.endFlash();
@@ -2426,59 +2454,54 @@ class Component extends DcLite {
     }
   }
 
-  // THE TRAVERSE (Act II of the presentation grammar): the clock never teleports between its two
-  // homes. Crossing the FACE-room boundary, the SAME flat clock flies between the header dock and
-  // the hero slot — a translate+scale of one object (same pose, so no fold is owed; pose changes
-  // fold, relocations slide). Mechanics: the source box is measured BEFORE the rerender swaps the
-  // mounts (setState coalesces to a microtask, so the old DOM is still live here), then two rAFs
-  // later the destination is sized and the destination ELEMENT plays from the source box to rest
-  // (FLIP) — a handoff between the two real elements, pixel-continuous at both ends. Skipped when
-  // the dock is folded (desk pose ≠ flat: that relocation would owe a fold — a later act), hidden,
-  // or animation is unavailable.
+  // ---- between FACE and the header. The room that opens is drawn at once and can be used. The clock of the stage flies
+  // above it, from the seat that the clock leaves to the other one. Until it lands neither seat shows a clock.
+  /// Another room opens. If the clock has its seat elsewhere now, it goes there.
   traverseClock(prev, sec) {
-    if (prev === sec || this.state.phase !== 'app' || !this.state.docked) return;
-    const entering = sec === 'display' && prev !== 'display';
-    const leaving = prev === 'display' && sec !== 'display';
-    if (leaving) this.endFaceFold();        // its place leaves the page
-    if ((!entering && !leaving) || !this.canAnimate()) return;
-    if (this.state.hdrPose !== 'open' || this.state.hdrAutoHide || this._hdrFolding) return;
-    const fly = (el, src, z) => {
-      const dst = el.getBoundingClientRect();
-      if (!dst.width || !src.width) return;
-      el.style.transformOrigin = '0 0';
-      el.style.zIndex = z;
-      const s = src.width / dst.width;
-      this._travLast = { dir: entering ? 'in' : 'out', dx: Math.round(src.left - dst.left), dy: Math.round(src.top - dst.top), s: +s.toFixed(3) };
-      const a = el.animate(
-        [{ transform: 'translate(' + (src.left - dst.left) + 'px,' + (src.top - dst.top) + 'px) scale(' + s + ')' },
-         { transform: 'none' }],
-        { duration: 380, easing: 'cubic-bezier(.55,.02,.14,1)' });
-      const land = () => { el.style.transform = ''; el.style.zIndex = ''; };
-      a.onfinish = land; a.oncancel = land;
-    };
-    // Two rAFs let the swap render and the destination get sized — but raced against a timeout so a
-    // throttled-rAF environment still flies (same defensive shape as settle()).
-    const frames = () => Promise.race([this.raf2(), this.sleep(90)]);
-    if (entering) {
-      const dock = this.els.dockSlot && this.els.dockSlot.querySelector('[data-dockbar]');
-      const src = dock && dock.getBoundingClientRect();
-      if (!src || src.width < 10) return;
-      frames().then(() => {
-        const bar = this.els.dispBar; if (!bar) return;
-        this.sizeDispBar();
-        fly(bar, src, '5');
-      });
-    } else {
-      const bar = this.els.dispBar;
-      const src = bar && bar.getBoundingClientRect();
-      if (!src || src.width < 10) return;
-      frames().then(() => {
-        this.sizeHdrBar();
-        const dock = this.els.dockSlot && this.els.dockSlot.querySelector('[data-dockbar]');
-        if (!dock) return;
-        fly(dock, src, '80');
-      });
-    }
+    if ((prev === 'display') === (sec === 'display')) return;
+    if (this.state.phase !== 'app') { this.setState({ pocketHas: sec !== 'display' }); return; }
+    this.endFaceFold();                     // its seat leaves the page
+    const from = prev === 'display' ? this.bayClock() : null;
+    // Without motion nothing waits, except for a fold in the header that has begun.
+    if (!this.canAnimate() && !this._hdrFolding) { this.settleClock(); return; }
+    return this.move(() => this.changeSeat(from));
+  }
+  /// The clock in a seat: its box in px of the window, and its pose. null: it is not laid out.
+  clockAt(el, stacked) {
+    const r = el && el.getBoundingClientRect();
+    return r && r.width ? { pose: stacked ? 'stacked' : 'flat', x: r.left, y: r.top, w: r.width, h: r.height } : null;
+  }
+  bayClock() { return this.clockAt(this.els.dispBar, this.state.facePose === 'stacked'); }
+  pocketClock() {
+    const slot = this.els.dockSlot;
+    return this.state.hdrAutoHide || !slot ? null : this.clockAt(slot.querySelector('[data-dockbar]'), this.state.hdrPose === 'closed');
+  }
+  /// The clock goes to the seat of the open room. `from`: where it was on FACE, which has left the page.
+  async changeSeat(from) {
+    const toPocket = this.state.section !== 'display';
+    if (this.state.phase !== 'app' || toPocket === this.state.pocketHas) return;
+    await new Promise((drawn) => this.setState({}, drawn));      // the other seat is in the page now, and can be measured
+    if (toPocket) { this.sizeHdrBar(); this.hdrUnhide(); } else { this.takeBayPose(); this.sizeDispBar(); }
+    const bay = toPocket ? from : this.bayClock(), pocket = this.pocketClock();
+    if (!this.canAnimate() || !bay || !pocket || !this.els.stageClock) this.landIn(toPocket);
+    else if (bay.pose !== pocket.pose) this.landIn(toPocket);      // a fold belongs to this move, and there is none yet
+    else await this.flyBetween(bay, pocket, toPocket);
+  }
+  /// One flight, with the same pose at both ends. The clock is laid at the size of FACE, the larger one, in both directions.
+  async flyBetween(bay, pocket, toPocket) {
+    this.standRig(bay.pose);
+    this.layRig({ pose: bay.pose, k: bay.w / (bay.pose === 'flat' ? 2 : 1) / this.MM.W, x: bay.x, y: bay.y });
+    this.setState({ flying: true, lifted: true, pocketHas: false });
+    this.repaintFace();                     // while the stage was down nobody painted its clock
+    const there = mapBox(this.rig, this.rig, pocket), [start, end] = toPocket ? ['none', there] : [there, 'none'];
+    await this.flight(this.els.stageClock, start, end, 520 / (this.props.foldTempo || 1), FOLD_EASE);
+    if (this.state.flying) this.landIn(toPocket);
+  }
+  /// The clock is in the pocket, or on FACE, and nothing flies.
+  landIn(pocket) {
+    this.setState({ flying: false, lifted: false, pocketHas: pocket });
+    this.endPlays();
+    this.repaintFace();                     // the clock in the pocket is painted before the page shows it
   }
 
   // The redesign collapses the ten sections into four rooms; each room routes to one or more
@@ -2928,6 +2951,7 @@ class Component extends DcLite {
       onExitReview: () => this.exitReview(),
       // The stage: the clock alone, above the page. While it is up the page behind it cannot be reached.
       stageUp: st.phase !== 'app', stageState: this.stageShows, stageIdle: st.phase === 'app',
+      bayAway: st.phase !== 'app' || st.flying || st.pocketHas,        // the clock is not on FACE, or still in the air
       stageTone: this.drop.tone, stageSun: this.drop.says, stageLine: ci.state + ', ' + ci.sub,
       // A picture that is not of a clock now says so, also when the bar is gone.
       stageBadge: this._reviewing ? 'REVIEW' : this.appMode() === 'simulation' ? 'SIMULATION' : '',
@@ -2937,7 +2961,7 @@ class Component extends DcLite {
       // half-width, single-row clock, still ticking (the real Mk IV keeps showing time when folded;
       // the firmware has no fold sensor). hdrAutoHide remains the last resort for headers too
       // narrow even for the closed pose.
-      hdrDocked: st.docked && st.section !== 'display',                // on a phone the clock takes the place of the name
+      hdrDocked: st.docked && (st.section !== 'display' || st.pocketHas),      // on a phone the clock takes the place of the name
       hdrBarOn: st.docked && !st.hdrAutoHide,                          // the pocket is in the page
       hdrEmpty: this.hdrEmpty,                                         // the clock is not in it
       hdrFoldTitle: st.hdrPose === 'closed' ? 'Unfold the clock' : 'Fold the clock shut',
