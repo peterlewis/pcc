@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PHI, stageRest, stageFold, bayRest, bayFree, mapBox, barLevel } from '../js/stage-measures.js';
+import { PHI, stageRest, stageFold, bayRest, bayFree, mapBox, barLevel, barEdge } from '../js/stage-measures.js';
 import { PANE } from '../js/clock-parts.js';
 
 const board = { W: PANE.x1 - PANE.x0, H: PANE.h }, { W, H } = board;
@@ -111,4 +111,59 @@ test('the bar takes less room where it would touch the clock', () => {
     const heights = [89, 55, 55, 34];
     assert.deepEqual([200, 110, 100, 70, 10].map((room) => barLevel(room, heights)), [0, 1, 2, 3, 3]);
     assert.deepEqual([136, 135, 102, 101, 81, 80].map((room) => barLevel(room, heights)), [0, 1, 1, 2, 2, 3], 'at the limits');
+});
+
+// ---- a phone with a notch
+const NONE = { top: 0, right: 0, bottom: 0, left: 0 }, INSETS = [{ left: 47 }, { right: 47 }, { bottom: 21 }, { left: 47, right: 47, bottom: 21 }, { top: 59, bottom: 34 }, { top: 47, right: 47, bottom: 21, left: 47 }, { top: 130 }].map((some) => ({ ...NONE, ...some }));
+const isInside = (b, w, h, safe, what) => assert.ok(b.x >= safe.left - 1e-9 && b.y >= safe.top - 1e-9 && b.x + b.w <= w - safe.right + 1e-9 && b.y + b.h <= h - safe.bottom + 1e-9, `${what}: ${JSON.stringify(b)}`);
+const withInsets = (check) => { for (const [w, h] of SIZES) for (const safe of INSETS) check(w, h, safe, `${w} by ${h}, ${JSON.stringify(safe)}`); };
+
+test('with no insets the stage has the measures that it had', () => {
+    for (const [w, h] of SIZES) {
+        for (const pose of POSES) assert.deepEqual(stageRest(w, h, board, pose, NONE), stageRest(w, h, board, pose));
+        assert.deepEqual(stageFold(w, h, board, NONE), stageFold(w, h, board));
+    }
+});
+
+test('the clock keeps clear of the insets, and is the largest that fits', () => {
+    withInsets((w, h, safe, at) => {
+        for (const pose of POSES) {
+            const r = stageRest(w, h, board, pose, safe), { clock, side } = r, rows = pose === 'stacked' ? 2 : 1, says = `${at}, ${pose}`;
+            isInside(clock, w, h, safe, says);
+            isNear(clock.w / clock.h, (pose === 'stacked' ? W : 2 * W) / (rows * H), 1e-9, says + ': its shape');
+            isNear(clock.y + clock.h, r.base, 1e-9, says + ': it stands on the floor'); assert.equal(r.horizon, Math.round(h / PHI), says);
+            // One percent larger, and it would pass one of its limits.
+            const width = w - Math.max(side, safe.left) - Math.max(side, safe.right);
+            assert.ok(1.01 * clock.w > width || 1.01 * clock.h > h * rows / PHI ** 3 || r.base - 1.01 * clock.h < safe.top + 1, says + ': it can be larger');
+            // Its light and its shade are under it.
+            for (const under of [r.spill, r.shade]) isNear(under.x + under.w / 2, clock.x + clock.w / 2, 1e-9, says);
+        }
+    });
+    // It leaves the middle only for an inset, and by no more than it needs.
+    const notch = { ...NONE, left: 47 }, flat = stageRest(844, 390, board, 'flat', notch), stacked = stageRest(844, 390, board, 'stacked', notch);
+    isNear(flat.clock.x, 47, 1e-9, 'flat'); isNear(844 - flat.clock.x - flat.clock.w, 844 / PHI ** 7, 1e-9, 'flat, the other side');
+    assert.deepEqual(stacked, stageRest(844, 390, board, 'stacked'), 'stacked it has room');
+});
+
+test('the fold keeps clear of the insets in every frame', () => {
+    const turn = ([x, y], [px, py], deg) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180), dx = x - px, dy = y - py; return [px + dx * c + dy * s, py - dx * s + dy * c]; };
+    withInsets((w, h, safe, at) => {
+        const f = stageFold(w, h, board, safe), p = 6 * f.k, right = W * f.k, top = -H * f.k;
+        for (const pose of POSES) { isInside(f[pose], w, h, safe, `${at}, ${pose}`); assert.ok(f.k <= stageRest(w, h, board, pose, safe).k + 1e-9, at); }
+        for (let a = 0; a <= 90; a += 5) for (let b = 0; b <= 90; b += 5) for (const corner of [[0, top], [right, top], [right, 0], [0, 0]]) {
+            const [x, y] = turn(turn(corner, [p, -p], b), [p, p], a); isInside({ x: f.hinge.x + x, y: f.hinge.y + y, w: 0, h: 0 }, w, h, safe, `${at}, link ${a}°, board ${b}°`);
+        }
+    });
+});
+
+test('the bar is above the lower inset, and clear of the clock where it can be', () => {
+    assert.deepEqual([0, 1, 2, 3].map((level) => barEdge(level)), [34, 34, 13, 13]);
+    assert.deepEqual([0, 1, 2, 3].map((level) => barEdge(level, 21)), [34, 34, 21, 21]);
+    assert.deepEqual([0, 1, 2, 3].map((level) => barEdge(level, 55)), [55, 55, 55, 55]);
+    const heights = [89, 55, 55, 34];
+    assert.deepEqual([136, 135, 102, 101, 89, 88].map((room) => barLevel(room, heights, 21)), [0, 1, 1, 2, 2, 3], 'at the limits');
+    withInsets((w, h, safe, at) => { for (const pose of POSES) {
+        const { base } = stageRest(w, h, board, pose, safe), level = barLevel(h - base, heights, safe.bottom), edge = barEdge(level, safe.bottom);
+        assert.ok(edge >= safe.bottom && edge + heights[level] + 13 <= h - base, `${at}, ${pose}`);
+    } });
 });

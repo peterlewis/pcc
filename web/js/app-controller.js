@@ -20,7 +20,7 @@ import { REC as PF_REC, RANGE as PF_RANGE, modelStream, runPrefilter } from './p
 import { retryDelay, shouldConnect } from './reconnect.js?v=1';
 import { horizon } from './horizon.js?v=1';
 import { HEAD, PANE, PIVOT, partList } from './clock-parts.js?v=3';
-import { barLevel, bayFree, bayRest, mapBox, stageFold, stageRest } from './stage-measures.js?v=1';
+import { NO_INSETS, barEdge, barLevel, bayFree, bayRest, mapBox, stageFold, stageRest } from './stage-measures.js?v=2';
 import { DROPS, backdrop, ownColour } from './backdrops.js?v=1';
 import * as DL from './datalink/transmission.js?v=1';
 import { decodeWatch } from './datalink/datalink-decode.mjs?v=1';
@@ -1021,9 +1021,22 @@ class Component extends DcLite {
   }
   /// The clock of the stage is drawn in this pose, and nobody has turned it: its date row is the right way up at once.
   standRig(pose) { if (this.faces.entryDate) this.faces.entryDate.setInverted(pose === 'flat'); }
+  /// How far the notch and the home indicator of a phone come into the window, as the last layout of the stage found it. The
+  /// browser gives these to a style only, so an element that nobody sees has them as its padding.
+  safe = NO_INSETS;
+  readInsets() {
+    if (!document.body) return NO_INSETS;
+    if (!this._probe) {
+      this._probe = document.createElement('div');
+      this._probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;' + Object.keys(NO_INSETS).map((side) => `padding-${side}:env(safe-area-inset-${side})`).join(';');
+      document.body.appendChild(this._probe);
+    }
+    const css = getComputedStyle(this._probe), px = (v) => parseFloat(v) || 0;
+    return { top: px(css.paddingTop), right: px(css.paddingRight), bottom: px(css.paddingBottom), left: px(css.paddingLeft) };
+  }
   /// The clock at rest on the stage, and the wall and the floor behind it, for the window as it is.
   layStage() {
-    const E = this.els, pose = this.state.stagePose, rest = stageRest(window.innerWidth, window.innerHeight, this.MM, pose);
+    const E = this.els, pose = this.state.stagePose, safe = this.safe = this.readInsets(), rest = stageRest(window.innerWidth, window.innerHeight, this.MM, pose, safe);
     this.standRig(pose);
     this.layRig({ pose, k: rest.k, x: rest.clock.x, y: rest.clock.y });
     layRoom(E.stageWall, E.stageFloor, E.stageSpill, E.stageShade, rest);
@@ -1034,8 +1047,9 @@ class Component extends DcLite {
   fitBar() {
     const bar = this.els.stageBar;
     if (!bar || this.state.phase === 'app') return;
-    const heights = [0, 1, 2, 3].map((n) => { bar.dataset.fit = n; return bar.offsetHeight; }), barFit = barLevel(this._underClock, heights);
+    const heights = [0, 1, 2, 3].map((n) => { bar.dataset.fit = n; return bar.offsetHeight; }), barFit = barLevel(this._underClock, heights, this.safe.bottom), edge = barEdge(barFit, this.safe.bottom);
     bar.dataset.fit = barFit;
+    bar.style.bottom = edge > barEdge(barFit) ? edge + 'px' : '';      // else the kit has it
     this._barSaid = bar.textContent;
     this.setState({ barFit });
   }
@@ -1264,12 +1278,12 @@ class Component extends DcLite {
     await this.flight(E.stageClock, mapBox(this.rig, this.rig, bay), 'none', dur, FOLD_EASE);
     if (was !== pose) {
       if (this.state.lifted) await this.foldOnStage(pose);
-      if (this.state.lifted) await this.glide(stageRest(window.innerWidth, window.innerHeight, this.MM, pose).clock, 377);
+      if (this.state.lifted) await this.glide(stageRest(window.innerWidth, window.innerHeight, this.MM, pose, this.safe).clock, 377);
     }
     if (this.state.lifted) this.restOnStage();
   }
   /// The boxes of the clock for its fold on the stage, in the window as it is.
-  get foldAt() { return stageFold(window.innerWidth, window.innerHeight, this.MM); }
+  get foldAt() { return stageFold(window.innerWidth, window.innerHeight, this.MM, this.safe); }
   /// The clock of the stage flies from where it lies to this box of the window.
   glide(box, ms) { return this.flight(this.els.stageClock, 'none', mapBox(this.rig, this.rig, box), ms / (this.props.foldTempo || 1), FOLD_EASE); }
   /// The fold of the clock on the stage, at the size at which it stays in the window. To flat the date board turns about
@@ -1298,7 +1312,7 @@ class Component extends DcLite {
       this.setState({ stagePose: pose, lifted: moves });
       if (moves) await this.glide(this.foldAt[was], 377);
       if (this.state.lifted) await this.foldOnStage(pose);
-      if (this.state.lifted) await this.glide(stageRest(window.innerWidth, window.innerHeight, this.MM, pose).clock, 377);
+      if (this.state.lifted) await this.glide(stageRest(window.innerWidth, window.innerHeight, this.MM, pose, this.safe).clock, 377);
       if (this.state.lifted || !moves) this.restOnStage();
     });
   }

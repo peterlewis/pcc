@@ -174,6 +174,30 @@ test('the clock of the stage is laid again when the window changes', async () =>
     assert.equal(app.state.phase, 'app', 'the clock that is on its way is there at once');
 });
 
+// A phone says how far its notch and its home indicator come into the page. The browser gives that to a style only.
+test('the stage keeps clear of the notch of a phone', async (t) => {
+    const app = await onStage(), safe = { top: 0, right: 0, bottom: 21, left: 47 }, { createElement } = document, css = globalThis.getComputedStyle, probes = []; let read = 0;
+    t.after(() => { document.createElement = createElement; delete document.body; globalThis.getComputedStyle = css; });
+    document.createElement = () => ({ style: {} }); document.body = { appendChild: (el) => probes.push(el) };
+    globalThis.getComputedStyle = (el) => (probes.includes(el) ? (read++, { paddingTop: safe.top + 'px', paddingRight: safe.right + 'px', paddingBottom: safe.bottom + 'px', paddingLeft: safe.left + 'px' }) : css(el));
+    window.innerWidth = 844; window.innerHeight = 390; app.els.stageBar = bar([999, 999, 55, 55]);
+    const lies = (box, what) => { for (const side of ['x', 'y', 'w', 'h']) near(app.rig[side], box[side], what + ', ' + side); };
+    app.state.stagePose = 'flat'; app.handleResize();
+    const rest = stageRest(844, 390, board, 'flat', safe); lies(rest.clock, 'at rest'); assert.ok(app.rig.x >= 47 - 1e-9);
+    assert.equal(read, 1, 'read once for a layout');
+    for (const side of ['top', 'right', 'bottom', 'left']) assert.ok(probes[0].style.cssText.includes(`padding-${side}:env(safe-area-inset-${side})`), side);
+    assert.equal(app.els.stageShade.style.left, Math.round(rest.shade.x) + 'px');
+    assert.deepEqual(app.foldAt, stageFold(844, 390, board, safe), 'the fold too');
+    assert.deepEqual([app.rv().barFit, app.els.stageBar.style.bottom], [2, '21px'], 'and the bar');
+    // The phone is turned: one probe, read again.
+    Object.assign(safe, { left: 0, right: 47, bottom: 0 }); app.handleResize();
+    lies(stageRest(844, 390, board, 'flat', safe).clock, 'turned'); assert.deepEqual([probes.length, read, app.els.stageBar.style.bottom], [1, 2, '']);
+    // The clock grows from the fold to its rest inside the same box.
+    app.canAnimate = () => true; app.props.foldTempo = 40; await app.setStagePose('stacked'); lies(stageRest(844, 390, board, 'stacked', safe).clock, 'stacked');
+    const last = app.log.findLast((a) => a.name === 'stageClock').frames, fold = stageFold(844, 390, board, safe).stacked;
+    assert.equal(last[1].transform, mapBox(fold, fold, stageRest(844, 390, board, 'stacked', safe).clock));
+});
+
 test('layRig lays both poses', async () => {
     const app = await onStage(), k = 2, W = app.MM.W * k, H = app.MM.H * k, E = app.els, calls = [];
     app.faces = { entryDate: { turn: (open) => calls.push(['turn', open]), setInverted: (open) => calls.push(['stand', open]), resize() {}, render() {} } };
