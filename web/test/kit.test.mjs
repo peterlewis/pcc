@@ -210,9 +210,27 @@ test('the stage lies above everything, and never cuts the clock', () => {
     assert.ok(z('.stage') > z('.pop'));
     assert.match(says('.stage__room'), /position:absolute; inset:0; overflow:hidden/);
     for (const part of ['.stage', '.stage__clock', '.stage__rig']) assert.doesNotMatch(says(part), /overflow|clip|contain/, part);
+    // mapBox() counts from the upper left corner of the clock (flyToBay).
+    assert.match(says('.stage__clock'), /transform-origin:0 0(;|$| )/);
     assert.match(says('.stage[data-state="down"]'), /visibility:hidden; pointer-events:none/);
     assert.match(says('.stage[data-state="fly"]'), /pointer-events:none/);
     assert.match(says('.stage__clock[data-pose]'), /-webkit-box-reflect:below 0 linear-gradient\(transparent 52\.8%, var\(--gloss\)\)/);
+});
+
+// The widest of the two rows gives the bar its width. In one row that wraps, the line would add its own width to that of
+// the keys, also when it lies under them.
+test('the bar of the stage is as wide as its keys, with its line under them', () => {
+    assert.match(says('.stage__bar'), /display:flex; flex-direction:column/);
+    assert.doesNotMatch(says('.stage__bar'), /flex-wrap/);
+    assert.match(says('.stage__bar'), /width:max-content; max-width:calc\(100% - 2 \* var\(--sp-4\)\)/);
+    assert.match(says('.stage__keys'), /display:flex;.*flex-wrap:wrap/);
+    assert.doesNotMatch(says('.stage__line'), /flex:/);
+    for (const page of ['index.html', 'kit.html']) {
+        const bar = read(page).match(/<div class="stage__bar"[\s\S]*?<\/section>|<div class="stage__bar"[^\n]*/)[0], [keys, line] = bar.split('<div class="line stage__line">');
+        assert.match(keys, /^<div class="stage__bar"[^>]*>\s*<div class="stage__keys">/, page);
+        assert.equal(keys.replace(/<input[^>]*>/, '').match(/<div\b/g).length - keys.match(/<\/div>/g).length, 1, page + ': the row of keys ends before the line');
+        assert.doesNotMatch(line, /<button/, page);
+    }
 });
 
 test('the bar of the stage rests, and takes less room', () => {

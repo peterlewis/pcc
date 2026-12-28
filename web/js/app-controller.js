@@ -432,8 +432,12 @@ class Component extends DcLite {
     if (this.els.cdInput) this.els.cdInput.value = this.msToLocalInput(ms);
     this.set2({ countdownTo: ms, mode: 'countdown', standby: false, diag: 'off' });
   }
-  allFaces(fn) { for (const k of Object.keys(this.faces || {})) { const f = this.faces[k]; if (!f) continue; try { fn(f); } catch (e) {} } }
+  allFaces(fn) { for (const k of Object.keys(this.faces || {})) { const f = this.faces[k]; if (!f) continue; try { fn(f, k); } catch (e) {} } }
 
+  /// 'down': the app is open, and nobody sees the stage.
+  get stageShows() { return this.state.phase === 'app' ? 'down' : 'up'; }
+  /// A face of the stage's clock while the stage is down. No painter spends time on it. toStage() paints it before it comes up.
+  unseen(name) { return this.stageShows === 'down' && (name === 'entryTime' || name === 'entryDate'); }
   // The faces of the clock: the stage, the header and FACE. The firmware in the emulator draws them all (driveEmu).
   EMU_FACES = ['entryTime', 'entryDate', 'hdrDate', 'hdrTime', 'dispDate', 'dispTime'];
 
@@ -697,7 +701,7 @@ class Component extends DcLite {
     const bright = Math.pow(this.state.brightness, this.state.gamma) * (emu.reveal ? emu.reveal() : 1);
     for (const k of this.EMU_FACES) {
       const f = this.faces[k];
-      if (!f || (this.hdrEmpty && (k === 'hdrDate' || k === 'hdrTime'))) continue;      // no clock in the pocket
+      if (!f || this.unseen(k) || (this.hdrEmpty && (k === 'hdrDate' || k === 'hdrTime'))) continue;      // no clock in the pocket
       // Track colon/brightness PER FACE: dc-lite may recreate a face (new object) whose colon
       // defaults to heartbeat, so a global "changed?" gate would leave it flashing.
       if (f._emuColon !== colon) { f.setColonMode(colon); f._emuColon = colon; }
@@ -728,7 +732,7 @@ class Component extends DcLite {
       return;
     }
     for (const t of targets) {
-      if (t === this.faces.hdrTime && this.hdrEmpty) continue;
+      if ((t === this.faces.hdrTime && this.hdrEmpty) || (t === this.faces.entryTime && this.unseen('entryTime'))) continue;
       const field = t.computeField({ time: frame.time }, Date.now());
       const geo = t.segGeometry();
       for (const e of geo.els) {
@@ -1027,20 +1031,21 @@ class Component extends DcLite {
   }
   /// The stage is up. It has the focus itself, not one of its keys: so Enter is Open, and the bar can go.
   toStage() {
-    this._idle = null;
-    this.setState({ phase: 'stage', barRest: false }, () => this.focusStage());
+    this.wakeBar();
+    this.setState({ phase: 'stage' }, () => this.focusStage());
+    this.repaintFace();                  // its clock was not painted while the stage was down
   }
   focusStage() { if (this.els.stage) this.els.stage.focus({ preventScroll: true }); }
   /// In each frame. The sky changes once a minute, and at once when the page shows another place. The bar goes 3 s after
-  /// the last movement, key or touch, and stays while the pointer is on it or the focus is in it.
+  /// the last movement, key or touch, and stays while the pointer is on it, the focus is in it, or the colour field may be open.
   stageTick(now) {
     if (this.state.phase !== 'stage') return;
     this._idle ??= now;
-    const bar = this.els.stageBar, held = !!bar && ((!this._touched && bar.matches(':hover')) || bar.contains(document.activeElement));
+    const bar = this.els.stageBar, held = this._choosing || !!bar && ((!this._touched && bar.matches(':hover')) || bar.contains(document.activeElement));
     if (!this.state.barRest && !held && Math.abs(now - this._idle) >= 3000) this.setState({ barRest: true });
     if (Math.abs(now - this._dressed.at) >= 60000 || this._dressed.place !== this.placeShown().name) this.dressStage();
   }
-  wakeBar() { this._idle = null; if (this.state.barRest) this.setState({ barRest: false }); }
+  wakeBar() { this._idle = null; this._choosing = false; if (this.state.barRest) this.setState({ barRest: false }); }
   /// The pointer on the stage. A touch that brings the bar back does nothing else: its click goes nowhere.
   onStagePointer(e) {
     if (this.state.phase !== 'stage') return;
@@ -1056,6 +1061,23 @@ class Component extends DcLite {
   /// The backdrop, or the colour of your own. The choice is kept.
   setStageDrop(name) { kept.set('pccweb.stageDrop', name); this.setState({ stageDrop: name }); this.dressStage(); }
   setStageOwn(colour) { const own = ownColour(colour); kept.set('pccweb.stageOwn', own); this.setState({ stageOwn: own }); this.setStageDrop('own'); }
+  /// The browser's colour field, for the backdrop of your own. Nothing says that it was closed with no new colour, so it
+  /// may be open until the next movement, key or change. The focus is never in it: it is on the key, or on the stage if
+  /// the pointer pressed that key.
+  openOwn(e) {
+    const field = this.els.stageOwn; if (!field) return;
+    this._ownKey = e.detail ? null : e.target.closest('button');
+    field.value = this.state.stageOwn;
+    field.click();
+    this._choosing = true;
+    if (this._ownKey) this._ownKey.focus();
+  }
+  endOwn() {
+    this.wakeBar();
+    if (document.activeElement !== this.els.stageOwn) return;
+    // The browser has put the focus into the field.
+    if (this._ownKey) this._ownKey.focus(); else this.focusStage();
+  }
   /// Full screen, on or off. The browser may refuse, and its own key ends it too: onFullScreen hears what is so.
   async toggleFull() {
     try { await (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()); } catch (e) {}
@@ -1648,7 +1670,7 @@ class Component extends DcLite {
         }
         this.driveEmu();
         this.stageTick(now);
-        this.allFaces((f) => f.render(now));
+        this.allFaces((f, k) => { if (!this.unseen(k)) f.render(now); });
         if (s.section === 'ground' && s.groundProj !== 'flat' && s.phase === 'app' && (s.globeRotate || this._globeDrag)) {
           // Long computed trails (24h ≈ 24k points) are costly to reproject each frame, so throttle
           // the rotating globe to ~18 fps and step 3× per redraw — smooth spin, a third of the cost.
@@ -2795,7 +2817,7 @@ class Component extends DcLite {
       ...(() => { const r = this.recorderState(); return { recLamp: r.lamp, recLampState: r.on && 'rec', onRecLamp: () => this.openRecorder() }; })(),
       onExitReview: () => this.exitReview(),
       // The stage: the clock alone, above the page. While it is up the page behind it cannot be reached.
-      stageUp: st.phase !== 'app', stageState: st.phase === 'app' ? 'down' : 'up', stageIdle: st.phase === 'app',
+      stageUp: st.phase !== 'app', stageState: this.stageShows, stageIdle: st.phase === 'app',
       stageTone: this.drop.tone, stageSun: this.drop.says, stageLine: ci.state + ', ' + ci.sub,
       // A picture that is not of a clock now says so, also when the bar is gone.
       stageBadge: this._reviewing ? 'REVIEW' : this.appMode() === 'simulation' ? 'SIMULATION' : '',
@@ -2817,14 +2839,10 @@ class Component extends DcLite {
       onHdrFold: () => this.foldHdrClock(st.hdrPose !== 'closed'),
       onHdrDockClick: () => { if (this.state.hdrPose === 'closed') this.foldHdrClock(false); },
       stageRests: st.barRest, stageLift: st.lifted, barFit: st.barFit,
-      drops: DROPS.map((k) => ({ k, name: k[0].toUpperCase() + k.slice(1), on: k === st.stageDrop, pick: () => {
-        const own = this.els.stageOwn;
-        this.setStageDrop(k);
-        if (k === 'own' && own) { own.value = st.stageOwn; own.focus(); own.click(); }
-      } })),
-      onStageOwn: (e) => this.setStageOwn(e.target.value), onStageOwnEnd: () => this.focusStage(),
-      // A key that the pointer pressed gives the focus back. The colour field keeps it while it is open.
-      onStageBar: (e) => { if (e.detail && st.phase === 'stage' && e.target.closest('button') && document.activeElement !== this.els.stageOwn) this.focusStage(); },
+      drops: DROPS.map((k) => ({ k, name: k[0].toUpperCase() + k.slice(1), on: k === st.stageDrop, pick: (e) => { this.setStageDrop(k); if (k === 'own') this.openOwn(e); } })),
+      onStageOwn: (e) => this.setStageOwn(e.target.value), onStageOwnEnd: () => this.endOwn(),
+      // A key that the pointer pressed gives the focus back.
+      onStageBar: (e) => { if (e.detail && st.phase === 'stage' && e.target.closest('button')) this.focusStage(); },
       fullOn: !!document.fullscreenEnabled, fullIs: st.full, onFull: () => this.toggleFull(),
       onStageOpen: () => this.openStage(),
       connSt: ci.st, connState: ci.state, connSub: ci.sub,
@@ -4552,7 +4570,7 @@ class Component extends DcLite {
     const frame = this._frame = { dateRow, dateLamps: menu ? menu.dateLamps : null, dateRows, time: { mode: 'cells', big, small: ['DASH', 'DASH', 'DASH'], dp: false, colonsOn: true, colonStep: 0 } };
     const bright = Math.pow(this.state.brightness, this.state.gamma);
     for (const k of this.EMU_FACES) {
-      const f = this.faces[k]; if (!f) continue;
+      const f = this.faces[k]; if (!f || this.unseen(k)) continue;
       if (f._emuColon !== 'solid') { f.setColonMode('solid'); f._emuColon = 'solid'; }
       if (f._emuBright !== bright) { f.setBrightness(bright); f._emuBright = bright; }
       this.blankFace(f);

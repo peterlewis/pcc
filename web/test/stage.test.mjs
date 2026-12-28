@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { setTime, startApp, until } from './app.mjs';
+import { setTime, startApp, until, withSim } from './app.mjs';
 import { all, has, name, one, show, words } from './markup.mjs';
 import * as ASTRO from '../js/astro-fw.js';
 import { DROPS, OWN, backdrop, sky } from '../js/backdrops.js';
@@ -70,6 +70,41 @@ test('the sky of the stage is that of the place and the time of the page', async
     // No place, no sky. The page sees at once that it has one, or none.
     app.here = { ...app.here, src: 'none' }; app.frame();
     assert.deepEqual([app.rv().stageSun, wall()], ['SKY: NO FIX', backdrop('ink').wallA]);
+});
+
+test('the sky of the stage at a pole, and at a place that is not a number', async (t) => {
+    const app = await onStage(); t.after(() => setTime(null));
+    const colours = () => Object.entries(app.els.stage.style).filter(([k, v]) => k.startsWith('--') && typeof v === 'string');
+    for (const month of [2, 5, 8, 11]) for (const lat of [90, -90]) {
+        setTime(Date.UTC(2027, month, 21, 12)); app.here = { ...app.here, lat, lon: 0, src: 'device' }; app.dressStage();
+        assert.equal(colours().length, 8);
+        for (const [k, v] of colours()) assert.doesNotMatch(v, /NaN|undefined|Infinity/, `${lat}, month ${month}: ${k}`);
+        assert.match(app.rv().stageSun, /^SUN \d+\.\d° (OVER|UNDER) THE HORIZON$/);
+    }
+    app.here = { ...app.here, lat: NaN }; app.dressStage();
+    assert.deepEqual([app.rv().stageSun, app.els.stage.style['--wall-a']], ['SKY: NO FIX', backdrop('ink').wallA]);
+});
+
+test('the frame of the browser reaches the stage', async (t) => {
+    const now = Date.UTC(2027, 5, 21, 12); at(t, now);
+    const app = await onStage(); app.nextFrame(); assert.equal(app.state.barRest, false);
+    setTime(now + 3001); app.nextFrame();
+    assert.equal(app.state.barRest, true);
+});
+
+// The rig of the stage lies ready while the app is open, and nobody sees it.
+test('the clock of the stage is painted while the stage is seen, and once before it comes up', async (t) => {
+    const app = await withSim(t), painted = new Set();
+    const seen = (act) => { painted.clear(); act(); return [...painted].filter((k) => k.startsWith('entry')).sort(); };
+    const face = (k) => new Proxy({}, { get: (_, call) => (['applyDeviceFrame', 'render', 'setSegField'].includes(call) ? () => painted.add(k) : call === 'computeField' ? () => ({}) : call === 'segGeometry' ? () => ({ els: [] }) : typeof call === 'string' && !call.startsWith('_') ? () => {} : undefined), set: () => true });
+    app.faces = Object.fromEntries(['entryDate', 'entryTime', 'dispDate', 'dispTime'].map((k) => [k, face(k)]));
+    app.emu.cuckooActive = () => true;
+    const painters = { frame: () => app.nextFrame(), emulator: () => app.paintEmuFrame(), 'wall time': () => app.paintFaceAt(Date.now()), cuckoo: () => app.driveCuckoo({}) };
+    for (const [what, paint] of Object.entries(painters)) {
+        assert.deepEqual(seen(paint), [], 'in the app: ' + what); assert.ok(painted.has('dispTime'), what);
+    }
+    assert.deepEqual(seen(() => app.toStage()), ['entryDate', 'entryTime'], 'once before the page shows it');
+    for (const [what, paint] of Object.entries(painters)) assert.deepEqual(seen(paint), what === 'cuckoo' ? ['entryTime'] : ['entryDate', 'entryTime'], 'on the stage: ' + what);
 });
 
 test('no text on the stage has a coordinate', async () => {
@@ -164,16 +199,48 @@ test('SKY without a kept choice, and a choice is kept', async () => {
     assert.deepEqual([next.state.stageDrop, next.rv().drops.filter((d) => d.on).map((d) => d.k)], ['pine', ['pine']]);
 });
 
+/// Press Own. `detail`: how often the pointer was pressed, and 0 for a key. The browser then tells the bar too.
+function pressOwn(app, detail) {
+    const field = app.els.stageOwn = { ...part('own'), value: '', opened: 0, click() { this.opened++; } }, own = key(app, 'Own');
+    own.focus = () => { document.activeElement = own; };
+    own.closest = (q) => (q === 'button' ? own : null);
+    document.activeElement = null; own.focus(); own.fire('click', { detail }); app.rv().onStageBar({ detail, target: own });
+    return { field, own };
+}
+
 test('OWN opens the colour field of the browser, and its colour is kept', async () => {
-    const app = await onStage(), field = app.els.stageOwn = { ...part('own'), value: '', opened: 0, click() { this.opened++; } };
-    key(app, 'Own').fire('click');
+    const app = await onStage(), { field } = pressOwn(app, 1);
     assert.deepEqual([field.opened, field.value, app.state.stageDrop, app.els.stage.style['--wall-b']], [1, OWN, 'own', OWN]);
-    assert.equal(document.activeElement, field, 'the bar stays while a colour is chosen');
     app.rv().onStageOwn({ target: { value: '#a0b0c0' } });
     assert.deepEqual([localStorage.getItem('pccweb.stageOwn'), app.els.stage.style['--wall-b'], app.state.stageDrop], ['#a0b0c0', '#a0b0c0', 'own']);
-    app.rv().onStageOwnEnd(); assert.equal(document.activeElement, app.els.stage);
     const input = one(stage(app), '.stage__own');
     assert.deepEqual([input.getAttribute('type'), name(input), input.getAttribute('tabindex')], ['color', 'Your own colour', '-1']);
+});
+
+test('the focus does not stay in the colour field, and the bar waits while that field may be open', async (t) => {
+    let now = Date.UTC(2027, 5, 21, 12); at(t, now);
+    const frame = (app, ms) => { setTime(now += ms); app.frame(); return app.state.barRest; };
+    // Opened with the pointer, and closed with no new colour: no `change` comes.
+    let app = await onStage(), b = app.els.stageBar = bar(); pressOwn(app, 1);
+    assert.equal(document.activeElement, app.els.stage, 'pointer');
+    frame(app, 0); assert.equal(frame(app, 60000), false, 'the field may be open');
+    app.fire('pointermove', pointer('pointermove')); frame(app, 0);
+    assert.deepEqual([frame(app, 2999), frame(app, 2)], [false, true], 'closed: the bar rests again');
+    app.fire('keydown', { key: 'Enter', target: { tagName: 'SECTION' } }); assert.equal(app.state.phase, 'app', 'and Enter is Open');
+    // Opened with the pointer, and a colour is taken.
+    app = await onStage(); app.els.stageBar = bar(); let press = pressOwn(app, 1);
+    frame(app, 0); frame(app, 60000); app.rv().onStageOwnEnd(); frame(app, 0);
+    assert.deepEqual([document.activeElement, frame(app, 3001)], [app.els.stage, true]);
+    // With the keyboard the focus is on the key, before and after. There the bar stays, as with each key that has the focus.
+    app = await onStage(); b = app.els.stageBar = bar(); press = pressOwn(app, 0);
+    assert.equal(document.activeElement, press.own, 'keyboard');
+    app.rv().onStageOwn({ target: { value: '#a0b0c0' } }); app.rv().onStageOwnEnd();
+    assert.equal(document.activeElement, press.own, 'a colour is taken');
+    b.inside = press.own; frame(app, 0); assert.equal(frame(app, 60000), false);
+    b.inside = document.activeElement = null; assert.equal(frame(app, 3001), true, 'a key without the focus holds nothing');
+    // A browser that puts the focus into the field: it comes back at the end.
+    for (const detail of [0, 1]) { app = await onStage(); press = pressOwn(app, detail); document.activeElement = press.field; app.rv().onStageOwnEnd(); assert.equal(document.activeElement, detail ? app.els.stage : press.own); }
+    document.activeElement = null;
 });
 
 test('each key has a chip of its backdrop', async (t) => {
@@ -186,7 +253,7 @@ test('each key has a chip of its backdrop', async (t) => {
 test('the bar goes after 3 s and comes back', async (t) => {
     let now = Date.UTC(2027, 5, 21, 12); at(t, now);
     const app = await onStage(), b = app.els.stageBar = bar(), frame = (ms) => { setTime(now += ms); app.frame(); return app.state.barRest; };
-    const wakes = { 'a pointer move': () => app.onStagePointer(pointer('pointermove')), 'a key': () => app.onKey({ key: 'a', target: {}, preventDefault() {} }), Tab: () => app.onKey({ key: 'Tab', target: {}, preventDefault() { assert.fail('Tab is for the browser'); } }) };
+    const wakes = { 'a pointer move': () => app.fire('pointermove', pointer('pointermove')), 'a key': () => app.fire('keydown', { key: 'a' }), Tab: () => app.fire('keydown', { key: 'Tab', target: {}, preventDefault() { assert.fail('Tab is for the browser'); } }) };
     for (const [what, wake] of Object.entries(wakes)) {
         wake(); assert.equal(frame(0), false, what);
         assert.deepEqual([frame(2999), frame(2)], [false, true], what);
@@ -240,7 +307,7 @@ test('the bar takes less room where it would touch the clock', async () => {
 function screen(app, { refuse = false } = {}) {
     const s = { locks: [], asked: 0 };
     document.fullscreenEnabled = true; document.fullscreenElement = null;
-    s.to = (el) => { document.fullscreenElement = el; app.onFullScreen(); };
+    s.to = (el) => { document.fullscreenElement = el; app.fire('fullscreenchange'); };
     document.documentElement.requestFullscreen = async () => { if (refuse) throw new TypeError('no'); s.to(document.documentElement); };
     document.exitFullscreen = async () => s.to(null);
     navigator.wakeLock = { request: async (kind) => { s.asked++; assert.equal(kind, 'screen'); if (refuse) throw new DOMException('no', 'NotAllowedError'); const lock = { held: true, release: async () => { lock.held = false; } }; s.locks.push(lock); return lock; } };
@@ -255,14 +322,14 @@ test('the wake lock is held in full screen only', async () => {
     key(app, 'Full screen').fire('click'); await until(() => s.held() === 1, 'the lock');
     assert.deepEqual([app.state.full, shown()], [true, 'true']);
     // A page out of sight loses its lock, and takes it again.
-    document.visibilityState = 'hidden'; s.locks[0].held = false; app.onVis(); await quiet(); assert.equal(s.held(), 0);
-    document.visibilityState = 'visible'; app.onVis(); await until(() => s.held() === 1, 'the lock, again');
+    document.visibilityState = 'hidden'; s.locks[0].held = false; app.fire('visibilitychange'); await quiet(); assert.equal(s.held(), 0);
+    document.visibilityState = 'visible'; app.fire('visibilitychange'); await until(() => s.held() === 1, 'the lock, again');
     key(app, 'Full screen').fire('click'); await quiet();
     assert.deepEqual([app.state.full, shown(), s.held()], [false, 'false', 0]);
     // The browser's own key ends it too, also before the lock is there.
     s.to(document.documentElement); s.to(null); await quiet();
     assert.deepEqual([app.state.full, s.held()], [false, 0]);
-    document.visibilityState = 'hidden'; app.onVis(); document.visibilityState = 'visible'; app.onVis(); await quiet();
+    document.visibilityState = 'hidden'; app.fire('visibilitychange'); document.visibilityState = 'visible'; app.fire('visibilitychange'); await quiet();
     assert.equal(s.held(), 0, 'not in a window');
 });
 

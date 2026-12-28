@@ -27,12 +27,14 @@ const bytes = (v) => (typeof v === 'string' ? new TextEncoder().encode(v) : new 
 /// `app.geo` answers the browser's question for the location: app.geo.answer(lat, lon) or app.geo.refuse().
 export async function startApp({ files = {}, clock = true, pccd = true, local = {}, left = false, health = {}, lost, web: pages = {}, entry = 'skip' } = {}) {
     const listeners = () => ({ addEventListener() {}, removeEventListener() {} });
+    const heard = { window: [], document: [] };      // what the app listens to, on the two that hear everything
+    const ears = (at) => ({ addEventListener: (type, fn, capture) => { heard[at].push({ type, fn, capture: !!(capture && (capture === true || capture.capture)) }); }, removeEventListener: (type, fn) => { heard[at] = heard[at].filter((l) => l.type !== type || l.fn !== fn); } });
     const page = { protocol: 'http:', hostname: 'localhost', host: 'localhost:4192', port: '4192', pathname: '/', search: '', hash: '', origin: 'http://localhost:4192', href: 'http://localhost:4192/', reload() {}, replace() {}, assign() {} };
     const bar = { content: '' };                     // <meta name="theme-color">
-    set('document', { baseURI: web.href, getElementById: () => ({ nodeType: 9 }), querySelector: (q) => (q.startsWith('meta') ? bar : null), documentElement: { dataset: {} }, visibilityState: 'visible', ...listeners() });
+    set('document', { baseURI: web.href, getElementById: () => ({ nodeType: 9 }), querySelector: (q) => (q.startsWith('meta') ? bar : null), documentElement: { dataset: {} }, visibilityState: 'visible', ...ears('document') });
     set('getComputedStyle', (el) => ({ getPropertyValue: (name) => (el || document.documentElement).dataset.theme + ' ' + name }));
     let started = null;                              // the app puts itself here before it starts: then its way in is chosen
-    set('window', { get __pcc() { return started; }, set __pcc(app) { started = app; app.props.entry = entry; }, ...listeners(), matchMedia: () => ({ matches: true, ...listeners() }), location: page, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1 });
+    set('window', { get __pcc() { return started; }, set __pcc(app) { started = app; app.props.entry = entry; }, ...ears('window'), matchMedia: () => ({ matches: true, ...listeners() }), location: page, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1 });
     set('location', page);
     const geo = { asked: [], answer: (lat, lon) => geo.asked.splice(0).forEach((q) => q.yes({ coords: { latitude: lat, longitude: lon } })), refuse: () => geo.asked.splice(0).forEach((q) => q.no({ code: 1 })) };
     set('navigator', { geolocation: { getCurrentPosition: (yes, no) => geo.asked.push({ yes, no }) } });
@@ -41,7 +43,8 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     // `local: null`: the browser refuses storage to this site (cookies blocked). The names themselves throw then.
     if (local === null) for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(globalThis, name, { get() { throw new DOMException('The operation is insecure.', 'SecurityError'); }, configurable: true });
     set('indexedDB', { open: () => ({}) });          // a database that never opens: the browser log stays off
-    set('requestAnimationFrame', () => 0);          // no frames by themselves: a test calls app.frame()
+    let frames = [];                                 // no frames by themselves: a test calls app.frame(), or app.nextFrame()
+    set('requestAnimationFrame', (fn) => { frames.push(fn); return 0; });
     set('cancelAnimationFrame', () => {});
     for (const name of ['setInterval', 'setTimeout']) {   // the app's timers must not keep the test alive, and they end with its page
         const real = globalThis[name];
@@ -81,6 +84,16 @@ export async function startApp({ files = {}, clock = true, pccd = true, local = 
     app.rv = () => app.renderVals();
     /// `ms` of the app's running time, one drawn frame every 100 ms.
     app.frame = (ms = 100) => { for (let t = 0; t < ms; t += 100) { app._emuLast = app._idleLast = performance.now() - 100; app.driveEmu(); app.stageTick(Date.now()); } };
+    /// The next frame of the browser: what the app has asked for with requestAnimationFrame, its own loop too.
+    app.nextFrame = () => { const due = frames; frames = []; for (const fn of due) fn(performance.now()); };
+    /// An event that no element of the page has stopped, past the app's own listeners: down from the window, and up again.
+    app.fire = (type, more = {}) => {
+        let stopped = false; const e = { type, target: {}, preventDefault() {}, ...more, stopPropagation() { stopped = true; more.stopPropagation?.(); } };
+        for (const [at, capture] of [['window', true], ['document', true], ['document', false], ['window', false]]) {
+            if (stopped) return;
+            for (const l of heard[at]) if (l.type === type && l.capture === capture) l.fn(e);
+        }
+    };
     for (let i = 0; i < 200 && !(app.ready && app.emuReady); i++) await tick(10);
     await app.emuReady;
     await tick();
