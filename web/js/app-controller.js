@@ -1705,6 +1705,8 @@ class Component extends DcLite {
     if (!dock || !E.hdrDateHalf || !E.hdrTimeHalf) return;
     // The slot changes its width when a font loads or another part of the header changes, never through the dock.
     if (!this._hdrRO && typeof ResizeObserver !== 'undefined') { this._hdrRO = new ResizeObserver(() => this.sizeHdrBar()); this._hdrRO.observe(E.dockSlot); }
+    // A narrow header shows the name while FACE is open, and no pocket. What is free beside the name says nothing about the clock.
+    if (dock.offsetParent === null) return;
     // Height-constrained on a roomy header, width-constrained on a narrow one (phones): the docked
     // clock scales to the free space instead of running off the right edge of the viewport.
     const avail = this.hdrDockAvail();

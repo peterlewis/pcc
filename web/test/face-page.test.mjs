@@ -500,6 +500,18 @@ test('the outline opens without a fold when the window gets wide again', async (
     near(head.now().h, 34);
 });
 
+// Under 610 px the header shows the name while FACE is open, and the pocket is out of the page. The name takes width.
+test('a visit to FACE in a narrow window leaves the docked clock as it was', async () => {
+    const app = await standby(), head = header(app, 480), dock = head.dock; app.sizeDispBar = () => {};
+    const open = async (section, free) => { dock.offsetParent = section === 'display' ? null : {}; head.room(free); app.go(section); await Promise.resolve(); app.onTick(); };
+    await open('timing', 480); const was = head.now(); assert.equal(was.pose, 'open');
+    for (const beside of [250, 40]) {                          // room for two rows, and for none
+        await open('display', beside);
+        assert.deepEqual([app.state.hdrPose, !!app.state.hdrPoseAuto, !!app.state.hdrAutoHide], ['open', false, false], `${beside} px beside the name`);
+        await open('timing', 480); assert.deepEqual([head.now(), app.rv().hdrBarOn], [was, true]);
+    }
+});
+
 test('the clock in the pocket is painted only while it is there', async (t) => {
     const app = await withSim(t), painted = new Set();
     app.faces = Object.fromEntries(['hdrDate', 'hdrTime', 'dispTime'].map((k) => [k, new Proxy({}, { get: (_, call) => (call === 'applyDeviceFrame' ? () => painted.add(k) : typeof call === 'string' && !call.startsWith('_') ? () => {} : undefined), set: () => true })]));
