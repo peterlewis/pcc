@@ -548,20 +548,20 @@ test('a visit to FACE in a narrow window leaves the docked clock as it was', asy
     }
 });
 
-test('the clock in the pocket is painted only while it is there', async (t) => {
+test('the clock in the pocket, and the one on FACE, are painted only while they are there', async (t) => {
     const app = await withSim(t), painted = new Set();
     app.faces = Object.fromEntries(['hdrDate', 'hdrTime', 'dispTime'].map((k) => [k, new Proxy({}, { get: (_, call) => (call === 'applyDeviceFrame' ? () => painted.add(k) : typeof call === 'string' && !call.startsWith('_') ? () => {} : undefined), set: () => true })]));
     app.driveCuckoo = () => {};
     app.go('display'); app.paintEmuFrame();
     assert.deepEqual([...painted], ['dispTime']);
-    app.go('timing'); app.paintEmuFrame();
-    assert.deepEqual([...painted].sort(), ['dispTime', 'hdrDate', 'hdrTime']);
+    app.go('timing'); painted.clear(); app.paintEmuFrame();
+    assert.deepEqual([...painted].sort(), ['hdrDate', 'hdrTime']);
     // A cuckoo of the firmware plays on the same faces.
     delete app.driveCuckoo;
     const played = [], face = (name) => ({ setSegField: () => played.push(name), computeField: () => ({}), segGeometry: () => ({ els: [] }) });
     app.faces = { hdrTime: face('hdrTime'), dispTime: face('dispTime') }; app.emu.cuckooActive = () => true;
-    app.driveCuckoo({}); app.go('display'); app.driveCuckoo({});
-    assert.deepEqual(played, ['dispTime', 'hdrTime', 'dispTime']);
+    app.driveCuckoo({}); assert.deepEqual(played, ['hdrTime']);
+    app.go('display'); played.length = 0; app.driveCuckoo({}); assert.deepEqual(played, ['dispTime']);
 });
 
 // ---- the front of the clock

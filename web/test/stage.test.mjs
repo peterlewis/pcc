@@ -93,18 +93,19 @@ test('the frame of the browser reaches the stage', async (t) => {
 });
 
 // The rig of the stage lies ready while the app is open, and nobody sees it.
-test('the clock of the stage is painted while the stage is seen, and once before it comes up', async (t) => {
+test('the clock of the stage is painted while the stage is seen, and once before it comes up. The clock on FACE is not, behind it', async (t) => {
     const app = await withSim(t), painted = new Set();
-    const seen = (act) => { painted.clear(); act(); return [...painted].filter((k) => k.startsWith('entry')).sort(); };
+    const seen = (act) => { painted.clear(); act(); return [...painted].sort(); };
     const face = (k) => new Proxy({}, { get: (_, call) => (['applyDeviceFrame', 'render', 'setSegField'].includes(call) ? () => painted.add(k) : call === 'computeField' ? () => ({}) : call === 'segGeometry' ? () => ({ els: [] }) : typeof call === 'string' && !call.startsWith('_') ? () => {} : undefined), set: () => true });
     app.faces = Object.fromEntries(['entryDate', 'entryTime', 'dispDate', 'dispTime'].map((k) => [k, face(k)]));
     app.emu.cuckooActive = () => true;
     const painters = { frame: () => app.nextFrame(), emulator: () => app.paintEmuFrame(), 'wall time': () => app.paintFaceAt(Date.now()), cuckoo: () => app.driveCuckoo({}) };
     for (const [what, paint] of Object.entries(painters)) {
-        assert.deepEqual(seen(paint), [], 'in the app: ' + what); assert.ok(painted.has('dispTime'), what);
+        assert.deepEqual(seen(paint), what === 'cuckoo' ? ['dispTime'] : ['dispDate', 'dispTime'], 'in the app: ' + what);
     }
     assert.deepEqual(seen(() => app.toStage()), ['entryDate', 'entryTime'], 'once before the page shows it');
     for (const [what, paint] of Object.entries(painters)) assert.deepEqual(seen(paint), what === 'cuckoo' ? ['entryTime'] : ['entryDate', 'entryTime'], 'on the stage: ' + what);
+    assert.deepEqual(seen(() => app.jumpToApp()).filter((k) => k.startsWith('disp')), ['dispDate', 'dispTime'], 'and the clock on FACE before the page shows it');
 });
 
 test('no text on the stage has a coordinate', async () => {

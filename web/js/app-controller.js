@@ -442,10 +442,13 @@ class Component extends DcLite {
 
   /// 'down': the app is open, and nobody sees the stage. 'fly': only its clock is there, on its way over the open app.
   get stageShows() { return this.state.phase !== 'app' ? 'up' : this.state.flying ? 'fly' : 'down'; }
-  /// A face that nobody sees: of the stage's clock while the stage is down, of the header's while its pocket is empty. No
-  /// painter spends time on it. Who brings it back paints it first (repaintFace).
+  /// The clock is not on FACE, or is still in the air.
+  get bayAway() { return this.state.phase !== 'app' || this.state.flying || this.state.pocketHas; }
+  /// A face that nobody sees: of the stage's clock while the stage is down, of the clock on FACE while it is away, of the
+  /// header's while its pocket is empty. No painter spends time on it. Who brings it back paints it first (repaintFace).
   unseen(name) {
     if (name === 'entryTime' || name === 'entryDate') return this.stageShows === 'down';
+    if (name === 'dispTime' || name === 'dispDate') return this.bayAway;
     return this.hdrEmpty && (name === 'hdrTime' || name === 'hdrDate');
   }
   // The faces of the clock: the stage, the header and FACE. The firmware in the emulator draws them all (driveEmu).
@@ -1321,6 +1324,7 @@ class Component extends DcLite {
     const { dispBar } = this.els, left = this.state.phase !== 'app' && this.state.phase !== 'boot';
     if (dispBar) dispBar.style.visibility = '';                            // flyToBay hides it until the clock has landed
     this.setState({ phase: 'app', docked: true, barRest: false, lifted: false, flying: false, pocketHas: this.state.section !== 'display' }, () => { this.sizeHdrBar(); const key = this.els.clockOnly || this.els.main; if (left && key) key.focus({ preventScroll: true }); });      // FACE is in the page then
+    this.repaintFace();                     // behind the stage nobody painted the clock on FACE, nor that of the header
     this.layStage();
   }
 
@@ -2572,7 +2576,7 @@ class Component extends DcLite {
   landIn(pocket) {
     this.setState({ flying: false, lifted: false, pocketHas: pocket });
     this.endPlays();
-    this.repaintFace();                     // the clock in the pocket is painted before the page shows it
+    this.repaintFace();                     // the clock in its seat is painted before the page shows it
   }
 
   // The redesign collapses the ten sections into four rooms; each room routes to one or more
@@ -3022,7 +3026,7 @@ class Component extends DcLite {
       onExitReview: () => this.exitReview(),
       // The stage: the clock alone, above the page. While it is up the page behind it cannot be reached.
       stageUp: st.phase !== 'app', stageState: this.stageShows, stageIdle: st.phase === 'app',
-      bayAway: st.phase !== 'app' || st.flying || st.pocketHas,        // the clock is not on FACE, or still in the air
+      bayAway: this.bayAway,
       stageTone: this.drop.tone, stageSun: this.drop.says, stageLine: ci.state + ', ' + ci.sub,
       // A picture that is not of a clock now says so, also when the bar is gone.
       stageBadge: this._reviewing ? 'REVIEW' : this.appMode() === 'simulation' ? 'SIMULATION' : '',

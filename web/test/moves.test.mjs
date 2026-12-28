@@ -823,14 +823,67 @@ test('a face is painted while it shows, and before the page shows it', async () 
     app.state.standby = true; app.driveEmu(); assert.deepEqual(of('blank true'), [...FACE, ...STAGE, ...HEADER], 'BLANK reaches all of them when it changes');
     app.go('timing'); await app.began('stageClock');
     const begin = seen.filter((s) => s[2] === 'fly');
-    assert.deepEqual([[...new Set(begin.filter((s) => s[1] === 'row').map((s) => s[0]))].sort(), begin.filter((s) => s[1].startsWith('blank'))], [[...FACE, ...STAGE], []]);
+    assert.deepEqual([[...new Set(begin.filter((s) => s[1] === 'row').map((s) => s[0]))].sort(), begin.filter((s) => s[1].startsWith('blank'))], [STAGE, []]);
     assert.ok(seen.some((s) => s[0] === 'entryDate' && s[1] === 'stands true'), 'the date row is the right way up'); seen.length = 0;
-    app.nextFrame(); assert.deepEqual(of('row'), [...FACE, ...STAGE]);
+    app.nextFrame(); assert.deepEqual(of('row'), STAGE, 'nobody sees the clock on FACE, nor that of the header');
     app.clock()[0].finish(); await until(() => !app._moving, 'the landing');
-    assert.deepEqual(seen.filter((s) => s[1] === 'row' && s[2] === 'pocket').map((s) => s[0]).sort(), [...FACE, ...HEADER], 'in the frame in which the clock lands'); seen.length = 0;
-    app.nextFrame(); assert.deepEqual(of('drawn'), [...FACE, ...HEADER]);
+    assert.deepEqual(seen.filter((s) => s[1] === 'row' && s[2] === 'pocket').map((s) => s[0]).sort(), HEADER, 'in the frame in which the clock lands'); seen.length = 0;
+    app.nextFrame(); assert.deepEqual(of('drawn'), HEADER);
     // REVIEW and Standby have another painter.
-    app.paintFaceAt(Date.now()); assert.deepEqual(of('row'), [...FACE, ...HEADER]);
+    app.paintFaceAt(Date.now()); assert.deepEqual(of('row'), HEADER);
+    // Back to FACE. Behind the stage it is not painted either.
+    app.go('display'); await app.began('stageClock', 2); seen.length = 0; app.nextFrame(); assert.deepEqual(of('row'), STAGE);
+    app.clock()[1].finish(); await until(() => !app._moving, 'FACE'); assert.deepEqual(of('row'), FACE, 'in the frame in which the clock lands');
+    app.canAnimate = () => false; app.showStage(); seen.length = 0; app.nextFrame(); assert.deepEqual(of('row'), STAGE, 'the stage is up');
+});
+
+/// Watches the clock on FACE. `shown` has what its two boards show each time that the page is written with the clock on
+/// FACE: the row of the frame, the front, BLANK and the theme. Nothing here draws a frame of the browser.
+function watchFace(app) {
+    const boards = {}, shown = [], draw = app.render;
+    app.faces = Object.fromEntries(app.EMU_FACES.map((k) => { const b = boards[k] = { front: app.state.faceFront, blank: false, theme: app.state.theme }; return [k, {
+        applyDeviceFrame(f) { b.frame = f; }, setFront(v) { b.front = v; }, setStandby(v) { b.blank = v; }, setTokens() { b.theme = document.documentElement.dataset.theme; },
+        turn() {}, resize() {}, render() {}, setInverted() {}, setColonMode() {}, setBrightness() {}, setSegField() {} }]; }));
+    app.render = function () { draw.call(this); if (app.state.section === 'display' && !app.rv().bayAway) shown.push(structuredClone([boards.dispDate, boards.dispTime])); };
+    app.driveEmu(); return shown;
+}
+/// The ways onto FACE: the page before it, and what brings the clock.
+const landed = (app) => until(() => !app._moving, 'the landing'), open = async (app) => { await app.openStage(); }, enter = async (app) => { app.go('display'); await landed(app); };
+const still = (go) => (app) => { app.canAnimate = () => false; return go(app); };
+/// `act` comes while the flight to FACE is on its way.
+const during = (go, act) => async (app) => { go(app); await app.began('stageClock'); act(app); assert.equal(app.rv().bayAway, false, 'at once'); await landed(app); }, hide = (app) => { document.visibilityState = 'hidden'; app.onVis(); };
+const fails = (go) => (app) => { app.els.stageClock.animate = () => { throw new Error('animate'); }; return go(app); };
+const WAYS = {
+    'Open, one flight': [{ bay: 'stacked' }, open], 'Open, with the fold': [{ bay: 'flat' }, open], 'Open without motion': [{}, still(open)],
+    'Open, and the page is hidden': [{ bay: 'stacked', held: ['stageClock'] }, during(open, hide)], 'Open, and the window changes': [{ bay: 'stacked', held: ['stageClock'] }, during(open, (app) => app.handleResize())],
+    'Open fails': [{ bay: 'stacked' }, fails(open), 'fails'],
+    'from the header, one flight': [atHeader, enter], 'from the header, with the fold': [{ ...atHeader, bay: 'stacked' }, enter], 'from the header without motion': [atHeader, still(enter)],
+    'from the header, and the page is hidden': [{ ...atHeader, held: ['stageClock'] }, during(enter, hide)], 'from the header, and the window changes': [{ ...atHeader, held: ['stageClock'] }, during(enter, (app) => app.handleResize())],
+    'from the header, and the room scrolls': [{ ...atHeader, held: ['stageClock'] }, during(enter, (app) => app.els.main.scroll(5))],
+    'from the header fails': [atHeader, fails(enter), 'fails'],
+    'the header has no room for the clock': [atHeader, (app) => { app.state.hdrAutoHide = true; return enter(app); }],
+    'a request that waits for the fold of the header': [atHeader, async (app) => { app.foldPocket(true); app.go('display'); await landed(app); }],
+};
+
+test('the clock on FACE is right in the first frame that shows it, whichever way it comes', async (t) => {
+    t.after(() => { document.visibilityState = 'visible'; setTime(null); }); const lost = errors(t), digits = (ms) => new Date(ms).toISOString().slice(11, 19).replaceAll(':', '');
+    const then = Date.UTC(2027, 0, 21, 12), now = Date.UTC(2027, 0, 23, 21, 34, 56);
+    for (const [what, [opts, come, failing]] of Object.entries(WAYS)) for (const source of ['Standby', 'REVIEW, playing', 'REVIEW, paused']) {
+        const says = `${what}, ${source}`; document.visibilityState = 'visible'; setTime(then); lost.length = 0;
+        const app = await page(opts), shown = watchFace(app);
+        // All of this changes while the clock is away, and no frame is drawn after it.
+        let row = '2027-01-23', time = digits(now); setTime(now);
+        if (source !== 'Standby') { app._reviewing = true; app._review = { playT: Date.UTC(2027, 1, 3, 4, 5, 6) / 1000 }; row = '2027-02-03'; time = '040506'; }
+        if (source === 'REVIEW, paused') {       // the firmware's own frame at the playhead
+            const frame = {}, t = app._review.playT; app._replay = { frame, t }; app._rvEmuKey = { frame, t, ok: true }; row = 'FIRMWARE'; time = '123456';
+            app._rvEmu = Object.assign(Object.create(app.emu), { frame: () => ({ dateRow: row, time: { big: [...time].map(Number) } }), colonName: () => 'solid' });
+        }
+        app.setFaceFront('bare'); app.setTheme('light'); app.state.standby = true; await new Promise((done) => setTimeout(done));
+        assert.equal(shown.length, 0, says + ': it is away');
+        await come(app); await until(() => shown.length, says);
+        for (const b of shown[0]) assert.deepEqual([b.frame.dateRow, b.frame.time.big.join(''), b.front, b.blank, b.theme], [row, time, 'bare', true, 'light'], says);
+        assert.equal(lost.length, failing ? 1 : 0, says);
+    }
 });
 
 test('a face that dc-lite builds while the clock is blank is dark from the start', async () => {
