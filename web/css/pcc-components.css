@@ -341,9 +341,20 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .pin { position:absolute; box-sizing:border-box; border-radius:50%; background:radial-gradient(circle at 36% 32%, var(--clock-head-hi), var(--clock-head) 50%, var(--clock-head-lo)); border:1px solid var(--clock-head-lo); transform:rotate(calc(-1 * var(--link-turn, 0deg))); }
 .pin::after { content:""; position:absolute; inset:29.75%; background:var(--inset); clip-path:polygon(100% 50%, 75% 93.3%, 25% 93.3%, 0 50%, 25% 6.7%, 75% 6.7%); }
 .dock { flex:1; display:flex; align-items:center; gap:var(--sp-3); min-width:0; padding:0 var(--sp-4) 0 var(--sp-5); }
+/* The clock's pocket in the header, cut to the clock. The header is 5 px, 5 of padding, the clock's 34, 5 of padding, 5 and
+   its line. The clock's red light lies on the floor of the pocket. The pocket cuts nothing off: the clock comes out of
+   it to fold. */
+.tray { flex:none; position:relative; padding:var(--sp-2) var(--sp-3); background:var(--inset); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); }
+.tray::after { content:""; position:absolute; inset:0; background:radial-gradient(61.8% 100% at 50% 100%, var(--spill), transparent); opacity:0; pointer-events:none; }
+.tray:not([data-empty])::after { opacity:1; transition:opacity var(--t-3) var(--ease) var(--t-2); }
+/* Empty: the clock is on FACE. Its outline keeps the place. */
+.tray[data-empty] { background:var(--well); pointer-events:none; }
+.tray[data-empty] :is(.board, .hinge) { background:none; outline-color:var(--line2); border-color:var(--line2); }
+.tray[data-empty] :is(.board > *, .pin) { display:none; }
 .dock__stage { flex:none; position:relative; }
 .dock__stage:not([data-pose]) { visibility:hidden; }
-@container app (max-width: 610px) { .dock__fold { display:none; } .dock { padding-left:var(--sp-4); } }
+.dock__fold:disabled { visibility:hidden; }
+@container app (max-width: 610px) { .dock__fold, .tray[data-empty] { display:none; } .dock { padding-left:var(--sp-4); } }
 
 /* FACE: the clock alone on the page, with its shadow. While it folds, the room behind it is darker. */
 .face { gap:var(--sp-4); min-width:0; }

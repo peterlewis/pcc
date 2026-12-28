@@ -395,6 +395,7 @@ test('the link of the clock on FACE says how far it is turned, in each frame of 
 test('the link of the clock in the header says how far it is turned', async () => {
     const app = await standby(), log = [];
     let wrap = null; const part = folding(log, () => wrap && [wrap.style.transform || '', wrap.style['--link-turn']]);
+    app.go('timing');                         // on FACE the pocket is empty, and nothing folds there
     app.canAnimate = () => true; app.sizeHdrBar = () => {}; app.sizeFaceCanvas = () => {}; app.hdrDockAvail = () => 900; app.raf2 = async () => {}; app.props.stackFoldTempo = 80;
     wrap = part('link'); const dock = part('dock');
     Object.assign(app.els, { hdrFoldWrap: wrap, hdrFoldInner: part('leaf'), hdrDateHalf: part('date'), hdrTimeHalf: part('time'), hdrLink: part('plate'), dockSlot: { querySelector: () => dock } });
@@ -408,6 +409,112 @@ test('the link of the clock in the header says how far it is turned', async () =
     assert.deepEqual(hinge, [false, true]);
     assert.deepEqual(of(log, 'dock')[0][2], ['rotate(90deg)', '90deg'], 'held folded while it comes out');
     assert.deepEqual(of(log, 'link').map((l) => [l[1], l[2]]), [[[['rotate(90deg)', '90deg'], ['rotate(0deg)', '0deg']], ['', undefined]]], 'opened');
+});
+
+// ---- the pocket in the header
+// The header with sizes: a slot of `width` px, the pocket with its paddings, and the key that folds. A test reads
+// what sizeHdrBar() writes. `free` is what the clock itself can take.
+const REST = 21 + 13 + 2 * 8 + 8 + 30;                      // the dock's two sides, the pocket's, the gap, the fold key
+function header(app, free) {
+    const part = (css = {}, more = {}) => ({ style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } }, dataset: {}, css, ...more });
+    const dock = part(), fold = part({}, { offsetWidth: 30 });
+    const parts = { '[data-dockbar]': dock, '.dock': part({ paddingLeft: '21px', paddingRight: '13px', columnGap: '8px' }), '.tray': part({ paddingLeft: '8px', paddingRight: '8px' }), '.dock__fold': fold };
+    const slot = { clientWidth: free + REST, offsetParent: {}, querySelector: (q) => parts[q] || null };
+    globalThis.getComputedStyle = (el) => el.css || { getPropertyValue: () => '' };
+    app.sizeFaceCanvas = () => {};
+    Object.assign(app.els, { dockSlot: slot, hdrDateHalf: part(), hdrTimeHalf: part(), hdrFoldWrap: part(), hdrFoldInner: part() });
+    const px = (v) => +parseFloat(v).toFixed(2);
+    return {
+        dock, fold, room: (w) => { slot.clientWidth = w + REST; },
+        now: () => ({ pose: app.state.hdrPose, w: px(dock.style.width), h: px(dock.style.height) }),
+    };
+}
+const near = (got, want) => assert.ok(Math.abs(got - want) < 0.02, `${got}, not ${want}`);
+
+test('the docked clock is 34 px high where that fits', async () => {
+    const app = await standby(), { W, H } = app.MM, head = header(app, 900);
+    app.go('timing'); app.sizeHdrBar();
+    assert.equal(head.now().pose, 'open');
+    near(head.now().h, 34); near(head.now().w, 2 * W * 34 / H);
+    // The paddings and the fold key are not free: with exactly the clock's width left it still has its full height.
+    head.room(2 * W * 34 / H); app.sizeHdrBar(); near(head.now().h, 34);
+    head.room(2 * W * 34 / H - 20); app.sizeHdrBar(); near(head.now().w, 2 * W * 34 / H - 20);
+});
+
+test('the pocket\'s fallbacks, in order: smaller, then two rows, then no pocket', async () => {
+    const app = await standby(), { W, H } = app.MM, head = header(app, 900), flat = 2 * W * 24 / H, rows = W * 24 / (2 * H);
+    app.go('timing'); app.sizeHdrBar();
+    head.room(flat + 1); app.sizeHdrBar();
+    assert.equal(head.now().pose, 'open'); near(head.now().w, flat + 1); near(head.now().h, (flat + 1) * H / (2 * W));
+    head.room(flat - 1); app.sizeHdrBar();                  // lower than 24 px: it folds, and has its new size at once
+    assert.deepEqual([head.now().pose, app.state.hdrPoseAuto, head.dock.dataset.pose], ['closed', true, 'closed']);
+    near(head.now().h, 34); near(parseFloat(app.els.hdrTimeHalf.style.height), 17); near(head.now().w, W * 17 / H);
+    head.room(rows + 1); app.sizeHdrBar();
+    near(head.now().w, rows + 1); assert.deepEqual([app.state.hdrAutoHide, app.rv().hdrBarOn], [undefined, true]);
+    head.room(rows - 1); app.sizeHdrBar();
+    assert.deepEqual([app.state.hdrAutoHide, app.rv().hdrBarOn], [true, false]);
+    // While the pocket is out of the page its fold key has no width. The clock does not come back into a place that
+    // is too small for both.
+    head.fold.offsetWidth = 0; head.room(rows); app.hdrUnhide();
+    assert.equal(app.state.hdrAutoHide, true);
+    head.room(rows + 25); app.hdrUnhide();
+    assert.equal(app.state.hdrAutoHide, false);
+});
+
+test('the pocket stays while FACE is open, as large as with the clock in it', async () => {
+    const app = await standby(), head = header(app, 480), seen = {};
+    for (const room of ['timing', 'display', 'satellites']) {
+        delete head.dock.dataset.pose; head.dock.style.width = head.dock.style.height = '';      // whoever sizes it now, it is the change of the room
+        app.go(room); await Promise.resolve();
+        const page = show(app), tray = one(page, '.tray');
+        seen[room] = head.now();
+        assert.deepEqual([app.rv().hdrBarOn, app.rv().hdrEmpty], [true, room === 'display'], room);
+        assert.deepEqual([has(tray, 'data-empty'), tray.getAttribute('aria-hidden')], [room === 'display', String(room === 'display')], room);
+        assert.equal(has(one(page, '.head'), 'data-docked'), room !== 'display', 'a phone shows the name on FACE');
+    }
+    near(seen.display.w, 480);
+    assert.deepEqual([seen.display, seen.satellites], [seen.timing, seen.timing]);
+});
+
+test('an empty pocket takes no fold', async () => {
+    const app = await standby(), head = header(app, 900), key = () => one(show(app), '.dock__fold'), click = () => one(show(app), '.dock__stage').fire('click');
+    app.go('display'); app.sizeHdrBar();
+    const was = head.now();
+    await app.foldHdrClock(true);
+    assert.deepEqual([head.now(), has(key(), 'disabled')], [was, true]);
+    app.go('timing');
+    assert.equal(has(key(), 'disabled'), false);
+    key().fire('click');
+    assert.equal(app.state.hdrPose, 'closed');
+    app.go('display'); click();
+    assert.equal(app.state.hdrPose, 'closed', 'a click on the outline');
+    app.go('timing'); click();
+    assert.equal(app.state.hdrPose, 'open', 'a click on the folded clock');
+});
+
+test('the outline opens without a fold when the window gets wide again', async () => {
+    const app = await standby(), head = header(app, 200);
+    app.sizeDispBar = () => {}; app.go('display'); app.sizeHdrBar();
+    assert.deepEqual([head.now().pose, app.state.hdrPoseAuto], ['closed', true]);
+    head.room(900); app.handleResize();
+    assert.deepEqual([head.now().pose, app.state.hdrPoseAuto], ['open', false]);
+    near(head.now().h, 34);
+});
+
+test('the clock in the pocket is painted only while it is there', async (t) => {
+    const app = await withSim(t), painted = new Set();
+    app.faces = Object.fromEntries(['hdrDate', 'hdrTime', 'dispTime'].map((k) => [k, new Proxy({}, { get: (_, call) => (call === 'applyDeviceFrame' ? () => painted.add(k) : typeof call === 'string' && !call.startsWith('_') ? () => {} : undefined), set: () => true })]));
+    app.driveCuckoo = () => {};
+    app.go('display'); app.paintEmuFrame();
+    assert.deepEqual([...painted], ['dispTime']);
+    app.go('timing'); app.paintEmuFrame();
+    assert.deepEqual([...painted].sort(), ['dispTime', 'hdrDate', 'hdrTime']);
+    // A cuckoo of the firmware plays on the same faces.
+    delete app.driveCuckoo;
+    const played = [], face = (name) => ({ setSegField: () => played.push(name), computeField: () => ({}), segGeometry: () => ({ els: [] }) });
+    app.faces = { hdrTime: face('hdrTime'), dispTime: face('dispTime') }; app.emu.cuckooActive = () => true;
+    app.driveCuckoo({}); app.go('display'); app.driveCuckoo({});
+    assert.deepEqual(played, ['dispTime', 'hdrTime', 'dispTime']);
 });
 
 // ---- the front of the clock

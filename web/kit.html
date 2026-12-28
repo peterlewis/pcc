@@ -17,6 +17,7 @@
   .k-row { display:grid; grid-template-columns:89px minmax(0,1fr); gap:13px; align-items:center; }
   .k-pop { position:static; }
   .k-stage { position:relative; height:233px; overflow:hidden; border:1px solid var(--line2); }
+  .k-stage > .dock { height:55px; }
   .k-wide { grid-column:1 / -1; }
   .page > * { scroll-margin-top:55px; }
 </style>
@@ -231,10 +232,14 @@ colon_mode       = heartbeat</textarea></div>
                 </div></div></div>
               </div>
               <div class="k-stage">
-                <div class="dock"><div class="dock__stage" data-pose="flat" style="width:233px;height:34px">
+                <div class="dock"><div class="tray"><div class="dock__stage" data-pose="flat" style="width:233px;height:34px">
                   <div class="board" style="left:0;top:0;width:110px;height:34px"></div><div class="board" style="left:123px;top:0;width:110px;height:34px"></div>
                   <div class="pivot" style="left:104px;top:0"><div class="hinge" style="left:0;top:8px;width:25px;height:18px"><span class="pin" style="left:3px;top:6px;width:5px;height:5px"></span><span class="pin" style="left:15px;top:6px;width:5px;height:5px"></span></div></div>
-                </div><button class="btn btn--mini dock__fold">Fold</button></div>
+                </div></div><button class="btn btn--mini dock__fold">Fold</button></div>
+                <div class="dock"><div class="tray" data-empty aria-hidden="true"><div class="dock__stage" data-pose="flat" style="width:233px;height:34px">
+                  <div class="board" style="left:0;top:0;width:110px;height:34px"></div><div class="board" style="left:123px;top:0;width:110px;height:34px"></div>
+                  <div class="pivot" style="left:104px;top:0"><div class="hinge" style="left:0;top:8px;width:25px;height:18px"><span class="pin" style="left:3px;top:6px;width:5px;height:5px"></span><span class="pin" style="left:15px;top:6px;width:5px;height:5px"></span></div></div>
+                </div></div><button class="btn btn--mini dock__fold" disabled>Fold</button></div>
               </div>
               <div class="k-stage">
                 <div class="entry"><div class="entry__bg"></div><div class="entry__shadow" style="left:25%;top:40%;width:50%;height:30%;opacity:.7"></div><div class="entry__clock" style="left:calc(50% - 72px);top:34px"><div class="board" style="width:144px;height:34px"></div></div>

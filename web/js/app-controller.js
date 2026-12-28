@@ -668,7 +668,7 @@ class Component extends DcLite {
     const bright = Math.pow(this.state.brightness, this.state.gamma) * (emu.reveal ? emu.reveal() : 1);
     for (const k of this.EMU_FACES) {
       const f = this.faces[k];
-      if (!f) continue;
+      if (!f || (this.hdrEmpty && (k === 'hdrDate' || k === 'hdrTime'))) continue;      // no clock in the pocket
       // Track colon/brightness PER FACE: dc-lite may recreate a face (new object) whose colon
       // defaults to heartbeat, so a global "changed?" gate would leave it flashing.
       if (f._emuColon !== colon) { f.setColonMode(colon); f._emuColon = colon; }
@@ -699,6 +699,7 @@ class Component extends DcLite {
       return;
     }
     for (const t of targets) {
+      if (t === this.faces.hdrTime && this.hdrEmpty) continue;
       const field = t.computeField({ time: frame.time }, Date.now());
       const geo = t.segGeometry();
       for (const e of geo.els) {
@@ -1120,11 +1121,11 @@ class Component extends DcLite {
   //   beat 1  cartwheel, first 90° — the leaf rises to vertical; the LUT switches at the top
   //   beat 2  cartwheel, second 90° + the double-hinge row-step — the leaf lays down one row up;
   //           its 180° of turn cancels the board's mounting flip exactly as the hardware's does
-  //   beat 3  the stacked clock flies back onto the shelf, scaled to the 46px budget
+  //   beat 3  the stacked clock flies back onto the shelf, scaled to the height of the pocket (HDR_H)
   // Reopen is the same four beats mirrored. Degrades to an instant pose swap when animation is
   // unavailable, like every fold in the app.
   async foldHdrClock(toClosed) {
-    if (this._hdrFolding) return;
+    if (this._hdrFolding || this.hdrEmpty) return;      // the clock is on FACE: here is only its outline
     const pose = toClosed ? 'closed' : 'open';
     if (this.state.hdrPose === pose) return;
     const E = this.els, M = this.MM;
@@ -1150,7 +1151,7 @@ class Component extends DcLite {
       if (toClosed) {
         const Wk = parseFloat(dh.style.width) || 0, Hk = parseFloat(dh.style.height) || 0;
         const kk = Hk / M.H, pin = 6 * kk;
-        const k2 = Math.min(46 / (2 * M.H), 2 * Wk / M.W);
+        const k2 = Math.min(this.HDR_H / (2 * M.H), 2 * Wk / M.W);
         const s = (M.W * k2) / Wk, D = Wk + 24;
         dock.style.zIndex = '80'; dock.style.transformOrigin = '0 0';
         wrap.style.transformOrigin = (Wk + pin) + 'px ' + pin + 'px';    // time-side pin
@@ -1176,7 +1177,7 @@ class Component extends DcLite {
         const Wc = parseFloat(dh.style.width) || 0;
         const C = dh.getBoundingClientRect();   // the closed mini's leaf, at rest
         const avail = this.hdrDockAvail();
-        const kOpen = Math.min(46 / M.H, Math.max(avail === null ? 2 * Wc : avail, 0) / (2 * M.W));
+        const kOpen = Math.min(this.HDR_H / M.H, Math.max(avail === null ? 2 * Wc : avail, 0) / (2 * M.W));
         const Wk = M.W * kOpen, Hk = M.H * kOpen, pin = 6 * kOpen, D = Wk + 24;
         dock.style.zIndex = '80'; dock.style.transformOrigin = '0 0';
         if (face()) face().setInverted(false);
@@ -1452,15 +1453,25 @@ class Component extends DcLite {
   // the menu bar instead of width-constrained to the panel. Size it from the board geometry so
   // its proportions (M.W:M.H = 7.68:1, digits inset) are respected exactly — a true miniature —
   // and lay the hinge (link + pins) on the seam with identical relative math to sizeDispBar.
-  // The width that the header has for the docked clock. Its slot takes all that the other parts leave free.
+  // The width that the header has for the docked clock. Its slot takes all that the other parts leave free. The sides
+  // of the dock and of the pocket, the fold key and the gap before it are not the clock's.
   hdrDockAvail() {
-    const slot = this.els.dockSlot, fold = slot && slot.querySelector('.dock__fold');
+    const slot = this.els.dockSlot;
     if (!slot || !slot.offsetParent) return null;                       // not laid out: nothing to measure
-    return slot.clientWidth - 34 - (fold && fold.offsetWidth ? fold.offsetWidth + 8 : 0);     // its two edges, and the fold button
+    const [dock, tray, fold] = ['.dock', '.tray', '.dock__fold'].map((q) => slot.querySelector(q));
+    const css = (el, name) => (el ? getComputedStyle(el)[name] : ''), px = (el, name) => parseFloat(css(el, name)) || 0;
+    const sides = (el) => px(el, 'paddingLeft') + px(el, 'paddingRight');
+    // While the pocket is out of the page the key has no width: then the last one counts. A phone has no key.
+    if (fold && fold.offsetWidth) this._hdrFoldW = fold.offsetWidth;
+    const key = fold && css(fold, 'display') !== 'none' && this._hdrFoldW ? this._hdrFoldW + px(dock, 'columnGap') : 0;
+    return slot.clientWidth - sides(dock) - sides(tray) - key;
   }
+  HDR_H = 34;       // the docked clock, with 5 px of the pocket above it and below it
   HDR_MIN_H = 24;   // a lower docked clock cannot be read
   // The narrowest docked clock that can be read: open it is two boards wide, folded one board wide and two rows high.
   hdrNeeds(pose) { const M = this.MM; return pose === 'closed' ? M.W * this.HDR_MIN_H / (2 * M.H) : 2 * M.W * this.HDR_MIN_H / M.H; }
+  // The clock is on FACE. The pocket shows its outline.
+  get hdrEmpty() { return this.state.section === 'display'; }
   // Hidden for want of width, the docked clock comes back when it fits again. The 24 px keep it from flickering.
   hdrUnhide() { if (this.state.hdrAutoHide && this.hdrDockAvail() >= this.hdrNeeds('closed') + 24) this.setState({ hdrAutoHide: false }); }
 
@@ -1478,18 +1489,18 @@ class Component extends DcLite {
     if (this._hdrFolding) return;           // a fold is choreographing the dock — don't fight it
     const closed = this.state.hdrPose === 'closed';
     // OPEN = the flat line (2 boards wide, 1 row tall). CLOSED = the desk pose (1 board wide,
-    // 2 rows tall — the entry splash at header scale, both rows ticking). Height budget is 46px
+    // 2 rows tall — the entry splash at header scale, both rows ticking). The height is HDR_H at most
     // either way, so the closed rows are half-height; width budget is what the header spares.
     const k = closed
-      ? Math.min(46 / (2 * M.H), Math.max(avail, 0) / M.W)
-      : Math.min(46 / M.H, Math.max(avail, 0) / (2 * M.W));
+      ? Math.min(this.HDR_H / (2 * M.H), Math.max(avail, 0) / M.W)
+      : Math.min(this.HDR_H / M.H, Math.max(avail, 0) / (2 * M.W));
     const legible = closed ? 2 * M.H * k >= this.HDR_MIN_H : M.H * k >= this.HDR_MIN_H;
     if (!legible) {
       // No room for a legible miniature. First fallback is PHYSICAL: fold to the desk pose (half
       // the width). Only when even that won't fit legibly does the dock hide entirely.
       if (!closed) {
-        const kC = Math.min(46 / (2 * M.H), Math.max(avail, 0) / M.W);
-        if (2 * M.H * kC >= this.HDR_MIN_H) { this.setState({ hdrPose: 'closed', hdrPoseAuto: true }); return; }
+        const kC = Math.min(this.HDR_H / (2 * M.H), Math.max(avail, 0) / M.W);
+        if (2 * M.H * kC >= this.HDR_MIN_H) { this.setState({ hdrPose: 'closed', hdrPoseAuto: true }); this.sizeHdrBar(); return; }
       }
       if (!this.state.hdrAutoHide) this.setState({ hdrAutoHide: true });
       return;
@@ -1544,7 +1555,10 @@ class Component extends DcLite {
     this.sizeHdrBar();
     this.hdrUnhide();
     // The clock folded itself for want of width: it unfolds when it fits open again.
-    if (this.state.hdrPoseAuto && this.state.hdrPose === 'closed' && !this._hdrFolding && this.hdrDockAvail() >= this.hdrNeeds('open') + 24) this.foldHdrClock(false);
+    if (this.state.hdrPoseAuto && this.state.hdrPose === 'closed' && !this._hdrFolding && this.hdrDockAvail() >= this.hdrNeeds('open') + 24) {
+      if (this.hdrEmpty) { this.setState({ hdrPose: 'open', hdrPoseAuto: false }); this.sizeHdrBar(); }       // the outline does not fold
+      else this.foldHdrClock(false);
+    }
     this.drawCharts();
   }
 
@@ -2195,7 +2209,7 @@ class Component extends DcLite {
     const prevSec = this.state.section;
     (this._lastSub = this._lastSub || {})[this.roomOf(sec)] = sec; // remember the sub-tab per room
     this.traverseClock(prevSec, sec);   // measure the source BEFORE the rerender (setState is microtask-coalesced)
-    this.setState({ section: sec }, () => { const tab = this.els.tabs && this.els.tabs.querySelector('[aria-current="page"]'); if (tab && tab.scrollIntoView) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); this.drawCharts(); });
+    this.setState({ section: sec }, () => { const tab = this.els.tabs && this.els.tabs.querySelector('[aria-current="page"]'); if (tab && tab.scrollIntoView) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); this.sizeHdrBar(); this.hdrUnhide(); this.drawCharts(); });
     kept.set('pccweb.section', sec);
     if (this.els.main) this.els.main.scrollTop = 0;
     if (sec !== 'datalink') this.endFlash();
@@ -2712,14 +2726,15 @@ class Component extends DcLite {
       ...(() => { const r = this.recorderState(); return { recLamp: r.lamp, recLampState: r.on && 'rec', onRecLamp: () => this.openRecorder() }; })(),
       onExitReview: () => this.exitReview(),
       entryVisible: st.entryVisible,
-      // One clock, one home: it lives in the Display panel while you're on Display, and
-      // collapses into the header (menu bar) on every other section. There is no "close" — closing
+      // One clock, one home: it lives in the Display panel while you're on Display, and in the
+      // pocket of the header on every other section. On Display the pocket shows its outline. There is no "close" — closing
       // IS the fold: the date half swings shut over the hinge and the clamshell stays docked as a
       // half-width, single-row clock, still ticking (the real Mk IV keeps showing time when folded;
       // the firmware has no fold sensor). hdrAutoHide remains the last resort for headers too
       // narrow even for the closed pose.
       hdrDocked: st.docked && st.section !== 'display',                // on a phone the clock takes the place of the name
-      hdrBarOn: st.docked && st.section !== 'display' && !st.hdrAutoHide,
+      hdrBarOn: st.docked && !st.hdrAutoHide,                          // the pocket is in the page
+      hdrEmpty: this.hdrEmpty,                                         // the clock is not in it
       hdrFoldTitle: st.hdrPose === 'closed' ? 'Unfold the clock' : 'Fold the clock shut',
       // The glyph (a hinged pair of leaves) is static SVG markup: dc-lite bindings must stay on
       // HTML-namespace attributes — an SVG-attribute binding kills the template compile downstream.

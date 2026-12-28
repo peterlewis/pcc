@@ -65,6 +65,22 @@ test('the kit has one lamp', () => {
     assert.deepEqual(['plate', 'pocket', 'groove'].filter((word) => !names.includes(word)), []);
 });
 
+// The header holds the clock in a pocket: 5 px above it, 5 of padding, the clock, 5 of padding, 5 below, and the line
+// under the header.
+test('the measures of the header add up to the clock in its pocket', () => {
+    const px = (name) => +tokens.match(new RegExp(`--${name}:\\s*(\\d+)px`))[1], clock = +read('js/app-controller.js').match(/\n  HDR_H = (\d+);/)[1];
+    assert.match(says('.tray'), /padding:var\(--sp-2\) var\(--sp-3\)/);
+    assert.doesNotMatch(says('.tray'), /border|overflow/);
+    assert.match(says('.head'), /height:var\(--sp-7\);.*border-bottom:1px /);
+    assert.equal(px('sp-7'), px('sp-2') + px('sp-2') + clock + px('sp-2') + px('sp-2') + 1);
+    assert.match(says('.dock'), /padding:0 var\(--sp-4\) 0 var\(--sp-5\)/, '21 px from the name');
+    for (const token of ['inset', 'edge-lo', 'pit', 'edge-hi']) assert.ok(says('.tray').includes(`var(--${token})`), token);
+    assert.match(kit, /@container app \(max-width: 610px\) \{[^\n]*\.tray\[data-empty\] \{ display:none; \}/, 'a phone has no empty pocket');
+    // Its red light comes when the clock is there, and goes at once with it.
+    assert.match(says('.tray::after'), /var\(--spill\).*opacity:0/);
+    assert.match(says('.tray:not([data-empty])::after'), /opacity:1;.*transition:opacity var\(--t-3\) var\(--ease\) var\(--t-2\)/);
+});
+
 // B612 Mono advances 0.65 em for each glyph, in both weights (measured in a browser). fit() leaves 8 characters at the
 // full size and 11 at the size of a word. The large readouts begin at the first golden width of a room where both fit.
 test('a readout is not cut', () => {
