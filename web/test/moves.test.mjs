@@ -476,6 +476,19 @@ test('a room change during the header\'s fold waits for it, and until then the c
     back.go('display'); back.go('timing'); await until(() => !back._moving, 'the fold'); assert.equal(back.clock().length, 0); seated(back, true, 'TIMING');
 });
 
+// The red light on the floor of the pocket belongs to a clock at rest.
+test('the pocket has no red light while the clock of the header folds', async () => {
+    const app = await page(atHeader), lift = () => has(one(show(app), '.tray'), 'data-lift');
+    assert.equal(lift(), false);
+    for (const pose of ['closed', 'open']) {
+        const fold = app.foldPocket(pose === 'closed'); assert.deepEqual([app._hdrFolding, lift()], [true, true], pose);
+        await fold; assert.deepEqual([app.state.hdrPose, lift()], [pose, false], pose);
+    }
+    // It goes at once, and comes as it does for a clock that lands: the rule stands after the one that lights it.
+    const css = readFileSync(new URL('../css/pcc-components.css', import.meta.url), 'utf8');
+    assert.match(css, /\n\.tray:not\(\[data-empty\]\)::after \{[^}]*\}\n\.tray\[data-lift\]::after \{ opacity:0; transition:none; \}/);
+});
+
 test('a key of FACE that takes the place of the waiting room change: the clock comes first', async () => {
     for (const [label, phase, names] of [['Flat', 'app', ['stageClock']], ['Clock only', 'stage', ['stageClock', 'stageClock']]]) {
         const app = await page({ ...atHeader, bay: 'stacked' }); one(show(app), '.dock__fold').fire('click');

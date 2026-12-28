@@ -1337,7 +1337,7 @@ class Component extends DcLite {
     if (!this.canAnimate() || !wrap || !inner || !dh || !th || !dock) {
       this.setState({ hdrPose: pose, hdrPoseAuto: false }); this.sizeHdrBar(); return;
     }
-    this._hdrFolding = true;
+    this._hdrFolding = true; this.setState({});          // the page hears of it: hdrLift
     const ease = 'cubic-bezier(.5,.03,.16,1)', easeMove = 'cubic-bezier(.55,.02,.14,1)';
     const face = () => this.faces.hdrDate;
     const anims = [];
@@ -2980,6 +2980,7 @@ class Component extends DcLite {
       hdrDocked: st.docked && (st.section !== 'display' || st.pocketHas),      // on a phone the clock takes the place of the name
       hdrBarOn: st.docked && !st.hdrAutoHide,                          // the pocket is in the page
       hdrEmpty: this.hdrEmpty,                                         // the clock is not in it
+      hdrLift: !!this._hdrFolding,                                     // it is off the floor of the pocket: it folds
       hdrFoldTitle: st.hdrPose === 'closed' ? 'Unfold the clock' : 'Fold the clock shut',
       // The glyph (a hinged pair of leaves) is static SVG markup: dc-lite bindings must stay on
       // HTML-namespace attributes — an SVG-attribute binding kills the template compile downstream.
