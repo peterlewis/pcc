@@ -741,6 +741,16 @@ test('the room scrolls during a journey: its flight ends in the seat, and the fo
     await until(() => !other._moving, 'FACE'); same(flown(other.clock()[0], -1), { ...BAY.flat, y: 95 }, 'where the bay is now'); arrived(other, comes, 'FACE');
 });
 
+test('FACE is scrolled while the clock folds under the pocket: a clock that the room would cut is on FACE at once', async () => {
+    const place = { 'over the room': [-20, 0], 'cut at its upper edge': [54, 0], 'cut at its lower edge': [790, 0], 'all to be seen': [60, 1] };
+    for (const [what, j] of Object.entries(JOURNEYS).filter(([, o]) => o.to === 'display')) for (const [where, [top, flights]] of Object.entries(place)) {
+        const app = await start(j), says = `${what}, ${where}`; app.go('display'); await app.began('hdrFoldWrap');
+        app.els.main.scroll(5); app.els.dispBar.getBoundingClientRect = () => ({ left: 300, top, width: BAY[j.bay].w, height: BAY[j.bay].h });
+        await until(() => !app._moving, says); assert.equal(app.clock().length, flights, says); arrived(app, j, says);
+        assert.equal(app.log.filter((a) => a.name.startsWith('hdrFold')).length, 2, says + ': the fold goes to its end');
+    }
+});
+
 test('a journey has no fold where there is none to see, and one that fails ends in the seat', async (t) => {
     for (const [what, j] of Object.entries(JOURNEYS)) {
         const still = await start(j); still.canAnimate = () => false; still.go(j.to); arrived(still, j, what + ', without motion'); assert.deepEqual(still.log, []);

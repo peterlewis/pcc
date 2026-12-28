@@ -2538,7 +2538,10 @@ class Component extends DcLite {
     else if (bay.pose === pocket.pose) await this.flyBetween(bay, pocket, toPocket);
     else await this.foldHdrClock((toPocket ? pocket : bay).pose === 'stacked', toPocket
       ? { arrive: (box) => this.flyBetween(bay, box, true) }
-      : { leave: (box) => this.flyBetween(this.bayClock() || bay, box, false) });      // the room may have scrolled during the fold
+      : { leave: async (box) => {                   // the room may have scrolled during the fold
+        const at = this.bayClock();
+        if (at && this.inRoom(at)) await this.flyBetween(at, box, false); else this.landIn(false);
+      } });
   }
   /// One flight, in the pose of FACE. `pocket`: the clock's box in the pocket, or under it where the header's rig folds.
   /// The clock is laid at the size of FACE, the larger one, in both directions.
