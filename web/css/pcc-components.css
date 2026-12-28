@@ -61,7 +61,7 @@ a:hover { color:var(--led); }
 
 /* ---- the rack: the six numbers that a room answers for, always in the same six places -------------------------- */
 .rack { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:1px; margin:0; background:var(--line); border:1px solid var(--line); box-shadow:0 1px 0 var(--edge-lo); }
-.rack__cell { min-width:0; padding:var(--sp-4) var(--sp-5); background:linear-gradient(var(--panel-hi), var(--panel) var(--sp-7)); box-shadow:inset 0 1px 0 var(--edge-hi); }
+.rack__cell { min-width:0; padding:var(--sp-4); background:linear-gradient(var(--panel-hi), var(--panel) var(--sp-7)); box-shadow:inset 0 1px 0 var(--edge-hi); }
 .rack__k, .rack__v, .rack__s { margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-family:var(--mono); }
 .rack__k { font-size:var(--fs-1); line-height:var(--lh-1); letter-spacing:var(--ls-2); text-transform:uppercase; color:var(--txt2); }
 .rack__v { font-size:var(--fs-4); line-height:var(--lh-3); font-weight:700; color:var(--txt-hi); }
@@ -78,7 +78,7 @@ a:hover { color:var(--led); }
 @container room (max-width: 987px) { .rack { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @container room (max-width: 610px) { .rack { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 /* Larger where a cell has room for 8 numerals and the longest unit. At 1255 px it does not. */
-@container room (min-width: 1597px) { .rack__v { font-size:var(--fs-5); line-height:var(--lh-4); } .rack__v[data-size="word"] { font-size:var(--fs-4); } }
+@container room (min-width: 1597px) { .rack__cell { padding:var(--sp-4) var(--sp-5); } .rack__v { font-size:var(--fs-5); line-height:var(--lh-4); } .rack__v[data-size="word"] { font-size:var(--fs-4); } }
 
 /* ---- the module ---------------------------------------------------------------------------------------------- */
 .mod { display:flex; flex-direction:column; min-width:0; background:linear-gradient(var(--panel-hi), var(--panel) var(--sp-7)); border:1px solid var(--line); box-shadow:inset 0 1px 0 var(--edge-hi), 0 1px 0 var(--edge-lo); }

@@ -75,7 +75,8 @@ test('a readout is not cut', () => {
     assert.match(own('.rack__v'), /font-size:var\(--fs-5\); line-height:var\(--lh-4\)/);
     assert.match(own('.rack__v[data-size="word"]'), /font-size:var\(--fs-4\)/);
     assert.deepEqual(says('.rack__v[data-size="long"]').match(/--fs-\d/g), ['--fs-2'], 'a long value has one size everywhere');
-    assert.match(says('.rack__cell'), /padding:var\(--sp-4\) var\(--sp-5\)/);
+    const small = kit.match(/\n\.rack__cell \{([^}]*)\}/)[1], sides = (body) => px(body.match(/padding:(?:var\(--sp-\d\) )?var\(--(sp-\d)\);/)[1]);
+    assert.deepEqual([small, own('.rack__cell')].map(sides), [13, 21], 'the padding at the sides of a cell, below the step and from it');
 
     // fit() itself: how many characters it leaves at each size.
     const fit = new Function('v', code.match(/\n  fit\(v\) \{(.*)\}\n/)[1]), most = (sign, kept) => { let n = 1; while (fit(sign.repeat(n + 1)) === kept) n++; return n; };
@@ -91,11 +92,22 @@ test('a readout is not cut', () => {
     assert.match(code, /v: '1', u: 'per ' \+ sp\.group \+ ' pulses'/);
     const need = Math.max(wide(full, size(own('.rack__v'))) + px('sp-1') + wide(unit, px('fs-1')), wide(word, size(own('.rack__v[data-size="word"]'))), wide(1, px('fs-5')) + px('sp-1') + wide('per 16 pulses'.length, px('fs-1')));
 
-    // Six cells side by side: the padding of the page and of the cell, the border of the rack, five lines between the cells.
-    // The rack in a module (REWIND, SIGNAL PATH) also loses the border and the padding of that module.
-    const room = (R, lost) => (Math.min(R, px('w-page')) - 2 * px('sp-5') - lost - 2 - 5) / 6 - 2 * px('sp-5'), module = 2 + 2 * px('sp-4');
-    assert.deepEqual([need, room(1255, 0), room(1597, 0)].map((n) => +n.toFixed(2)), [203.85, 159, 216]);
-    assert.equal(+from, [1255, 1597].find((R) => need <= room(R, module)));
+    // The content of a cell: the room without the padding of the page, the border of the rack, the lines between the cells
+    // and the padding of the cell. A rack in a module (REWIND, SIGNAL PATH) also loses that module's border and padding.
+    const module = 2 + 2 * px('sp-4');
+    const content = (R, cells, side, { page = px('sp-5'), lost = 0 } = {}) => (Math.min(R, px('w-page')) - 2 * page - lost - 2 - (cells - 1)) / cells - 2 * side;
+    const step = (R, lost) => content(R, 6, sides(own('.rack__cell')), { lost });
+    assert.deepEqual([need, step(1255), step(1597)].map((n) => +n.toFixed(2)), [203.85, 159, 216]);
+    assert.equal(+from, [1255, 1597].find((R) => need <= step(R, module)));
+
+    // Below the step, at the least width of each number of columns: six from 988 px, three from 611 px, and two on a phone
+    // of 360 px. There a full number has no unit beside it, and a number with the longest unit has room for five digits.
+    const columns = [...kit.matchAll(/@container room \(max-width: (\d+)px\) \{ \.rack \{ grid-template-columns:repeat\((\d)/g)].map((m) => [+m[1], +m[2]]);
+    assert.deepEqual(columns, [[987, 3], [610, 2]]);
+    const at = size(kit.match(/\n\.rack__v \{([^}]*)\}/)[1]), atWord = size(says('.rack__v[data-size="word"]'));
+    assert.deepEqual([at, atWord], [23, 18]);
+    const least = Math.max(wide(full, at), wide(word, atWord), wide(5, at) + px('sp-1') + wide(unit, px('fs-1')));
+    for (const [R, cells, page] of [[988, 6], [611, 3], [360, 2, px('sp-4')]]) assert.ok(least <= content(R, cells, sides(small), { page }), `${cells} columns at ${R} px: ${least.toFixed(1)} in ${content(R, cells, sides(small), { page }).toFixed(1)}`);
 });
 
 test('what a column holds cannot make it wider than its place', () => {
