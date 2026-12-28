@@ -1161,7 +1161,8 @@ class Component extends DcLite {
     else if (phase !== 'app') { if (lifted) this.restOnStage(); }
     else {
       this.endFaceFold();
-      if (!this.canAnimate()) this.endHdrFold();      // else the clock folds in its own place, and nothing there has moved
+      // A fold in the header's own place goes on where there is motion: a resize starts one itself.
+      if (this._hdrJourney || !this.canAnimate()) this.endHdrFold();
       if (this.els.dispBar) this.els.dispBar.style.visibility = '';
       this.landIn(section !== 'display');
     }
@@ -1328,17 +1329,22 @@ class Component extends DcLite {
   //   beat 3  the stacked clock flies back onto the shelf, scaled to the height of the pocket (HDR_H)
   // Reopen is the same four beats mirrored. Degrades to an instant pose swap when animation is
   // unavailable, like every fold in the app.
-  async foldHdrClock(toClosed) {
-    if (this._hdrFolding || this.hdrEmpty) return;      // the clock is on FACE: here is only its outline
+  //
+  // `journey`: the clock folds between the pose of FACE and the pose of the header, on its way from the one to the other.
+  // A flight takes the place of one beat: { arrive } of the first, { leave } of the last. Each is a function that gets
+  // the box of the two boards under the pocket, and gives a promise. The header keeps its pose, and its pocket its size.
+  async foldHdrClock(toClosed, journey) {
+    if (this._hdrFolding || (!journey && this.hdrEmpty)) return;      // the clock is on FACE: here is only its outline
     const pose = toClosed ? 'closed' : 'open';
-    if (this.state.hdrPose === pose) return;
+    if (!journey && this.state.hdrPose === pose) return;
     const E = this.els, M = this.MM;
     const wrap = E.hdrFoldWrap, inner = E.hdrFoldInner, dh = E.hdrDateHalf, th = E.hdrTimeHalf, link = E.hdrLink;
     const dock = E.dockSlot ? E.dockSlot.querySelector('[data-dockbar]') : null;
     if (!this.canAnimate() || !wrap || !inner || !dh || !th || !dock) {
+      if (journey) { this.settleClock(); return; }
       this.setState({ hdrPose: pose, hdrPoseAuto: false }); this.sizeHdrBar(); return;
     }
-    this._hdrFolding = true; this.setState({});          // the page hears of it: hdrLift
+    this._hdrFolding = true; this._hdrJourney = !!journey; this.setState({});          // the page hears of it: hdrLift
     const ease = 'cubic-bezier(.5,.03,.16,1)', easeMove = 'cubic-bezier(.55,.02,.14,1)';
     const face = () => this.faces.hdrDate;
     const anims = [];
@@ -1350,13 +1356,21 @@ class Component extends DcLite {
       if (this._endHdrFold !== land) return;
       this._endHdrFold = null; stop();
       // Land the final pose through the ONE writer of dock statics, then drop the transients.
-      this._hdrFolding = false;
+      this._hdrFolding = this._hdrJourney = false;
       wrap.style.removeProperty('--link-turn');
-      this.setState({ hdrPose: pose, hdrPoseAuto: false });
+      this.setState(journey ? {} : { hdrPose: pose, hdrPoseAuto: false });
+      delete dock.dataset.pose;                       // after a journey the pose is the old one, and the rig is laid again too
       this.sizeHdrBar();
       for (const a of anims) { try { a.cancel(); } catch (e) {} }
     };
     const play = (el, kf, opts) => { const a = el.animate(kf, { ...opts, duration: opts.duration * T, delay: (opts.delay || 0) * T }); anims.push(a); return a; };
+    const { arrive, leave } = journey || {};
+    const under = () => {                             // the box of the two boards where they are now
+      const [a, b] = [dh, th].map((el) => el.getBoundingClientRect()), x = Math.min(a.left, b.left), y = Math.min(a.top, b.top);
+      return { x, y, w: Math.max(a.right, b.right) - x, h: Math.max(a.bottom, b.bottom) - y };
+    };
+    // The clock flies away, and in the same frame the rig lies in the pocket again, as the outline.
+    const takeOff = async () => { const flight = leave(under()); land(); await flight; };
     // THE STAGE'S LINKAGE, copied: the leaf rotates 90° about the DATE-SIDE pin (inner wrap) while
     // the outer wrap — CARRYING THE PLATE — rotates 90° about the TIME-SIDE pin. The plate never
     // animates on its own; it rides the outer wrap, exactly like the original unfold. The glide
@@ -1365,6 +1379,7 @@ class Component extends DcLite {
     const O0 = dock.getBoundingClientRect();   // the dock's rest frame, captured before any transform
     try {
       if (toClosed) {
+        if (arrive) { const { width, height } = dock.style; this.sizeHdrBar('open'); Object.assign(dock.style, { width, height }); }
         const Wk = parseFloat(dh.style.width) || 0, Hk = parseFloat(dh.style.height) || 0;
         const kk = Hk / M.H, pin = 6 * kk;
         const k2 = Math.min(this.HDR_H / (2 * M.H), 2 * Wk / M.W);
@@ -1372,21 +1387,26 @@ class Component extends DcLite {
         dock.style.zIndex = '80'; dock.style.transformOrigin = '0 0';
         wrap.style.transformOrigin = (Wk + pin) + 'px ' + pin + 'px';    // time-side pin
         inner.style.transformOrigin = (Wk - pin) + 'px ' + pin + 'px';   // date-side pin
-        play(dock, [{ transform: 'translateY(0px)' }, { transform: 'translateY(' + D + 'px)' }],
+        let lift = 140;                             // the turn begins so long after the lift
+        if (arrive) {
+          lift = 0; dock.style.transform = 'translateY(' + D + 'px)';
+          if (await Promise.race([arrive(under()), over])) return;
+        } else play(dock, [{ transform: 'translateY(0px)' }, { transform: 'translateY(' + D + 'px)' }],
           { duration: 220, easing: easeMove, fill: 'forwards' });
         play(wrap, [linkTurn(0), linkTurn(90)],
-          { duration: 560, delay: 140, easing: ease, fill: 'forwards' });
+          { duration: 560, delay: lift, easing: ease, fill: 'forwards' });
         play(inner, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }],
-          { duration: 500, delay: 320, easing: ease, fill: 'forwards' });
-        nap(520).then((ended) => !ended && face() && face().turn(false));  // the switch, at the top of the arc
-        if (await nap(840)) return;
+          { duration: 500, delay: 180 + lift, easing: ease, fill: 'forwards' });
+        nap(380 + lift).then((ended) => !ended && face() && face().turn(false));  // the switch, at the top of the arc
+        if (await nap(700 + lift)) return;
+        if (leave) { await takeOff(); return; }
         // Glide home, measured: wherever the linkage actually put the stack, take it to the origin.
         const S = dh.getBoundingClientRect();
         const px = S.left - O0.left, py = S.top - D - O0.top;
         play(dock, [{ transform: 'translateY(' + D + 'px)' },
                     { transform: 'translate(' + (-s * px) + 'px,' + (-s * py) + 'px) scale(' + s + ')' }],
           { duration: 300, easing: ease, fill: 'forwards' });
-        play(dock, [{ width: (2 * Wk) + 'px' }, { width: (M.W * k2) + 'px' }],
+        if (!journey) play(dock, [{ width: (2 * Wk) + 'px' }, { width: (M.W * k2) + 'px' }],
           { duration: 300, easing: ease, fill: 'forwards' });
         await nap(320);
       } else {
@@ -1400,7 +1420,7 @@ class Component extends DcLite {
         // ONE synchronous block: open statics at full scale + both wraps held folded (INLINE
         // transforms — reflected by forced layout, unlike pending WAAPI) + a dock transform that
         // pixel-matches the closed mini's rest. No intermediate paint.
-        dock.style.width = Wc + 'px'; dock.style.height = parseFloat(dh.style.height) * 2 + 'px';
+        if (!arrive) { dock.style.width = Wc + 'px'; dock.style.height = parseFloat(dh.style.height) * 2 + 'px'; }
         dh.style.left = '0px'; dh.style.top = '0px'; dh.style.width = Wk + 'px'; dh.style.height = Hk + 'px'; dh.style.transform = 'rotate(180deg)';
         th.style.left = Wk + 'px'; th.style.top = '0px'; th.style.width = Wk + 'px'; th.style.height = Hk + 'px';
         if (E.hdrDate) this.sizeFaceCanvas('hdrDate', E.hdrDate, dh, kOpen);
@@ -1409,18 +1429,23 @@ class Component extends DcLite {
           link.style.width = (24 * kOpen) + 'px'; link.style.height = (12 * kOpen) + 'px'; link.style.borderRadius = (6 * kOpen) + 'px'; }
         wrap.style.transformOrigin = (Wk + pin) + 'px ' + pin + 'px'; holdLinkTurn(wrap, 90);
         inner.style.transformOrigin = (Wk - pin) + 'px ' + pin + 'px'; inner.style.transform = 'rotate(90deg)';
-        dock.style.transform = 'none';
-        const L0 = dh.getBoundingClientRect();  // forced layout, no paint yet
-        const sc = C.width / L0.width;
-        const tx = (C.left - O0.left) - sc * (L0.left - O0.left), ty = (C.top - O0.top) - sc * (L0.top - O0.top);
-        dock.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + sc + ')';
-        if (await Promise.race([this.raf2(), over])) return;
-        // Fly out to full scale, descended; the dock's layout width grows in step.
-        play(dock, [{ transform: dock.style.transform }, { transform: 'translateY(' + D + 'px)' }],
-          { duration: 300, easing: ease, fill: 'forwards' });
-        play(dock, [{ width: Wc + 'px' }, { width: (2 * Wk) + 'px' }],
-          { duration: 300, easing: ease, fill: 'forwards' });
-        if (await nap(310)) return;
+        if (arrive) {
+          dock.style.transform = 'translateY(' + D + 'px)';
+          if (await Promise.race([arrive(under()), over])) return;
+        } else {
+          dock.style.transform = 'none';
+          const L0 = dh.getBoundingClientRect();  // forced layout, no paint yet
+          const sc = C.width / L0.width;
+          const tx = (C.left - O0.left) - sc * (L0.left - O0.left), ty = (C.top - O0.top) - sc * (L0.top - O0.top);
+          dock.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + sc + ')';
+          if (await Promise.race([this.raf2(), over])) return;
+          // Fly out to full scale, descended; the dock's layout width grows in step.
+          play(dock, [{ transform: dock.style.transform }, { transform: 'translateY(' + D + 'px)' }],
+            { duration: 300, easing: ease, fill: 'forwards' });
+          if (!journey) play(dock, [{ width: Wc + 'px' }, { width: (2 * Wk) + 'px' }],
+            { duration: 300, easing: ease, fill: 'forwards' });
+          if (await nap(310)) return;
+        }
         // The unfold — the stage's own order: leaf first, wrap (with the plate) following.
         holdLinkTurn(wrap, 0); inner.style.transform = '';
         play(inner, [{ transform: 'rotate(90deg)' }, { transform: 'rotate(0deg)' }],
@@ -1429,13 +1454,14 @@ class Component extends DcLite {
           { duration: 560, delay: 180, easing: ease, fill: 'both' });
         nap(340).then((ended) => !ended && face() && face().turn(true));
         if (await nap(760)) return;
+        if (leave) { await takeOff(); return; }
         play(dock, [{ transform: 'translateY(' + D + 'px)' }, { transform: 'translateY(0px)' }],
           { duration: 280, easing: easeMove, fill: 'forwards' });
         await nap(300);
       }
     } finally { land(); }
   }
-  /// The fold of the header is over at once, in its final pose.
+  /// The fold of the header is over at once, in its final pose. After a journey that is the pose which the header had.
   _endHdrFold = null;
   endHdrFold() { if (this._endHdrFold) this._endHdrFold(); }
 
@@ -1711,7 +1737,8 @@ class Component extends DcLite {
   // Hidden for want of width, the docked clock comes back when it fits again. The 24 px keep it from flickering.
   hdrUnhide() { if (this.state.hdrAutoHide && this.hdrDockAvail() >= this.hdrNeeds('closed') + 24) this.setState({ hdrAutoHide: false }, () => this.sizeHdrBar()); }
 
-  sizeHdrBar() {
+  /// `forcePose`: a journey needs the rig in this pose, at the size that it has here, however small. The header keeps its own.
+  sizeHdrBar(forcePose) {
     const E = this.els, M = this.MM;
     const dock = E.dockSlot ? E.dockSlot.querySelector('[data-dockbar]') : null;
     if (!dock || !E.hdrDateHalf || !E.hdrTimeHalf) return;
@@ -1724,8 +1751,8 @@ class Component extends DcLite {
     const avail = this.hdrDockAvail();
     if (avail === null) return;             // no valid layout to size against — keep current state
     // (a real NEGATIVE avail is meaningful: the header is genuinely too tight -> k=0 -> auto-collapse)
-    if (this._hdrFolding) return;           // a fold is choreographing the dock — don't fight it
-    const closed = this.state.hdrPose === 'closed';
+    if (this._hdrFolding && !forcePose) return;           // a fold is choreographing the dock — don't fight it
+    const pose = forcePose || this.state.hdrPose, closed = pose === 'closed';
     // OPEN = the flat line (2 boards wide, 1 row tall). CLOSED = the desk pose (1 board wide,
     // 2 rows tall — the clock of the stage at header scale, both rows ticking). The height is HDR_H at most
     // either way, so the closed rows are half-height; width budget is what the header spares.
@@ -1733,7 +1760,7 @@ class Component extends DcLite {
       ? Math.min(this.HDR_H / (2 * M.H), Math.max(avail, 0) / M.W)
       : Math.min(this.HDR_H / M.H, Math.max(avail, 0) / (2 * M.W));
     const legible = closed ? 2 * M.H * k >= this.HDR_MIN_H : M.H * k >= this.HDR_MIN_H;
-    if (!legible) {
+    if (!legible && !forcePose) {
       // No room for a legible miniature. First fallback is PHYSICAL: fold to the desk pose (half
       // the width). Only when even that won't fit legibly does the dock hide entirely.
       if (!closed) {
@@ -1744,9 +1771,9 @@ class Component extends DcLite {
       return;
     }
     const Wk = M.W * k, Hk = M.H * k;
-    if (dock.dataset.pose === this.state.hdrPose &&
+    if (dock.dataset.pose === pose &&
         Math.abs((parseFloat(E.hdrTimeHalf.style.width) || 0) - Wk) < 0.5) return;   // already this pose+size — no write, no RO echo
-    dock.dataset.pose = this.state.hdrPose;
+    dock.dataset.pose = pose;
     dock.style.width = (closed ? Wk : 2 * Wk) + 'px';
     dock.style.height = (closed ? 2 * Hk : Hk) + 'px';
     dock.style.transform = ''; dock.style.zIndex = '';
@@ -1789,7 +1816,7 @@ class Component extends DcLite {
   handleResize() {
     if (!this.ready) return;
     // A clock on its way goes to a place that has moved: it is there at once.
-    if (this.state.phase === 'leaving' || this.state.flying) this.settleClock();
+    if (this.state.phase === 'leaving' || this.state.flying || this._hdrJourney) this.settleClock();
     else if (this.state.phase !== 'app') this.restOnStage();   // also a clock that folds or comes
     this.sizeDispBar();
     this.sizeHdrBar();
@@ -2508,10 +2535,13 @@ class Component extends DcLite {
     if (toPocket) { this.sizeHdrBar(); this.hdrUnhide(); } else { this.takeBayPose(); this.sizeDispBar(); }
     const bay = toPocket ? from : this.bayClock(), pocket = this.pocketClock();
     if (!this.canAnimate() || !bay || !pocket || !this.els.stageClock) this.landIn(toPocket);
-    else if (bay.pose !== pocket.pose) this.landIn(toPocket);      // a fold belongs to this move, and there is none yet
-    else await this.flyBetween(bay, pocket, toPocket);
+    else if (bay.pose === pocket.pose) await this.flyBetween(bay, pocket, toPocket);
+    else await this.foldHdrClock((toPocket ? pocket : bay).pose === 'stacked', toPocket
+      ? { arrive: (box) => this.flyBetween(bay, box, true) }
+      : { leave: (box) => this.flyBetween(this.bayClock() || bay, box, false) });      // the room may have scrolled during the fold
   }
-  /// One flight, with the same pose at both ends. The clock is laid at the size of FACE, the larger one, in both directions.
+  /// One flight, in the pose of FACE. `pocket`: the clock's box in the pocket, or under it where the header's rig folds.
+  /// The clock is laid at the size of FACE, the larger one, in both directions.
   async flyBetween(bay, pocket, toPocket) {
     this.standRig(bay.pose);
     this.layRig({ pose: bay.pose, k: bay.w / (bay.pose === 'flat' ? 2 : 1) / this.MM.W, x: bay.x, y: bay.y });

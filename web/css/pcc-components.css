@@ -355,6 +355,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .tray[data-empty] { background:var(--well); pointer-events:none; }
 .tray[data-empty] :is(.board, .hinge) { background:none; outline-color:var(--line2); border-color:var(--line2); }
 .tray[data-empty] :is(.board > *, .pin) { display:none; }
+.tray[data-empty][data-lift] .dock__stage { visibility:hidden; }      /* it waits under the pocket for the clock that flies there */
 .dock__stage { flex:none; position:relative; }
 .dock__stage:not([data-pose]) { visibility:hidden; }
 .dock__fold:disabled { visibility:hidden; }

@@ -517,7 +517,6 @@ test('a key of FACE that takes the place of the waiting room change: the clock c
 test('no flight where there is none to see: the seats are right at once', async () => {
     const cases = {
         'the header has no room': [{}, (app) => { app.state.hdrAutoHide = true; }],
-        'the poses differ': [{ bay: 'stacked' }, () => {}],                // the fold under the pocket comes with the next task
         'the pocket has no box': [{}, (app) => { app.els.dockSlot.querySelector = () => null; }],
     };
     for (const [what, [opts, make]] of Object.entries(cases)) {
@@ -574,6 +573,174 @@ test('a flight that fails leaves the clock in the seat of the open room', async 
         app.els.stageClock.animate = () => { throw new Error('animate'); };
         await toRoom(app, section); assert.deepEqual(lost.map((a) => a.at(-1).message), ['animate']); seated(app, section === 'timing', section);
         app.els.stageClock.animate = animate; await toRoom(app, section === 'timing' ? 'display' : 'timing'); assert.equal(app.clock().length, 1, 'the next one plays');
+    }
+});
+
+// ---- between FACE and the header, with a fold: the poses at the two ends differ
+/// What a CSS transform about `at` does to a point.
+const moved = (transform, [ox, oy]) => ([x, y]) => {
+    let p = [x - ox, y - oy];
+    for (const [, fn, args] of [...(transform || '').matchAll(/(\w+)\(([^)]*)\)/g)].reverse()) {
+        const [a, b = 0] = args.split(',').map(parseFloat), [u, v] = p;
+        if (fn === 'translate') p = [u + a, v + b]; else if (fn === 'translateY') p = [u, v + a]; else if (fn === 'scale') p = [u * a, v * a];
+        else if (fn === 'rotate') { const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180); p = [u * c - v * s, u * s + v * c]; } else assert.fail('unknown: ' + fn);
+    }
+    return [p[0] + ox, p[1] + oy];
+};
+const PLACE = { x: 250, y: 10 };                      // the upper left corner of the clock in the pocket
+/// The app with a header that has sizes: `free` px for the clock. The parts of its rig are where their styles and their
+/// animations put them, each animation at its end. Each animation in the log has the box of the two boards as it began
+/// (`boards`), the size of the clock's place in the pocket (`seat`), and what the page shows.
+async function journey({ pocket, free = 900, ...opts }) {
+    const app = await page({ entry: 'skip', ...opts }), E = app.els, slot = E.dockSlot, dock = slot.querySelector('[data-dockbar]');
+    for (const name of ['hdrLink', 'hdrDate', 'hdrTime']) E[name] = { style: {} };
+    slot.offsetParent = {}; app.hdrDockAvail = () => free; app.state.hdrPose = pocket; app.sizeFaceCanvas = () => {};
+    const px = (v) => parseFloat(v) || 0, now = (el, name) => app.log.findLast((a) => a.name === name && !a.gone && a.frames[0].transform !== undefined)?.frames.at(-1).transform ?? el.style.transform;
+    const chain = { hdrDateHalf: ['hdrDateHalf', 'hdrFoldInner', 'hdrFoldWrap', 'dock'], hdrTimeHalf: ['hdrTimeHalf', 'dock'] }, seat = () => [px(dock.style.width), px(dock.style.height)];
+    for (const [name, up] of Object.entries(chain)) E[name].getBoundingClientRect = () => {
+        const { style } = E[name], [x, y, w, h] = ['left', 'top', 'width', 'height'].map((k) => px(style[k]));
+        let points = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
+        for (const part of up) {
+            const el = part === 'dock' ? dock : E[part], at = part === name ? [x + w / 2, y + h / 2] : (el.style.transformOrigin || '0 0').split(' ').map(px);
+            points = points.map(moved(now(el, part), at));
+        }
+        const [xs, ys] = [0, 1].map((n) => points.map((p) => p[n] + (n ? PLACE.y : PLACE.x))), left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
+        return { left, top, right, bottom, width: right - left, height: bottom - top };
+    };
+    dock.getBoundingClientRect = () => { const [w, h] = seat(), [left, top] = moved(now(dock, 'dock'), [0, 0])([0, 0]); return { left: left + PLACE.x, top: top + PLACE.y, width: w, height: h }; };
+    app.boards = () => { const [a, b] = [E.hdrDateHalf, E.hdrTimeHalf].map((el) => el.getBoundingClientRect()), x = Math.min(a.left, b.left), y = Math.min(a.top, b.top); return { x, y, w: Math.max(a.right, b.right) - x, h: Math.max(a.bottom, b.bottom) - y }; };
+    for (const el of [E.stageClock, dock, E.hdrFoldWrap, E.hdrFoldInner]) { const { animate } = el; el.animate = function (...a) {
+        const was = { boards: app.boards(), seat: seat(), turned: E.hdrFoldWrap.style['--link-turn'], at: performance.now() }, v = app.rv();
+        return Object.assign(animate.apply(this, a), was, { docked: v.hdrDocked, empty: v.hdrEmpty, lifted: v.hdrLift, away: v.bayAway });
+    }; }
+    app.hinge = []; app.faces.hdrDate = { turn: (open) => app.hinge.push(open), setInverted: (open) => { app.standing = open; }, resize() {}, render() {}, setStandby() {}, setColonMode() {}, setBrightness() {}, applyDeviceFrame() {} };
+    app.sizeHdrBar(); app.dock = dock; app.home = { boards: app.boards(), seat: seat() };
+    return app;
+}
+const same = (a, b, what, within = 0.01) => { for (const side of ['x', 'y', 'w', 'h']) assert.ok(Math.abs(a[side] - b[side]) < within, `${what}, ${side}: ${a[side]} is not ${b[side]}`); };
+/// Where a frame of the flying clock shows it.
+const flown = (a, n) => { const { x, y, w, h } = a.rig, f = moved(a.frames.at(n).transform === 'none' ? '' : a.frames.at(n).transform, [x, y]), [left, top] = f([x, y]), [right, bottom] = f([x + w, y + h]); return { x: left, y: top, w: right - left, h: bottom - top }; };
+/// Beats of the header's rig: the part, its first and last frame, its time and its delay.
+const beats = (list) => list.map((a) => [a.name, ...a.frames.map((f) => f.transform?.replace(/[\d.]+(?=px)/g, (v) => +(+v).toFixed(3)) ?? 'width'), Math.round(a.opts.duration * 40), Math.round(a.opts.delay * 40)]);
+const JOURNEYS = {
+    'a flat bay to a closed pocket': { bay: 'flat', pocket: 'closed', to: 'timing' },
+    'a stacked bay to an open pocket': { bay: 'stacked', pocket: 'open', to: 'timing' },
+    'a closed pocket to a flat bay': { bay: 'flat', pocket: 'closed', to: 'display' },
+    'an open pocket to a stacked bay': { bay: 'stacked', pocket: 'open', to: 'display' },
+};
+const start = (j, more) => journey({ bay: j.bay, pocket: j.pocket, section: j.to === 'display' ? 'timing' : 'display', ...more });
+/// The seat has the clock, and the clock or the outline in the pocket is as it was before.
+function arrived(app, j, what) {
+    seated(app, j.to !== 'display', what);
+    assert.deepEqual([app.state.hdrPose, app.state.facePose, app.state.hdrPoseAuto, !!app._hdrFolding, app.rv().hdrLift, app.standing], [j.pocket, j.bay, undefined, false, false, j.pocket === 'open'], what);
+    same(app.boards(), app.home.boards, what + ': the rig of the header');
+    const { transform, zIndex } = app.dock.style; assert.deepEqual([transform, zIndex, app.dock.dataset.pose, app.els.hdrFoldWrap.style.transform, app.els.hdrFoldInner.style.transform, app.els.hdrFoldWrap.style['--link-turn']], ['', '', j.pocket, '', '', undefined], what);
+    assert.deepEqual([parseFloat(app.dock.style.width), parseFloat(app.dock.style.height)], app.home.seat, what);
+}
+const Wk = 34 * board.W / board.H, D = Wk + 24, turn = (from, to) => [`rotate(${from}deg)`, `rotate(${to}deg)`];
+const UNDER = { flat: { x: PLACE.x, y: PLACE.y + D, w: 2 * Wk, h: 34 }, stacked: { x: PLACE.x + Wk, y: PLACE.y + D - 34, w: Wk, h: 68 } };
+
+test('a room change with a fold: the flight takes the place of one beat of the header\'s own fold', async () => {
+    const down = `translateY(${D.toFixed(3)}px)`, up = 'translateY(0px)';
+    for (const [what, j] of Object.entries(JOURNEYS)) {
+        // The fold as the key plays it. Its beats are the measure.
+        const key = await journey({ ...atHeader, pocket: j.pocket === (j.to === 'display' ? 'open' : 'closed') ? 'open' : 'closed' }), closes = key.state.hdrPose === 'open';
+        await key.foldPocket(closes); const own = beats(key.log);
+        assert.deepEqual(own.map((b) => b[0]), closes ? ['dock', 'hdrFoldWrap', 'hdrFoldInner', 'dock', 'dock'] : ['dock', 'dock', 'hdrFoldInner', 'hdrFoldWrap', 'dock']);
+        const app = await start(j), leaves = j.to !== 'display'; await toRoom(app, j.to);
+        const at = app.log.findIndex((a) => a.name === 'stageClock'), fly = app.log[at], hdr = app.log.filter((a) => a !== fly), got = beats(hdr);
+        assert.deepEqual([app.clock().length, at], [1, leaves ? 0 : app.log.length - 1], what + ': one flight, first or last');
+        assert.deepEqual([fly.opts.duration, fly.opts.easing, fly.rig.pose, fly.stage, fly.pocket], [ms(520), EASE, j.bay, 'fly', false], what);
+        // The hand-overs. In the place of the bay, and in that of the header's rig under the pocket.
+        same(flown(fly, leaves ? 0 : -1), BAY[j.bay], what + ': on FACE');
+        same(flown(fly, leaves ? -1 : 0), UNDER[j.bay], what + ': under the pocket'); same(fly.boards, UNDER[j.bay], what + ': the header\'s rig there');
+        // The beats that are left are those of the key. The width of the pocket does not change.
+        const expected = {
+            'a flat bay to a closed pocket': () => [...own.slice(1, 3).map((b) => [...b.slice(0, 4), b[4] - 140]), own[3]],
+            'a stacked bay to an open pocket': () => own.slice(2),
+            'a closed pocket to a flat bay': () => [own[0], own[2], own[3]],
+            'an open pocket to a stacked bay': () => own.slice(0, 3),
+        }[what]();
+        assert.deepEqual(got.map((b) => b[0]), expected.map((b) => b[0]), what);
+        got.forEach((b, n) => { assert.deepEqual(b.slice(3), expected[n].slice(3), what); if (!/scale/.test(b[1] + b[2])) assert.deepEqual(b, expected[n], what); });
+        for (const a of hdr.filter((h) => h.name === 'hdrFoldWrap')) assert.deepEqual(a.frames.map((f) => f['--link-turn']), a.frames.map((f) => f.transform.match(/-?\d+deg/)[0]), what);
+        if (what === 'a flat bay to a closed pocket') { assert.deepEqual(got.slice(0, 2), [['hdrFoldWrap', ...turn(0, 90), 560, 0], ['hdrFoldInner', ...turn(0, 90), 500, 180]]); assert.equal(got[2][1], down); }
+        if (what === 'a stacked bay to an open pocket') { assert.deepEqual(got[2].slice(1, 3), [down, up]); assert.equal(fly.turned, '90deg', 'the wraps are held folded'); }
+        assert.deepEqual([app.hinge, own.length], [[j.bay === 'stacked' ? leaves : !leaves], 5], what + ': the switch in the hinge');
+        // The pocket keeps its size, and is in the page on a phone too while the header's rig plays. No red light in it.
+        for (const a of app.log) assert.deepEqual([a.seat, a.lifted, a.docked], [app.home.seat, true, a === fly ? leaves : true], what);
+        for (const a of hdr) assert.deepEqual([a.empty, a.away, a.stage], [false, true, 'down'], what + ': the clock is in one place');
+        assert.equal(fly.empty, true, what); arrived(app, j, what);
+    }
+    const css = readFileSync(new URL('../css/pcc-components.css', import.meta.url), 'utf8');
+    assert.match(css, /\.tray\[data-empty\]\[data-lift\] \.dock__stage \{ visibility:hidden; \}/, 'the rig that waits under the pocket shows no outline');
+});
+
+test('a closed pocket in a narrow header: the clock is laid open as wide as it can be there', async () => {
+    const free = 180, k = free / (2 * board.W), j = JOURNEYS['a flat bay to a closed pocket'];
+    const app = await start(j, { free }); app.state.hdrPoseAuto = true; await toRoom(app, 'timing');
+    const [fly, first] = app.log, glide = app.log.at(-1);
+    same(first.boards, { x: PLACE.x, y: PLACE.y + free / 2 + 24, w: free, h: board.H * k }, 'under the pocket'); same(flown(fly, -1), first.boards, 'the hand-over');
+    assert.deepEqual([app.state.hdrPoseAuto, app.state.hdrAutoHide], [true, undefined]); app.state.hdrPoseAuto = undefined; arrived(app, j, 'narrow');
+    // The end of the glide is the clock at rest.
+    glide.gone = false; Object.assign(app.dock.style, { transform: '' }); near(+glide.frames.at(-1).transform.match(/scale\((.*)\)/)[1], app.home.boards.w / (free / 2), 'the scale of the glide home');
+});
+
+test('when a journey is over the outline is in the pocket at once, while the clock still flies to FACE', async () => {
+    for (const [what, j] of Object.entries(JOURNEYS).filter(([, o]) => o.to === 'display')) {
+        const app = await start(j, { held: ['stageClock'] }); app.go('display'); await app.began('stageClock');
+        await until(() => !app._hdrFolding, what); same(app.boards(), app.home.boards, what); assert.deepEqual([app.rv().hdrEmpty, app.rv().hdrLift, app.state.flying], [true, false, true], what);
+        app.clock()[0].finish(); await until(() => !app._moving, what); arrived(app, j, what);
+    }
+});
+
+test('a resize, or a hidden page, ends a journey at once in each of its parts', async (t) => {
+    t.after(() => { document.visibilityState = 'visible'; });
+    for (const [what, j] of Object.entries(JOURNEYS)) for (const part of ['stageClock', 'hdrFoldWrap', 'hdrFoldInner']) for (const [how, act] of [['resize', (app) => app.handleResize()], ['hidden', (app) => { document.visibilityState = 'hidden'; app.onVis(); }]]) {
+        document.visibilityState = 'visible';
+        const app = await start(j, { held: ['stageClock'] }), says = `${what}, ${part}, ${how}`; app.props.stackFoldTempo = 8;
+        app.go(j.to); if (part !== 'stageClock' && j.to !== 'display') { await app.began('stageClock'); app.clock()[0].finish(); }
+        await app.began(part); act(app); const n = app.log.length, turned = app.hinge.length;
+        arrived(app, j, says); await until(() => !app._moving, says);
+        await new Promise((done) => setTimeout(done, 60));
+        assert.deepEqual([app.log.length, app.hinge.length], [n, turned], says + ': nothing of it comes after'); arrived(app, j, says);
+    }
+});
+
+test('a request during a journey: its flight ends at once, its fold goes to its end, and then the other move plays', async () => {
+    for (const [what, j] of Object.entries(JOURNEYS)) for (const part of ['stageClock', 'hdrFoldWrap']) {
+        const app = await start(j, { held: ['stageClock 1'] }), says = `${what}, ${part}`, back = j.to === 'display' ? 'timing' : 'display', first = part === 'stageClock';
+        app.go(j.to); if (!first && j.to !== 'display') { await app.began('stageClock'); app.clock()[0].finish(); }
+        await app.began(part); app.go(back);
+        if (first) assert.equal(app.clock()[0].ended, true, says);
+        for (const a of app.clock()) a.finish();
+        await until(() => { for (const a of app.clock()) a.finish(); return !app._moving; }, says);
+        // Each journey that began has its whole fold. What is left of the first one after its fold takes no time.
+        const folds = app.log.filter((a) => a.name === 'hdrFoldWrap'); assert.equal(folds.length, 2, says);
+        assert.equal(app.clock().length, !first && j.to === 'display' ? 1 : 2, says);
+        arrived(app, { ...j, to: back }, says);
+    }
+});
+
+test('the room scrolls during a journey: its flight ends in the seat, and the fold under the pocket goes on', async () => {
+    const gone = JOURNEYS['a flat bay to a closed pocket'], app = await start(gone, { held: ['stageClock'] });
+    app.go('timing'); await app.began('stageClock'); app.els.main.scroll(5); arrived(app, gone, 'during the flight');
+    await until(() => !app._moving, 'the end'); assert.equal(app.log.length, 1);
+    // The place on FACE is measured when the clock leaves the pocket: a scroll before that changes the flight.
+    const comes = JOURNEYS['a closed pocket to a flat bay'], other = await start(comes); other.go('display'); await other.began('hdrFoldWrap');
+    other.els.main.scroll(5); assert.equal(other._hdrFolding, true); other.els.dispBar.getBoundingClientRect = () => ({ left: 300, top: 95, width: BAY.flat.w, height: BAY.flat.h });
+    await until(() => !other._moving, 'FACE'); same(flown(other.clock()[0], -1), { ...BAY.flat, y: 95 }, 'where the bay is now'); arrived(other, comes, 'FACE');
+});
+
+test('a journey has no fold where there is none to see, and one that fails ends in the seat', async (t) => {
+    for (const [what, j] of Object.entries(JOURNEYS)) {
+        const still = await start(j); still.canAnimate = () => false; still.go(j.to); arrived(still, j, what + ', without motion'); assert.deepEqual(still.log, []);
+        if (j.to !== 'display') { const cut = await start(j); cut.els.dispBar.getBoundingClientRect = () => ({ left: 300, top: 40, width: BAY[j.bay].w, height: BAY[j.bay].h }); await toRoom(cut, j.to); arrived(cut, j, what + ', cut by the room'); assert.deepEqual(cut.log, []); }
+    }
+    const lost = errors(t);
+    for (const [what, j] of Object.entries(JOURNEYS)) for (const part of ['stageClock', 'hdrFoldWrap']) {
+        const app = await start(j); lost.length = 0; app.els[part].animate = () => { throw new Error('animate'); };
+        await toRoom(app, j.to); assert.deepEqual(lost.map((a) => a.at(-1).message), ['animate'], what); arrived(app, j, `${what}, ${part} fails`);
     }
 });
 
