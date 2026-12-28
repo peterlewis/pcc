@@ -589,25 +589,25 @@ const moved = (transform, [ox, oy]) => ([x, y]) => {
 };
 const PLACE = { x: 250, y: 10 };                      // the upper left corner of the clock in the pocket
 /// The app with a header that has sizes: `free` px for the clock. The parts of its rig are where their styles and their
-/// animations put them, each animation at its end. Each animation in the log has the box of the two boards as it began
+/// animations put them, each animation at its end. With `app.late` an animation is at its start until somebody finishes it. Each animation in the log has the box of the two boards as it began
 /// (`boards`), the size of the clock's place in the pocket (`seat`), and what the page shows.
 async function journey({ pocket, free = 900, ...opts }) {
     const app = await page({ entry: 'skip', ...opts }), E = app.els, slot = E.dockSlot, dock = slot.querySelector('[data-dockbar]');
     for (const name of ['hdrLink', 'hdrDate', 'hdrTime']) E[name] = { style: {} };
     slot.offsetParent = {}; app.hdrDockAvail = () => free; app.state.hdrPose = pocket; app.sizeFaceCanvas = () => {};
-    const px = (v) => parseFloat(v) || 0, now = (el, name) => app.log.findLast((a) => a.name === name && !a.gone && a.frames[0].transform !== undefined)?.frames.at(-1).transform ?? el.style.transform;
+    const px = (v) => parseFloat(v) || 0, last = (name) => app.log.findLast((a) => a.name === name && !a.gone && a.frames[0].transform !== undefined), at = (el, name) => { const a = last(name); return a ? a.frames.at(app.late && !a.ended ? 0 : -1).transform : el.style.transform; };
     const chain = { hdrDateHalf: ['hdrDateHalf', 'hdrFoldInner', 'hdrFoldWrap', 'dock'], hdrTimeHalf: ['hdrTimeHalf', 'dock'] }, seat = () => [px(dock.style.width), px(dock.style.height)];
     for (const [name, up] of Object.entries(chain)) E[name].getBoundingClientRect = () => {
         const { style } = E[name], [x, y, w, h] = ['left', 'top', 'width', 'height'].map((k) => px(style[k]));
         let points = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
         for (const part of up) {
-            const el = part === 'dock' ? dock : E[part], at = part === name ? [x + w / 2, y + h / 2] : (el.style.transformOrigin || '0 0').split(' ').map(px);
-            points = points.map(moved(now(el, part), at));
+            const el = part === 'dock' ? dock : E[part], about = part === name ? [x + w / 2, y + h / 2] : (el.style.transformOrigin || '0 0').split(' ').map(px);
+            points = points.map(moved(at(el, part), about));
         }
         const [xs, ys] = [0, 1].map((n) => points.map((p) => p[n] + (n ? PLACE.y : PLACE.x))), left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
         return { left, top, right, bottom, width: right - left, height: bottom - top };
     };
-    dock.getBoundingClientRect = () => { const [w, h] = seat(), [left, top] = moved(now(dock, 'dock'), [0, 0])([0, 0]); return { left: left + PLACE.x, top: top + PLACE.y, width: w, height: h }; };
+    dock.getBoundingClientRect = () => { const [w, h] = seat(), [left, top] = moved(at(dock, 'dock'), [0, 0])([0, 0]); return { left: left + PLACE.x, top: top + PLACE.y, width: w, height: h }; };
     app.boards = () => { const [a, b] = [E.hdrDateHalf, E.hdrTimeHalf].map((el) => el.getBoundingClientRect()), x = Math.min(a.left, b.left), y = Math.min(a.top, b.top); return { x, y, w: Math.max(a.right, b.right) - x, h: Math.max(a.bottom, b.bottom) - y }; };
     for (const el of [E.stageClock, dock, E.hdrFoldWrap, E.hdrFoldInner]) { const { animate } = el; el.animate = function (...a) {
         const was = { boards: app.boards(), seat: seat(), turned: E.hdrFoldWrap.style['--link-turn'], at: performance.now() }, v = app.rv();
@@ -683,6 +683,21 @@ test('the open room takes input while the clock of the header folds over it', as
         await toRoom(app, j.to); assert.equal(seen.length, 2, what);
         for (const now of seen) assert.deepEqual([has(one(now, '.tray'), 'data-lift'), has(one(now, '.app__frame'), 'inert')], [true, false], what);
     }
+});
+
+// A timer says when a beat is over. The animations have a clock of their own, and it can be behind.
+test('the clock takes off, and glides home, from the end of its fold, also when the animations are late', async () => {
+    for (const [what, j] of Object.entries(JOURNEYS)) {
+        const app = await start(j), leaves = j.to !== 'display'; app.late = true; await toRoom(app, j.to);
+        same(flown(app.clock()[0], leaves ? -1 : 0), UNDER[j.bay], what); app.late = false; arrived(app, j, what);
+    }
+    const [own, late] = [[], []];
+    for (const list of [own, late]) { const app = await journey({ ...atHeader, pocket: 'open' }); app.late = list === late; await app.foldPocket(true); list.push(...beats(app.log)); }
+    assert.deepEqual(late, own, 'the glide home of the key\'s own fold');
+    const face = await page(flat), board = face.els.dispDateHalf, { getBoundingClientRect } = board, read = [];
+    board.getBoundingClientRect = () => { read.push(face.log.map((a) => [a.name, a.ended])); return getBoundingClientRect(); };
+    await face.setFacePose('stacked');
+    assert.deepEqual(read, [[['dispBar', true], ['dispFoldWrap', true], ['dispFoldInner', true]]], 'the fold on FACE');
 });
 
 test('a closed pocket in a narrow header: the clock is laid open as wide as it can be there', async () => {

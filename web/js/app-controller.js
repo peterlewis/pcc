@@ -1195,6 +1195,10 @@ class Component extends DcLite {
     return Promise.race([anim.finished.catch(() => {}), this.sleep(ms + 90)]);
   }
 
+  /// Each of these is at its end now. A timer says when the beats of a fold are over, but animations have a clock of
+  /// their own, and it can be behind. What is measured after the timer has to be the end of the fold.
+  finishAll(anims) { for (const a of anims) { try { a.finish(); } catch (e) {} } }
+
   // Can we actually run the fold? A hidden/backgrounded document (preview panes, inactive
   // tabs, some embeds) fully pauses requestAnimationFrame and WAAPI and throttles timers, so
   // the animation can neither play nor ever "finish"; reduced-motion users opt out entirely.
@@ -1399,6 +1403,7 @@ class Component extends DcLite {
           { duration: 500, delay: 180 + lift, easing: ease, fill: 'forwards' });
         nap(380 + lift).then((ended) => !ended && face() && face().turn(false));  // the switch, at the top of the arc
         if (await nap(700 + lift)) return;
+        this.finishAll(anims);
         if (leave) { await takeOff(); return; }
         // Glide home, measured: wherever the linkage actually put the stack, take it to the origin.
         const S = dh.getBoundingClientRect();
@@ -1454,7 +1459,7 @@ class Component extends DcLite {
           { duration: 560, delay: 180, easing: ease, fill: 'both' });
         nap(340).then((ended) => !ended && face() && face().turn(true));
         if (await nap(760)) return;
-        if (leave) { await takeOff(); return; }
+        if (leave) { this.finishAll(anims); await takeOff(); return; }
         play(dock, [{ transform: 'translateY(' + D + 'px)' }, { transform: 'translateY(0px)' }],
           { duration: 280, easing: easeMove, fill: 'forwards' });
         await nap(300);
@@ -1650,6 +1655,7 @@ class Component extends DcLite {
           { duration: 500, delay: 320, easing: ease, fill: 'forwards' });
         nap(520).then((ended) => !ended && face() && face().turn(false));
         if (await nap(840)) return;
+        this.finishAll(anims);
         // Measured glide: take the landed stack to where the stacked statics will paint it —
         // the bar recentres when its width narrows, so the target shifts right by half the delta.
         const S = dh.getBoundingClientRect();
