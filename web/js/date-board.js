@@ -1,4 +1,4 @@
-// date-board.js: the date row, made by the clock's own date board. The image that is flashed runs in an emulated
+// date-board.js: the date row and the two buttons, both by the clock's own date board. The image that is flashed runs in an emulated
 // processor (emu/dateboard) and gets the bytes that the time board's firmware sends. What its pins light is what the app
 // draws.
 //
@@ -124,6 +124,46 @@ export class DateRow {
         if (!from) return;
         const us = (line[from].us - 1e4) >>> 0, first = [RATE, BALANCE].filter((c) => before.has(c)).map((c) => ({ kind: 2, bytes: before.get(c), us }));   // ahead, so that a stop does not meet them
         this.line = [...first, ...line.slice(from)];
+    }
+}
+
+const MS = HZ / 1000;
+const LEAST = 40;                                               // ms: it looks at the buttons every 20 ms, so a shorter press could be over before
+const REST = 60;                                                // ms after a release: it has looked again, and has sent what it had to
+
+/// The two buttons, 1 and 2 as the firmware counts them. A board of their own reads them. It gets no rows, because they
+/// change nothing on the buttons (emu/dateboard/buttons_check.mjs), and it runs only while one is down.
+export class Buttons {
+    constructor(image) {
+        this.board = new DateBoard(image); this.sent = [];
+        this.board.onByte = (byte) => this.sent.push(byte);
+        this.start();
+    }
+    /// Power comes on, with no button down. The board starts with the first press.
+    start() { this.on = false; this.down = {}; this.edges = []; this.free = { 1: 0, 2: 0 }; this.rest = 0; this.sent.length = 0; for (const n of [1, 2]) this.board.press(n, false); }
+    turn(folded) { this.board.turn(folded); }
+    /// A press, of `least` ms at least.
+    press(n, least = LEAST) {
+        if (this.down[n]) return;
+        if (!this.on) { this.on = true; this.board.boot(); this.board.run(START); }
+        this.down[n] = true; this.edge(n, true, least);
+    }
+    letGo(n) { if (this.down[n]) { this.down[n] = false; this.edge(n, false, LEAST); } }
+    // The board's time stands still between two frames of the page, so what happens there gets its time here.
+    edge(n, down, least) {
+        const at = Math.max(this.board.now, this.free[n]);
+        this.edges.push({ n, down, at }); this.edges.sort((a, b) => a.at - b.at);
+        this.free[n] = at + least * MS;
+    }
+    get awake() { return !!this.edges.length || this.down[1] || this.down[2] || this.board.now < this.rest; }
+    /// `ms` pass. The bytes that the board has sent to the time board in them.
+    run(ms) {
+        const { board, edges } = this, end = board.now + ms * MS;
+        while (this.awake && board.now < end) {
+            while (edges.length && edges[0].at <= board.now) { const { n, down } = edges.shift(); board.press(n, down); this.rest = board.now + REST * MS; }
+            board.runTo(Math.min(end, edges[0]?.at ?? end));
+        }
+        return this.sent.splice(0);
     }
 }
 

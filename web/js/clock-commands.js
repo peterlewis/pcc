@@ -1,10 +1,9 @@
 // clock-commands.js: the serial lines that a control on the page stands for. No page and no clock in here.
 import { POWER_ON, effective, plainText } from './clock-settings.js?v=6';
 
-/// When the clock's date board counts a button that is held, in ms after the press: the first step, the second, and then
-/// one after another. Both together: the first stage of the menu, and the time from one stage to the next.
-/// (emu/dateboard/buttons_check.mjs measures them in its firmware.)
-export const PRESS = { first: 120, hold: 840, again: 200, both: 840, stage: 700 };
+/// How long both buttons of the clock are down before its date row shows the first stage of the menu, in ms.
+/// (emu/dateboard/buttons_check.mjs measures it in the date board's firmware.)
+export const MENU_AFTER = 840;
 
 const TOLERANCES = { tol1: 'Tolerance_time_1ms', tol10: 'Tolerance_time_10ms', tol100: 'Tolerance_time_100ms' };
 

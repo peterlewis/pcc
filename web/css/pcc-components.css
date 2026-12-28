@@ -356,7 +356,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .entry__foot { position:absolute; inset:auto 0 0; display:flex; justify-content:space-between; flex-wrap:wrap; gap:var(--sp-2) var(--sp-5); padding:var(--sp-5); color:var(--txt3); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); }
 
 /* The clock's two buttons, and both together. */
-.mbtn { display:grid; min-width:var(--w-field-1); padding:var(--sp-2) var(--sp-4); background:var(--strip); border:1px solid var(--line2); border-radius:var(--r-1); color:var(--txt-hi); font:700 var(--fs-3)/var(--lh-2) var(--mono); text-align:center; cursor:pointer; user-select:none; touch-action:none; transition:border-color var(--t-2); }
+.mbtn { display:grid; min-width:var(--w-field-1); padding:var(--sp-2) var(--sp-4); background:var(--strip); border:1px solid var(--line2); border-radius:var(--r-1); color:var(--txt-hi); font:700 var(--fs-3)/var(--lh-2) var(--mono); text-align:center; cursor:pointer; -webkit-user-select:none; user-select:none; touch-action:none; transition:border-color var(--t-2); }
 .mbtn:hover { border-color:var(--txt3); }
 .mbtn:disabled { color:var(--txt3); border-color:var(--line); cursor:not-allowed; }
 .mbtn:active:not(:disabled), .mbtn[data-held] { border-color:var(--led); color:var(--led); background:var(--led-fill); }

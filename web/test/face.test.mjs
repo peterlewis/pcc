@@ -77,7 +77,7 @@ test('DATE ROW names what the display shows', async () => {
     assert.deepEqual([shows(), app.rv().modeCurLabel], [['SUN RISE/SET', 'AS SENT', 'live'], 'SUN RISE/SET']);
     type(app, 'MODE_WEEKDAY = enabled');
     assert.deepEqual([shows(), app.rv().modeCurLabel], [['WEEKDAY', 'AS SENT', 'live'], 'WEEKDAY']);
-    app.onFaceButton('d-btn-1');
+    app.onFaceButtonDown('d-btn-1'); app.onFaceButtonUp('d-btn-1');
     assert.deepEqual(shows()[0], app.modeDef(app.fwModeKey(app.emu.state().mode)).label);
     app.els.textInput = { value: 'HELLO' }; app.rv().onSendText();
     assert.deepEqual(shows(), ['TEXT', 'AS SENT', 'live']);

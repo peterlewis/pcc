@@ -114,6 +114,11 @@ static void emu_link_latch(void);
 #undef sendLatch
 #define sendLatch() { huart2.Instance->TDR = 0xFE; emu_link_latch(); }
 
+/* A reset of the processor (both buttons held to REBOOT, a line "reboot"). On the chip nothing after it runs. Here it is
+ * counted, the menu is closed, and whoever drives the emulator turns the power on again. */
+static void emu_system_reset(void);
+#undef NVIC_SystemReset
+#define NVIC_SystemReset() emu_system_reset()
 #define mktime emu_mktime_utc
 #define main fw_main_unused
 #include "main.c"
@@ -382,6 +387,9 @@ void emu_poll(void){
 }
 
 /* --- interaction --- */
+static unsigned emu_reset_count;
+static void emu_system_reset(void){ emu_reset_count++; menu_to_L0(); }
+unsigned emu_resets(void){ return emu_reset_count; }
 void emu_button1(void){ button1pressed(); }   /* nextMode forward */
 void emu_button2(void){ button2pressed(); }   /* nextMode back */
 

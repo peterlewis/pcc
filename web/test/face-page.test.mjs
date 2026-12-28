@@ -45,38 +45,35 @@ test('the picture of the clock says what it shows', async (t) => {
 // ---- the clock's two buttons
 const key = (el, type, k, more = {}) => { let kept = 0; el.fire(type, { key: k, repeat: false, preventDefault: () => kept++, ...more }); return kept; };
 const pointer = (el, type) => el.fire(type, { pointerId: 1, button: 0, detail: 1, currentTarget: { setPointerCapture() {} } });
-function count(app) { const n = { 1: 0, 2: 0 }; for (const k of [1, 2]) { const real = app.emu['button' + k]; app.emu['button' + k] = () => { n[k]++; real(); }; } return n; }
+// How often the clock has gone to the next mode (1) and to the one before (2). Three are on. (What the date board makes of a press: buttons.test.mjs.)
+function count(app) {
+    const n = { 1: 0, 2: 0 }, ring = ['weekday', 'moon', 'iso8601'], at = () => ring.indexOf(app.fwModeKey(app.emu.state().mode));
+    for (const m of ['WEEKDAY', 'MOON', 'ISO8601_STD']) app.command(`MODE_${m} = enabled`);
+    let was = at();
+    n.now = () => { for (let i = 0; i < 4; i++) { app.frame(100); const now = at(); if (now !== was) n[(now - was + 3) % 3]++; was = now; } return [n[1], n[2]]; };
+    return n;
+}
 
 test('the clock\'s buttons: one step for a press, a key, or a screen reader\'s click', async (t) => {
     const app = await withSim(t), n = count(app), b = (label) => control(app, 'display', label);
     pointer(b('Button 1'), 'pointerdown'); pointer(b('Button 1'), 'pointerup'); pointer(b('Button 1'), 'click');
-    assert.deepEqual(n, { 1: 1, 2: 0 });
+    assert.deepEqual(n.now(), [1, 0]);
     for (const k of ['Enter', ' ']) {
         assert.equal(key(b('Button 2'), 'keydown', k), 1, 'the page does not scroll and no click follows');
         key(b('Button 2'), 'keydown', k, { repeat: true });
         assert.equal(key(b('Button 2'), 'keyup', k), 1);
+        n.now();
     }
-    assert.deepEqual(n, { 1: 1, 2: 2 });
+    assert.deepEqual(n.now(), [1, 2]);
     b('Button 1').fire('click', { detail: 0 });
-    assert.deepEqual(n, { 1: 2, 2: 2 });
+    assert.deepEqual(n.now(), [2, 2]);
     assert.equal(key(b('Button 1'), 'keydown', 'Tab') + key(b('Button 1'), 'keyup', 'Tab'), 0, 'Tab goes on');
     pointer(b('Button 1'), 'pointercancel');
-    assert.deepEqual(n, { 1: 2, 2: 2 });
-});
-
-test('a button that is held steps at the times of the clock\'s date board', async (t) => {
-    const app = await withSim(t), n = count(app), one = () => control(app, 'display', 'Button 1');
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    pointer(one(), 'pointerdown');
-    const at = []; for (let ms = 10; ms <= 1500; ms += 10) { const was = n[1]; t.mock.timers.tick(10); if (n[1] > was) at.push(ms); }
-    pointer(one(), 'pointerup');
-    assert.deepEqual(at, [120, 840, 1040, 1240, 1440]);
-    t.mock.timers.tick(2000);
-    assert.deepEqual(n, { 1: 5, 2: 0 }, 'and no step for the release');
+    assert.deepEqual(n.now(), [2, 2]);
 });
 
 test('with one mode on, a tap has nowhere to go, and the page says so', async (t) => {
-    const app = await withSim(t), row = () => { app.frame(100); return app.emu.frame().dateRow; }, tap = () => control(app, 'display', 'Button 1').fire('click', { detail: 0 });
+    const app = await withSim(t), row = () => { app.frame(400); return app.emu.frame().dateRow; }, tap = () => control(app, 'display', 'Button 1').fire('click', { detail: 0 });
     const was = row(); tap();
     assert.equal(row(), was);
     assert.match(words(hero(app)), /Only one mode is on: DEVICE has more, under DISPLAY MODES\. Hold 1 \+ 2 for the menu/);
@@ -88,20 +85,21 @@ test('with one mode on, a tap has nowhere to go, and the page says so', async (t
 
 test('both buttons held open the clock\'s menu, with the keys too, and the button shows it', async (t) => {
     const app = await withSim(t), both = () => control(app, 'display', 'Buttons 1 and 2'), menu = () => app.emu.menuState().layer;
-    key(both(), 'keydown', 'Enter');
+    key(both(), 'keydown', 'Enter'); app.frame(1000);
     assert.ok(has(both(), 'data-held') && !has(control(app, 'display', 'Button 1'), 'data-held'));
-    key(both(), 'keyup', 'Enter');
+    key(both(), 'keyup', 'Enter'); app.frame(300);
     assert.deepEqual([menu(), has(both(), 'data-held')], [1, false]);
     const at = app.emu.menuState().section;
-    control(app, 'display', 'Button 1').fire('click', { detail: 0 });
+    control(app, 'display', 'Button 1').fire('click', { detail: 0 }); app.frame(300);
     assert.notEqual(app.emu.menuState().section, at, 'a tap moves in the menu');
-    key(both(), 'keydown', ' ');
-    both().fire('blur');                                     // the focus goes away while the key is down
-    assert.deepEqual([app._chord.active, app._chord.timer, has(both(), 'data-held')], [false, null, false]);
+    key(both(), 'keydown', ' '); app.frame(1000);
+    assert.equal(app.emu.frame().dateRow, 'ENTER');
+    both().fire('blur'); app.frame(300);                     // the focus goes away while the key is down
+    assert.deepEqual([menu(), has(both(), 'data-held')], [2, false]);
 });
 
 // The clock's menu takes the date row only. The time row goes on, as on the clock itself.
-const openMenu = (app) => { const both = control(app, 'display', 'Buttons 1 and 2'); key(both, 'keydown', 'Enter'); key(both, 'keyup', 'Enter'); };
+const openMenu = (app) => { const both = control(app, 'display', 'Buttons 1 and 2'); key(both, 'keydown', 'Enter'); app.frame(1000); key(both, 'keyup', 'Enter'); app.frame(200); };
 const menuShows = (app) => [app.emu.menuState().layer, app.emu.frame().dateRow];
 
 test('a simulated clock keeps its time while its menu is open', async (t) => {
@@ -116,9 +114,9 @@ test('a simulated clock keeps its time while its menu is open', async (t) => {
 test('the picture of a clock on the wire follows it while the menu is open', async () => {
     const app = await withClock(), from = Math.floor(Date.now() / 1000);
     run(app, 3, { from });
-    openMenu(app);
+    openMenu(app); run(app, 1, { from: from + 4 });           // it takes a second
     const at = app.emu.state().now;
-    run(app, 4, { from: from + 3 });
+    run(app, 4, { from: from + 5 });
     assert.deepEqual(menuShows(app), [1, 'CAL']);
     assert.equal(app.emu.state().now - at, 4, 'the lines of the clock reach its picture');
 });

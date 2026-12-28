@@ -12,7 +12,7 @@ import { StreamReplay, FRAME_FIELDS, WINDOW_S as REPLAY_REACH_S } from './stream
 import { groundPoint } from './satpass.js?v=4';
 import { DEFAULT_CONFIG, configToState } from './default-config.js?v=15';
 import { brightnessOf, fromBytes, plainText, readSettings, running, setLines, toBytes, withModelOf } from './clock-settings.js?v=6';
-import { PRESS, SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=6';
+import { MENU_AFTER, SPECIAL, commandsForPatch, nextScroll, shown, textLine, tolerances } from './clock-commands.js?v=7';
 import { ownZone, zoneAt } from './zones.js?v=1';
 import { driftFit, filled, fixKind, fixName, lasted, lockState, num, pulses, reach, tiny } from './readings.js?v=3';
 import { SettingsEditor, valueText } from './settings-editor.js?v=7';
@@ -154,7 +154,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=96'), import('./clockface-svg.js?v=120'), import('./sim.js?v=115'), import('./charts.js?v=117'), import('./realdev.js?v=139'), import('./emu-driver.js?v=63'), import('./ppsts.js?v=20'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=96'), import('./clockface-svg.js?v=120'), import('./sim.js?v=115'), import('./charts.js?v=117'), import('./realdev.js?v=139'), import('./emu-driver.js?v=64'), import('./ppsts.js?v=20'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) kept.remove(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -289,8 +289,7 @@ class Component extends DcLite {
           faceOpts.front = this.state.faceFront;
           faceOpts.hwSpec = this.hwConfig;
           if (name !== 'hdrDate' && name !== 'hdrTime') {
-            faceOpts.onButton = (btn) => this.onFaceButton(btn);
-            faceOpts.onButtonDown = (btn) => this.onFaceButtonDown(btn);   // chord protocol (hold both → menu)
+            faceOpts.onButtonDown = (btn) => this.onFaceButtonDown(btn);
             faceOpts.onButtonUp = (btn) => this.onFaceButtonUp(btn);
             faceOpts.hwCalibrate = !!this.state.hwCalibrate;
             faceOpts.onHwMove = (id, mm) => this.onHwMove(id, mm);
@@ -510,7 +509,7 @@ class Component extends DcLite {
   // emulator emits, so it flows through applyDeviceFrame unchanged — no fabricated precision.
   // The clock's menu works without GPS, so Standby has it too: the firmware's text on the date row, over the time of
   // this computer. (In a simulation and with a clock the firmware draws both rows, and keeps its time under the menu.)
-  paintStandby() { this.paintFaceAt(Date.now(), this.emu && this.emu.menuState && this.emu.menuState().layer !== 0 ? this.emu.frame() : null); }
+  paintStandby() { this.paintFaceAt(Date.now(), this.emu && this.emu.menuState().row ? this.emu.frame() : null); }
   // Start / stop SIMULATION: the emulator becomes a simulated clock, and the session reads what it sends (sim.js). A clock and a simulation never run together: the clock wins.
   setSim(on) {
     on = !!on;
@@ -600,7 +599,13 @@ class Component extends DcLite {
       // Self-healing, not edge-triggered: assert live=false EVERY frame we're not CONNECTED. A
       // stuck live flag (any _emuLive mirror desync — remounts, mid-transition edges) silently
       // froze the virtual GPS mid-acquisition: clock ticking, sats aged to 0, fix never arriving.
-      if (this.emu) { this.emu.setLive(false); this._emuLive = false; }
+      if (this.emu) {
+        this.emu.setLive(false); this._emuLive = false;
+        const t = performance.now();
+        this.emu.idle(t - (this._idleLast || t));
+        this._idleLast = t;
+        this.followButtons();
+      }
       this.paintStandby();
       return;
     }
@@ -641,6 +646,7 @@ class Component extends DcLite {
     const t = performance.now();
     this.emu.tick(t - (this._emuLast || t));
     this._emuLast = t;
+    this.followButtons();
     this.paintEmuFrame();
   }
 
@@ -1592,11 +1598,8 @@ class Component extends DcLite {
     if (this._reviewing) { this.onTickStats(); this.drawCharts(); return; }
     // A clock on the wire drives session.S with its lines. In a simulation the emulator sends them.
     if (!this.session.S.real) this.session.tick(Date.now(), this.emu);
-    // The menu closes by itself after 15 s. In Standby the firmware's time stands still, so it gets a second here.
-    if (this.emu && this.emu.menuState && this.emu.menuState().layer !== 0) {
-      if (this.appMode() === 'standby') this.emu.menuTick(1000);
-      this.repaintFace();
-    }
+    // The menu closes by itself after 15 s, also where the page draws no frames.
+    if (this.emu && this.emu.menuState().layer !== 0) this.repaintFace();
     this.mirrorDeviceClock();
     // Bridge RX-staleness watchdog: a host-side unplug over the pccd bridge leaves the WebSocket
     // open, so without this the app stays CONNECTED on a frozen stream. Drops to Standby after 8 s
@@ -2482,26 +2485,28 @@ class Component extends DcLite {
     }
     return (ord) => this._fwModeName.get(ord) || null;
   }
-  // The two tactile buttons on the switch cover (clicked on the on-screen board). Like the real
-  // clock, they step through the enabled display modes — forward on 1, back on 2. The button id
-  // arrives as the furniture-item string ('d-btn-2') OR a raw number; the back button is #2, so
-  // match the trailing digit (the old `btn === 2` test was always false against a string id, so
-  // BOTH buttons stepped forward — the back button was dead).
-  onFaceButton(btn) {
+  // The two buttons on the edge of the date board. That board reads them (Buttons in date-board.js): its firmware says what
+  // a tap, a hold and both together are, and the firmware of the time board steps through the modes or opens its menu.
+  // They are fixed to the board. When the clock is folded it hangs upside down, and its firmware changes the two: the one
+  // above goes on and the one below goes back, in both poses.
+  folded() { return this.state.phase !== 'app' || this.state.facePose === 'stacked'; }
+  onFaceButtonDown(id, least) {
     if (this._reviewing) return;               // the face shows a recording, and the clock goes on behind it
-    const back = /2$/.test(String(btn));
-    // MENU OPEN → the tap scrolls the menu ring / steps the editor value, exactly like the hardware
-    // (the same two buttons do double duty). menuState().layer 0 = clock (closed).
-    if (this.emu && this.emu.menuState && this.emu.menuState().layer !== 0) {
-      this.emu.menuEvent(back ? 0x92 : 0x91);
-      this.repaintFace();
-      return;
+    if (!this.emu) { this.cycleMode((id === 'd-btn-1') === this.folded() ? 1 : -1); return; }
+    this.emu.turn(this.folded());
+    this.emu.press(id === 'd-btn-1' ? 2 : 1, least);
+  }
+  onFaceButtonUp(id) { if (this.emu) this.emu.letGo(id === 'd-btn-1' ? 2 : 1); }
+  // What the buttons have done. The emulator steps in the firmware's own order, over a text or a test of the clock's own
+  // too, and the app and the clock follow it.
+  followButtons() {
+    const { emu } = this;
+    if (emu.rebooted() && this.appMode() !== 'connected') {      // REBOOT on the menu. A clock on the wire goes on: its menu is not this one
+      if (this.appMode() === 'simulation') this.session.reboot();
+      this.runSettings(true);
     }
-    if (!this.emu) { this.cycleMode(back ? -1 : 1); return; }
-    // The emulator steps in the firmware's own order, over a text or a test of the clock's own too, and the app and
-    // the clock follow it.
-    back ? this.emu.button2() : this.emu.button1();
-    const { key, kind } = this.shownBy(this.emu);
+    if (!emu.stepped()) return;
+    const { key, kind } = this.shownBy(emu);
     if (key) this.showMode(key);
     else if (kind) {
       this.setState({ standby: kind === 'blank', ...(kind === 'text' || kind === 'countdown' ? { mode: kind, diag: 'off' } : kind === 'blank' ? {} : { diag: kind }) });
@@ -2509,72 +2514,24 @@ class Component extends DcLite {
     }
   }
 
-  // Chord protocol reproduction — the physical date board debounces the two switches and emits
-  // 0x91/0x92 (tap) or 0x94/95/96 (rolling both-held stage crossings) + 0x93 (release). Here the two
-  // SVG buttons drive the same bytes: hold BOTH to open/drive the on-device menu; a lone tap steps
-  // modes / scrolls the open menu via onFaceButton. Without this the whole menu dimension — compiled,
-  // tested, and rendered by the firmware — was unreachable (the face only single-tapped).
-  _chord = { down: {}, active: false, stage: 0, timer: null };
-  onFaceButtonDown(btn) {
-    if (this._reviewing) return;
-    const n = /2$/.test(String(btn)) ? 2 : 1;
-    this._chord.down[n] = Date.now();
-    if (this._chord.down[1] && this._chord.down[2] && !this._chord.active && this.emu && this.emu.menuEvent) {
-      // both held → enter the chord; emit stage 1, then roll 1→2→3→1… while held so the firmware
-      // pages its self-labelled stages (SETUP/ENTER/EXIT/…). Release fires the shown stage.
-      this._chord.active = true; this._chord.stage = 1;
-      this.emu.menuEvent(0x94); this.repaintFace();
-      this._chord.timer = setInterval(() => {
-        this._chord.stage = (this._chord.stage % 3) + 1;
-        this.emu.menuEvent(0x93 + this._chord.stage);   // 0x94/95/96
-        this.repaintFace();
-      }, PRESS.stage);
-    }
-  }
-  onFaceButtonUp(btn) {
-    const n = /2$/.test(String(btn)) ? 2 : 1;
-    const downAt = this._chord.down[n];
-    delete this._chord.down[n];
-    if (this._chord.active) {
-      // release out of a chord → fire the shown stage (0x93), then reset so a still-held partner
-      // doesn't retrigger. The firmware's own idle-exit handles an abandoned hold.
-      if (this._chord.timer) { clearInterval(this._chord.timer); this._chord.timer = null; }
-      this._chord.active = false; this._chord.stage = 0; this._chord.down = {};
-      if (this.emu && this.emu.menuEvent) { this.emu.menuEvent(0x93); this.repaintFace(); }
-      return;
-    }
-    // lone tap (partner not held) → the normal button action (mode step, or menu scroll if open)
-    if (downAt) this.onFaceButton(btn);
-  }
-
-  // The three buttons under the clock: 1, 2, and both, which a pointer cannot hold on the clock itself. They do what the
-  // ones on its board do. One that is held steps again and again, and both held roll through the stages of the menu. One
-  // counts at a time (state.btnHeld), and only its own release ends it. The times are those of the date board, which the
-  // steps of the menu's values grow with. Only the menu does not wait: one press of 1 + 2 is both already.
-  _again = null;
-  extBtnDown(which, e) {
+  // The three buttons under the clock: 1 is the upper one of the two on its board, 2 the lower one, and 1 + 2 is both, which
+  // a pointer cannot hold on the clock itself. One counts at a time (state.btnHeld), and only its own release ends it.
+  _pressed = [];
+  extBtnDown(which, e, least) {
     if (this._reviewing || this.state.btnHeld != null) return;
     if (e) { try { e.currentTarget.setPointerCapture(e.pointerId); } catch (x) {} }
-    this.setState({ btnHeld: which }); this._stepped = false;
-    if (which === 'both') { this.onFaceButtonDown('d-btn-1'); this.onFaceButtonDown('d-btn-2'); return; }
-    const id = 'd-btn-' + which, step = () => {
-      if (this._chord.active) return;            // the other one is held on the clock: the menu has them now
-      const wait = this._stepped ? PRESS.again : PRESS.hold - PRESS.first;
-      this._stepped = true; this.onFaceButton(id);
-      this._again = setTimeout(step, wait);
-    };
-    this.onFaceButtonDown(id);
-    this._again = setTimeout(step, PRESS.first);
+    this.setState({ btnHeld: which });
+    const two = this.folded() ? ['d-btn-1', 'd-btn-2'] : ['d-btn-2', 'd-btn-1'];
+    this._pressed = which === 'both' ? two : [two[which - 1]];
+    for (const id of this._pressed) this.onFaceButtonDown(id, least);
   }
   extBtnUp(which) {
     if (this.state.btnHeld !== which) return;
-    clearTimeout(this._again); this.setState({ btnHeld: null });
-    if (which === 'both') { this.onFaceButtonUp('d-btn-1'); this.onFaceButtonUp('d-btn-2'); }
-    else if (this._stepped) delete this._chord.down[which];      // it has stepped already
-    else this.onFaceButtonUp('d-btn-' + which);
+    this.setState({ btnHeld: null });
+    for (const id of this._pressed.splice(0)) this.onFaceButtonUp(id);
   }
   // With a pointer, with Enter and Space for as long as the key is down, and with the click of a screen reader, which
-  // no press comes before.
+  // no press comes before: it holds 1 + 2 until the menu is there.
   faceButtons() {
     return [[1, '1', 'Button 1'], [2, '2', 'Button 2'], ['both', '1 + 2', 'Buttons 1 and 2']].map(([b, k, says]) => ({
       k, says, held: this.state.btnHeld === b, off: !!this._reviewing,
@@ -2585,12 +2542,11 @@ class Component extends DcLite {
         e.preventDefault();
         if (e.type === 'keyup') this.extBtnUp(b); else if (!e.repeat) this.extBtnDown(b);
       },
-      click: (e) => { if (e.detail === 0) { this.extBtnDown(b); this.extBtnUp(b); } },
+      click: (e) => { if (e.detail === 0) { this.extBtnDown(b, null, b === 'both' ? MENU_AFTER + 60 : undefined); this.extBtnUp(b); } },
     }));
   }
 
-  // Force an immediate face repaint after a menu event (menu FSM updated the firmware buffers, but
-  // the render loop is only ~1 Hz — the menu must feel responsive).
+  // Draws the clock now, also where the page draws no frames (a tab in the background).
   repaintFace() { try { this.driveEmu(); } catch (e) {} }
 
   // ---- the parts on the boards: screws, buttons, light sensor ------------------------------------------------
@@ -4440,6 +4396,7 @@ class Component extends DcLite {
   enterReview() {
     // Not while the app connects: the connect empties the live buffers, and REVIEW would give back the ones before it.
     if (this._reviewing || !this._review || !this._replay || this._connecting) return;
+    this.extBtnUp(this.state.btnHeld); for (const id of ['d-btn-1', 'd-btn-2']) this.onFaceButtonUp(id);   // the buttons are off in REVIEW
     const S = this.session.S;
     // Snapshot COPIES of every field the replay takes over: projectInto points them at the replay's
     // frame, so exitReview's restore must put back the live buffers exactly as they were.

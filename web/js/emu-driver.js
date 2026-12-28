@@ -6,9 +6,9 @@
 // NOTE: bump the ?v= whenever the firmware WASM is rebuilt — clock-fw.mjs keeps one URL, so without
 // a cache-bust a dev-server tab can pair NEW app JS with a STALE cached firmware (e.g. a renamed
 // config key silently ignored). Production is immune: the build inlines this module into the bundle.
-import factory from '../emu/clock-fw.mjs?v=24';
+import factory from '../emu/clock-fw.mjs?v=25';
 import dateImage from '../emu/date-fw.mjs?v=1';
-import { DateRow, rowText, withText } from './date-board.js?v=2';
+import { Buttons, DateRow, rowText, withText } from './date-board.js?v=3';
 import { VirtualGPS, strength } from '../emu/sim-gps.mjs?v=4';
 import { Pulses, counted, cycles, left, temperature } from './crystals.js?v=4';
 import { createSatTracker } from './sat-tracker.js?v=5';
@@ -56,7 +56,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     setDwt: w('emu_set_dwt','void',['number']), setSystick: w('emu_set_systick','void',['number']),   // at a pulse: the free-running cycle counter, and what is left of the millisecond
     flags: w('emu_flags','number'),                      // what the firmware knows at a pulse
     pendsv: w('emu_pendsv'), pendsvPending: w('emu_pendsv_pending','number'),
-    button1: w('emu_button1'), button2: w('emu_button2'),
+    button1: w('emu_button1'), receive: w('emu_link_receive', 'void', ['number']), resets: w('emu_resets', 'number'),
     enable: w('emu_enable_mode','void',['number']),
     setPos: w('emu_set_pos','void',['number','number']),
     setAdc: w('emu_set_adc','void',['number']), dacStep: w('emu_dac_step','void',[]),
@@ -195,6 +195,8 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   let due = 0, seen = 0;       // how far its time should be by now, and the computer's time at the last frame (ms)
   // The picture of a connected clock: did its last second begin with a pulse, and how much time has passed that it has not gone through?
   let pulsed = false, held = 0, since = Infinity;      // since: at most this much (ms) has passed since the last pulse, if one came since the last frame
+  let resets = 0;     // how often the firmware has reset its processor, as far as the app knows
+  let spare = 0;      // idle(): the part of a millisecond that is left
   let bootMs = 1e9;   // ms since (re)boot; huge => already revealed (first paint isn't a "reboot")
 
   // The satellites that are up are the real ones, from CelesTrak's orbits.
@@ -208,8 +210,20 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // One pass of the firmware's main loop. On a clock it comes by many times in a millisecond. Here it does so in every
   // eighth, and at the end of each frame: the shortest thing it counts is a step of the cuckoo, a hundredth of a second.
   let ran = 0;
-  const loop = () => { E.pass(); drain(); carry(); };
-  const comesBy = () => { if (++ran % 8 === 0) loop(); };
+  const loop = () => { answer(E.pass); drain(); carry(); };
+  const comesBy = () => { if (++ran % 8 === 0) { if (reads >= 8 && buttons.awake) { reads -= 8; press(8); } loop(); } };
+  // The buttons. The date board reads them, and what it sends goes into the time board's own handler. `reads`: how many ms
+  // it may still run in this frame. After a sleep of the page there are many, and nobody has held a button through it.
+  const buttons = new Buttons(dateImage); let reads = 0;
+  const press = (ms) => { for (const byte of buttons.run(ms)) E.receive(byte); };
+  // The main loop answers them. In an open menu it does that by itself. At the clock they change the mode, and the app has
+  // to know. (So does RESET on the menu, by the file that it reads: that is notice().)
+  let stepped = false;
+  function answer(pass) {
+    const mode = E.mode(), atClock = !E.menuLayer(), read = E.configReads();
+    pass();
+    if (atClock && E.mode() !== mode && E.configReads() === read) stepped = true;
+  }
   // What a connected clock has reported of itself: { temp, cal, calibrated, light, tc, adev }, as realdev.js reads it from $PMTXTS,
   // $PMBRIT, tc_dump and adev_dump. The firmware's own steps go on from its numbers. An Allan value belongs to a pulse,
   // so all of it is told again with each one.
@@ -296,7 +310,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   // atSec: the RTC's time at power-on (default now; REVIEW boots at a recorded moment).
   function applyConfig(text, atSec) {
     E.bootCold(Math.floor(atSec != null ? atSec : Date.now()/1000));
-    E.linkStart(); dateBoard.start();
+    E.linkStart(); dateBoard.start(); buttons.start(); stepped = false; resets = E.resets();
     tzZoneLoaded = null;
     // Memory is not cleared here as at a real power-on: the choices of the menu go, and a file with every setting at
     // its power-on value comes first.
@@ -389,7 +403,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     tick(dtMs) {
       if (!(dtMs > 0)) return;
       const now = Date.now(), passed = now - seen > dtMs + 1500 ? now - seen : dtMs;
-      seen = now;
+      seen = now; reads = 1000;
       if (state.live) {
         // The pulse ends the clock's second, and the line that tells of it comes some milliseconds later. The picture
         // waits for it at .999. Without one it goes on after 150 ms, and makes up for them.
@@ -441,15 +455,31 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
       return p * p * (3 - 2 * p);   // smoothstep
     },
     // --- inputs / shims ---
-    button1() { E.button1(); drain(); },
-    button2() { E.button2(); drain(); },
+    /// Button 1 or 2 of the date board, as its firmware counts them, down for `least` ms at least.
+    press(n, least) { buttons.press(n, least); },
+    letGo(n) { buttons.letGo(n); },
+    turn(folded) { buttons.turn(folded); },                    // the switch in the hinge
+    /// Have the buttons changed the mode since the last call?
+    stepped() { const was = stepped; stepped = false; return was; },
+    /// Has the menu restarted the clock (REBOOT) since the last call? The firmware's processor stands still then, and the
+    /// caller has to turn the power on again (applyConfig). If not, the clock goes on with its menu closed.
+    rebooted() { const was = resets; return was !== (resets = E.resets()); },
+    /// Standby, where the firmware's time stands still: only the buttons and the menu go on.
+    idle(dtMs) {
+      if (!buttons.awake && !E.menuLayer()) { spare = 0; return; }
+      press(Math.min(dtMs, 1000)); spare += dtMs;
+      const ms = Math.floor(spare); spare -= ms;
+      answer(() => E.menuTick(ms)); drain();
+    },
+    button1() { E.button1(); drain(); },                       // the next mode, at once
     modeId(name) { return E.modeId(name); },   // MODE_ constant name → firmware enum value (-1 if absent)
     // On-device two-button menu (the real firmware FSM, exercised by the physical date board's
     // chord protocol). Event bytes: 0x91/0x92 tap b1/b2, 0x93 chord release, 0x94/95/96 chord
     // stages 1/2/3. menuState().layer: 0 = clock (menu closed), 1 = section, 2 = item, 3 = edit.
     menuEvent(code) { E.menuEvent(code); drain(); },
-    menuTick(ms) { E.menuTick(ms); drain(); },     // for Standby, where the firmware's time stands still
-    menuState() { return { layer: E.menuLayer(), section: E.menuSection(), idx: E.menuIdx(), dirty: E.menuDirty() }; },
+    menuTick(ms) { E.menuTick(ms); drain(); },                 // the firmware's count of milliseconds goes on by these
+    // `row`: the date row is the menu's. While both buttons are held at the clock it has their label, and the layer is still 0.
+    menuState() { return { layer: E.menuLayer(), row: !!(E.menuLayer() || E.menuText()), section: E.menuSection(), idx: E.menuIdx(), dirty: E.menuDirty() }; },
     // --- the simulated clock's USB port ---
     /// It knows its sky: the orbits are there, or cannot be had.
     ready() { return !waits(); },
