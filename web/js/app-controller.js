@@ -350,6 +350,7 @@ class Component extends DcLite {
       el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
       return;
     }
+    if (name === 'main') { el.addEventListener('scroll', () => this.onRoomScroll()); return; }
     if (name === 'hwJson') { el.value = JSON.stringify(this.hwConfig, null, 2); return; }
     if (name === 'cfgEditor') { el.value = this.cfgEd.text; return; }
     if (name === 'tzSel' || name === 'mxSel') { this.fillLists(); return; }
@@ -736,14 +737,15 @@ class Component extends DcLite {
     // Both time faces: the open display AND the clock on the stage — a cuckoo that fires while
     // the clock is folded plays on the fold. (The firmware separately refuses to start pieces
     // in MODE_STANDBY, the hardware's true "closed" state, and displayOff aborts a running one.)
-    const targets = [this.faces.dispTime, this.faces.entryTime, this.faces.hdrTime].filter((f) => f && f.setSegField);
+    const targets = ['dispTime', 'entryTime', 'hdrTime'].filter((k) => this.faces[k] && this.faces[k].setSegField);
     if (!targets.length) return;
     if (!this.emu.cuckooActive()) {
-      if (this._ckOn) { this._ckOn = false; for (const t of targets) t.setSegField(null); }
+      if (this._ckOn) { this._ckOn = false; for (const k of targets) this.faces[k].setSegField(null); }
       return;
     }
-    for (const t of targets) {
-      if (this.unseen(t === this.faces.hdrTime ? 'hdrTime' : t === this.faces.entryTime ? 'entryTime' : 'dispTime')) continue;
+    for (const k of targets) {
+      if (this.unseen(k)) continue;
+      const t = this.faces[k];
       const field = t.computeField({ time: frame.time }, Date.now());
       const geo = t.segGeometry();
       for (const e of geo.els) {
@@ -2464,7 +2466,7 @@ class Component extends DcLite {
     if ((prev === 'display') === (sec === 'display')) return;
     if (this.state.phase !== 'app') { this.setState({ pocketHas: sec !== 'display' }); return; }
     this.endFaceFold();                     // its seat leaves the page
-    const from = prev === 'display' ? this.bayClock() : null;
+    const bay = prev === 'display' ? this.bayClock() : null, from = bay && this.inRoom(bay) ? bay : null;
     // Without motion nothing waits, except for a fold in the header that has begun.
     if (!this.canAnimate() && !this._hdrFolding) { this.settleClock(); return; }
     return this.move(() => this.changeSeat(from));
@@ -2479,7 +2481,17 @@ class Component extends DcLite {
     const slot = this.els.dockSlot;
     return this.state.hdrAutoHide || !slot ? null : this.clockAt(slot.querySelector('[data-dockbar]'), this.state.hdrPose === 'closed');
   }
-  /// The clock goes to the seat of the open room. `from`: where it was on FACE, which has left the page.
+  /// Is all of this box in the part of the room that is seen? The room cuts what it has scrolled away. The flying clock is
+  /// above the page, and nothing cuts it: a clock that was cut would be whole over the header at once.
+  inRoom(box) {
+    const room = this.els.main && this.els.main.getBoundingClientRect(), near = 0.5;
+    return !room || (box.x >= room.left - near && box.y >= room.top - near && box.x + box.w <= room.right + near && box.y + box.h <= room.bottom + near);
+  }
+  /// The room scrolls under a clock that flies: a place that was measured has moved. The browser also reports the scroll
+  /// that go() made before the flight, and that one changes nothing.
+  onRoomScroll() { if (this.state.flying && this.els.main.scrollTop !== this._roomAt) this.settleClock(); }
+  /// The clock goes to the seat of the open room. `from`: where it was on FACE, which has left the page. null: it was not
+  /// all to be seen there, and does not fly.
   async changeSeat(from) {
     const toPocket = this.state.section !== 'display';
     if (this.state.phase !== 'app' || toPocket === this.state.pocketHas) return;
@@ -2494,6 +2506,7 @@ class Component extends DcLite {
   async flyBetween(bay, pocket, toPocket) {
     this.standRig(bay.pose);
     this.layRig({ pose: bay.pose, k: bay.w / (bay.pose === 'flat' ? 2 : 1) / this.MM.W, x: bay.x, y: bay.y });
+    this._roomAt = this.els.main ? this.els.main.scrollTop : 0;
     this.setState({ flying: true, lifted: true, pocketHas: false });
     this.repaintFace();                     // while the stage was down nobody painted its clock
     const there = mapBox(this.rig, this.rig, pocket), [start, end] = toPocket ? ['none', there] : [there, 'none'];

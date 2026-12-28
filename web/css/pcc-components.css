@@ -389,7 +389,8 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .face__bar:not([data-pose]) { visibility:hidden; }
 /* The mirror image fades out within 47.2 % of the clock's height, and never lower than the floor. */
 .face__bar[data-pose] { -webkit-box-reflect:below 0 linear-gradient(transparent max(52.8%, calc(100% - var(--bay-under))), var(--gloss)); }
-.face__stage[data-folding] .face__bar { -webkit-box-reflect:none; }
+/* `initial` takes the image away. Chrome does not take `none` here, and drops the declaration. */
+.face__stage[data-folding] .face__bar { -webkit-box-reflect:initial; }
 /* The tools lie over the mirror image. A clock that folds passes over them. */
 .face__tools { position:absolute; right:var(--sp-4); bottom:var(--sp-4); z-index:3; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--sp-3); }
 .face__stage[data-folding] .face__tools { z-index:auto; }
@@ -408,7 +409,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .stage__rig { position:absolute; }
 .stage__room :is(.stage__spill, .stage__shade) { transition:opacity var(--t-3); }
 /* The clock folds or flies: nothing under it, it passes over the bar, and its own buttons cannot be pressed. */
-.stage[data-lift] .stage__clock { z-index:4; -webkit-box-reflect:none; pointer-events:none; }
+.stage[data-lift] .stage__clock { z-index:4; -webkit-box-reflect:initial; pointer-events:none; }
 .stage[data-lift] :is(.stage__spill, .stage__shade) { opacity:0; }
 .stage[data-lift] .stage__bar { pointer-events:none; }
 /* What is written on the stage is on a plate, in the tone of the backdrop. */

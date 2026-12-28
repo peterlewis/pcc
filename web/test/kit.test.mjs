@@ -194,7 +194,8 @@ test('the bay cuts its wall and its floor, and never the clock', () => {
 
 test('the mirror image, the red light and the shade belong to a clock at rest', () => {
     assert.match(says('.face__bar[data-pose]'), /-webkit-box-reflect:below 0 linear-gradient\(transparent max\(52\.8%, calc\(100% - var\(--bay-under\)\)\), var\(--gloss\)\)/, 'and the image ends with the floor');
-    assert.match(says('.face__stage[data-folding] .face__bar'), /-webkit-box-reflect:none/);
+    assert.match(says('.face__stage[data-folding] .face__bar'), /-webkit-box-reflect:initial;/);
+    assert.doesNotMatch(kit, /-webkit-box-reflect:\s*none/, 'Chrome drops that declaration, and the image stays');
     assert.match(kit, /\.face__stage\[data-folding\] :is\(\.stage__spill, \.stage__shade\) \{ opacity:0; \}/);
     assert.match(says('.face__stage[data-folding]::before'), /opacity:1/, 'the room gets darker');
     // At rest the tools lie over the mirror image. While the clock folds it passes over them.
@@ -246,7 +247,7 @@ test('the bar of the stage rests, and takes less room', () => {
 });
 
 test('the clock that leaves the stage has no mirror image, no red light and no shade, and passes over the bar', () => {
-    assert.match(says('.stage[data-lift] .stage__clock'), /z-index:4; -webkit-box-reflect:none/);
+    assert.match(says('.stage[data-lift] .stage__clock'), /z-index:4; -webkit-box-reflect:initial;/);
     assert.match(kit, /\.stage\[data-lift\] :is\(\.stage__spill, \.stage__shade\) \{ opacity:0; \}/);
     assert.match(says('.stage[data-lift] .stage__bar'), /pointer-events:none/);
 });

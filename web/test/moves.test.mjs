@@ -79,6 +79,9 @@ async function page({ entry = 'stage', bay = 'flat', pose = 'stacked', held = []
     const dock = app.els.dock; delete app.els.dock; app.els.hdrDateHalf.style.width = '130px'; app.els.hdrDateHalf.style.height = '17px';
     dock.getBoundingClientRect = () => { const b = POCKET[app.state.hdrPose === 'closed' ? 'stacked' : 'flat']; return { left: b.x, top: b.y, width: b.w, height: b.h }; };
     app.els.dockSlot = { querySelector: (q) => (q === '[data-dockbar]' ? dock : null) };
+    // The room: it has a box, it scrolls, and it says so.
+    const room = app.els.main = Object.assign(part('main'), { heard: [], clientWidth: 1000, scrollTop: 0, addEventListener(type, fn) { if (type === 'scroll') room.heard.push(fn); }, scroll(top) { room.scrollTop = top; for (const fn of room.heard) fn({ type: 'scroll' }); } });
+    room.getBoundingClientRect = () => ({ left: 100, top: 55, right: 1100, bottom: 800, width: 1000, height: 745 }); app.initEl('main', room);
     app.faces = { entryDate: { turn: (open) => turns.push(open), setInverted() {}, resize() {}, render() {}, setStandby() {}, setColonMode() {}, setBrightness() {}, applyDeviceFrame() {} } };
     app.canAnimate = () => document.visibilityState !== 'hidden'; app.sizeDispBar = () => {}; app.props.foldTempo = app.props.stackFoldTempo = 40;
     app.layStage(); turns.length = 0;
@@ -512,6 +515,28 @@ test('the window changes, or the page goes out of sight, during a flight: the cl
     // A fold on FACE too.
     document.visibilityState = 'visible'; const app = await page(flat); app.props.stackFoldTempo = 2; app.setFacePose('stacked');
     document.visibilityState = 'hidden'; app.onVis(); assert.deepEqual([app._faceFolding, app.state.facePose], [false, 'stacked']); seated(app, false, 'the fold');
+});
+
+test('the room scrolls during a flight: the clock is in its seat at once', async () => {
+    for (const [section, opts] of [['timing', flat], ['display', atHeader]]) {
+        const app = await page({ ...opts, held: ['stageClock'] }), { main } = app.els;
+        main.scrollTop = 30; app.go(section); assert.equal(main.scrollTop, 0); await app.began('stageClock');
+        // The browser says a frame later that go() has scrolled the new room to its top. The flight was measured after that.
+        main.scroll(0); assert.deepEqual([app.state.flying, app.clock()[0].gone], [true, undefined], section);
+        main.scroll(5); seated(app, section === 'timing', section);
+        await until(() => !app._moving, 'the end'); seated(app, section === 'timing', section); assert.equal(app.clock().length, 1);
+        main.scroll(50); assert.equal(app.log.length, 1, 'and at rest a scroll does nothing');
+    }
+});
+
+test('leaving FACE while the room cuts its clock: no flight, and the clock is in the pocket', async () => {
+    const cut = { top: { y: 54 }, bottom: { y: 790 }, left: { x: 90 }, right: { x: 1000 }, 'nothing, at the upper edge': { y: 55 }, 'nothing, at the lower edge': { y: 800 - BAY.flat.h } };
+    for (const [what, at] of Object.entries(cut)) {
+        const app = await page(flat), b = { ...BAY.flat, ...at }; app.els.main.scrollTop = 46;
+        app.els.dispBar.getBoundingClientRect = () => ({ left: b.x, top: b.y - (46 - app.els.main.scrollTop), width: b.w, height: b.h });
+        await toRoom(app, 'timing');
+        assert.equal(app.clock().length, what.startsWith('nothing') ? 1 : 0, what); seated(app, true, what);
+    }
 });
 
 test('a flight that fails leaves the clock in the seat of the open room', async (t) => {
