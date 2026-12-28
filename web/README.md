@@ -58,6 +58,7 @@ web/
     ├── date-board.js       # the date row: what the emulated date board lights
     ├── clockface.js / clockface-svg.js  # the glyphs, and the face that draws the firmware's frames
     ├── clock-parts.js      # the clock in millimetres, from the drawings in the firmware's cad folder
+    ├── stage-measures.js   # where the clock stands on the stage and in FACE, and its size
     ├── default-config.js   # the golden config.txt the app + emulator boot from
     │                       # A clock
     ├── serial.js           # the connection: Web Serial, or pccd's WebSocket
