@@ -112,7 +112,7 @@ test('a key that is held does not press the control that got the focus', async (
         const got = await hand(), other = all(root, 'button').find((b) => b !== got);
         assert.deepEqual([taken(key, true, got), taken(key, true, got), taken(key, true, other), taken('a', true, got)], [true, true, false, false], JSON.stringify(key));
         app.fire('keyup', { key: 'Shift', target: got }); assert.equal(taken(key, true, got), true, 'another key');
-        app.fire('keyup', { key, target: got }); assert.deepEqual([taken(key, false, got), taken(key, true, got)], [false, false], 'after its release it is as any other');
+        app.fire('keyup', { key, target: got }); assert.deepEqual([taken(key, true, got), taken(key, false, got), taken(key, true, got)], [false, false, false], 'after its release it is as any other');
     }
     let got = await hand(); assert.deepEqual([taken('Enter', false, got), taken('Enter', true, got)], [false, false], 'a new press');
     got = await hand(); app.fire('focusout', { target: got }); assert.equal(taken('Enter', true, got), false, 'the focus has left it');

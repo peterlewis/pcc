@@ -102,7 +102,8 @@ export function live(app, t) {
         focus: { value() { globalThis.document.activeElement = this; } },
     }).map(([k, d]) => [k, { ...d, configurable: true }])));
     // The one style that the app asks for here: is a control hidden while it is disabled? The kit's own rules say so.
-    const kit = readFileSync(new URL('../css/pcc-components.css', import.meta.url), 'utf8'), hides = [...kit.matchAll(/^\.([\w-]+):disabled \{ visibility:hidden; \}/gm)].map((m) => m[1]);
+    const kit = readFileSync(new URL('../css/pcc-components.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const hides = [...kit.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /(^|[;\s])visibility:\s*hidden/.test(m[2])).flatMap((m) => m[1].split(',').map((s) => s.trim().match(/^\.([\w-]+):disabled$/)?.[1]).filter(Boolean));
     let asked = 0; globalThis.getComputedStyle = (el) => (el instanceof Element.constructor ? (asked++, { visibility: off(el) && hides.some((c) => is(el, '.' + c)) ? 'hidden' : 'visible' }) : css(el));
     view.ref = () => () => {}; view.renderVals = () => app.renderVals();
     const write = () => { globalThis.document.createElement = paper.createElement; try { draw.call(view); } finally { globalThis.document.createElement = make; } };
