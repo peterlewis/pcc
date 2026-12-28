@@ -676,6 +676,15 @@ test('a room change with a fold: the flight takes the place of one beat of the h
     assert.match(css, /\.tray\[data-empty\]\[data-lift\] \.dock__stage \{ visibility:hidden; \}/, 'the rig that waits under the pocket shows no outline');
 });
 
+test('the open room takes input while the clock of the header folds over it', async () => {
+    for (const [what, j] of Object.entries(JOURNEYS)) {
+        const app = await start(j), seen = [];
+        for (const name of ['hdrFoldWrap', 'hdrFoldInner']) { const el = app.els[name], { animate } = el; el.animate = function (...a) { seen.push(show(app)); return animate.apply(this, a); }; }
+        await toRoom(app, j.to); assert.equal(seen.length, 2, what);
+        for (const now of seen) assert.deepEqual([has(one(now, '.tray'), 'data-lift'), has(one(now, '.app__frame'), 'inert')], [true, false], what);
+    }
+});
+
 test('a closed pocket in a narrow header: the clock is laid open as wide as it can be there', async () => {
     const free = 180, k = free / (2 * board.W), j = JOURNEYS['a flat bay to a closed pocket'];
     const app = await start(j, { free }); app.state.hdrPoseAuto = true; await toRoom(app, 'timing');

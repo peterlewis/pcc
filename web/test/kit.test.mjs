@@ -238,6 +238,11 @@ test('a clock that moves on the stage takes no input', () => {
     assert.match(says('.stage[data-lift] .stage__clock'), /pointer-events:none/);
 });
 
+test('the clock of the header that folds over the open room takes no input', () => {
+    assert.match(says('.tray[data-lift]'), /pointer-events:none/);
+    assert.doesNotMatch(kit, /\.(?:tray|dock__stage|board|hinge|pivot|pin)\b[^{]*\{[^}]*pointer-events:(?!none)/, 'and no part of it does');
+});
+
 test('the bar of the stage rests, and takes less room', () => {
     assert.match(kit, /\.stage\[data-rest\] \.stage__bar \{ opacity:0; pointer-events:none; \}/);
     assert.match(says('.stage[data-rest]'), /cursor:none/);

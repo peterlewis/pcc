@@ -349,7 +349,8 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .tray { flex:none; position:relative; padding:var(--sp-2) var(--sp-3); background:var(--inset); box-shadow:var(--pocket), 0 1px 0 var(--edge-hi); }
 .tray::after { content:""; position:absolute; inset:0; background:radial-gradient(61.8% 100% at 50% 100%, var(--spill), transparent); opacity:0; pointer-events:none; }
 .tray:not([data-empty])::after { opacity:1; transition:opacity var(--t-3) var(--ease) var(--t-2); }
-.tray[data-lift]::after { opacity:0; transition:none; }      /* the clock is out of it, to fold */
+.tray[data-lift]::after { opacity:0; transition:none; }
+.tray[data-lift] { pointer-events:none; }      /* the clock is out of it and folds over the open room, which can be used */
 /* Empty: the clock is on FACE, or on its way. Its outline keeps the place. On a phone nothing is seen of an empty pocket,
    but a clock that flies to it needs its place. */
 .tray[data-empty] { background:var(--well); pointer-events:none; }
