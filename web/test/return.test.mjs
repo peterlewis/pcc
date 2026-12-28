@@ -48,7 +48,7 @@ test('a look at the drive changes nothing on the display, until its file has cha
     const app = await start();
     say(app, 'HELLO');
     await app.readClockDrive('pick');
-    app.frame(200);
+    app.frame(400);                                  // a row comes with the next second
     assert.deepEqual([app.state.mode, face(app)], ['text', 'HELLO']);
     app.rv().oStandby();
     await app.readClockDrive('pick');

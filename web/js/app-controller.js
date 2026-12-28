@@ -154,7 +154,7 @@ class Component extends DcLite {
     fetch('build-info.json').then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (j && j.fwSha) { this.buildInfo = j; this.setState({}); }
     }).catch(() => {});
-    Promise.all([import('./clockface.js?v=96'), import('./clockface-svg.js?v=120'), import('./sim.js?v=115'), import('./charts.js?v=117'), import('./realdev.js?v=139'), import('./emu-driver.js?v=64'), import('./ppsts.js?v=20'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
+    Promise.all([import('./clockface.js?v=96'), import('./clockface-svg.js?v=120'), import('./sim.js?v=115'), import('./charts.js?v=117'), import('./realdev.js?v=139'), import('./emu-driver.js?v=65'), import('./ppsts.js?v=20'), import('./settings-bin.js?v=7')]).then(([CF, CFSVG, SIM, CH, RD, ED, PT, SB]) => {
       this.CF = CF; this.CFSVG = CFSVG; this.SIM = SIM; this.CH = CH; this.RD = RD; this.ED = ED; this.PT = PT; this.SB = SB;
       try { for (const k of ['pccweb.cuckoo', 'pccweb.skyHist.sim']) kept.remove(k); } catch (e) {}   // kept by earlier versions, read by nothing now
       this.session = SIM.createSession();
@@ -625,6 +625,7 @@ class Component extends DcLite {
         this._lastPpsSec = null;
       }
       this.emu.reported(this.selfReport(this.session.S, Date.now()));
+      const t = performance.now();
       for (let i = 0; i < log.length; i++) {
         const it = log[i];
         if (!it || typeof it !== 'object' || this._fedNmea.has(it)) continue;
@@ -633,7 +634,10 @@ class Component extends DcLite {
         // The line names the second that has begun, so its pulse comes first: after the line, it would begin the next one.
         // One pulse for each second, though several lines name it.
         const sec = pulseOf(it.text);
-        if (sec !== null && sec !== this._lastPpsSec) { this._lastPpsSec = sec; this.emu.pulsePps(Date.now() - it.t); }
+        if (sec !== null && sec !== this._lastPpsSec) {
+          const from = this._emuLast || t, at = Math.min(t, Math.max(from, t - (Date.now() - it.t)));      // when the line came
+          this._lastPpsSec = sec; this.emu.pulsePps(at - from); this._emuLast = at;
+        }
         this.emu.feedLine(it.text);
       }
       // The observer is where the clock's own fix is. Only a real move counts (0.0001 degree, about 10 m).

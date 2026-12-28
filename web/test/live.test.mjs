@@ -10,16 +10,16 @@ const T0 = Date.UTC(2026, 11, 24, 12) / 1000, hms = (t) => new Date(t * 1000).to
 /// → one entry for each frame after the first ten seconds: { want, big, ms, level, row }.
 function watch(emu, step, { seconds = 25, late = 40, lost = Infinity, report } = {}) {
     const seen = [];
-    emu.setLive(true);
+    emu.setLive(true); let drawn = 0;
     for (let at = 0; at < seconds * 1000; at += step) {
         for (let s = Math.floor((at - step - late) / 1000) + 1; s * 1000 + late <= at; s++) {
             if (s < 0 || s >= lost) continue;
             if (report) emu.reported(report);
-            emu.pulsePps();
+            emu.pulsePps(s * 1000 + late - drawn); drawn = s * 1000 + late;
             emu.feedLine(frame(`GNRMC,${hms(T0 + s)}.00,A,5128.67400,N,00000.09000,W,0.0,,241226,,,A,V`));
             emu.feedLine(frame(`GNGGA,${hms(T0 + s)}.00,5128.67400,N,00000.09000,W,1,12,0.72,46.0,M,45.3,M,,`));
         }
-        emu.tick(step);
+        emu.tick(at - drawn); drawn = at;
         const f = emu.frame().time;
         if (at >= 10e3) seen.push({ want: hms(T0 + Math.floor((at - late) / 1000)), big: f.big.join(''), ms: f.smallFade.map((v) => +v.toFixed(2)), level: emu.precision().level, row: emu.frame().dateRow });
     }
@@ -42,6 +42,47 @@ test('significance_fade = on: without pulses the digits go out one after the oth
 for (const step of [16, 130, 333, 500, 1000]) test(`a page that draws every ${step} ms shows each second`, async () => {
     const seen = watch(await nodeEmu('MODE_ISO8601_STD = enabled\n'), step), off = seen.filter((f) => f.big !== f.want);
     assert.ok(off.length <= seen.length * 0.1, `${off.length} of ${seen.length} frames show another second, such as ${JSON.stringify(off[0])}`);
+});
+
+/// The app with a clock on the wire, in a time of its own. `draw(step, ms)` draws every `step` ms for so long, and gives how far
+/// each picture was ahead of the clock, in ms. `says(s)`: what the clock sends of the second `s`, [[ms after it, lines], …].
+async function onTheWire(t) {
+    const app = await withClock(), real = Object.getOwnPropertyDescriptor(performance, 'now');
+    let now = (Math.floor(Date.now() / 1000) + 200) * 1000, next = now / 1000, waits = [];
+    Object.defineProperty(performance, 'now', { value: () => now, configurable: true });
+    t.after(() => { setTime(null); if (real) Object.defineProperty(performance, 'now', real); else delete performance.now; });
+    const at = (ms) => { now = ms; setTime(Math.floor(ms)); };
+    app._emuLast = now;
+    return function draw(step, length, says = (s) => [[1.4, second(s)]]) {
+        const from = now, off = [];
+        for (let i = 1; i * step < length; i++) {
+            const drawn = from + i * step;
+            for (; next * 1000 <= drawn; next++) waits.push(...says(next).map(([ms, lines]) => [next * 1000 + ms, lines]));
+            while (waits.length && waits[0][0] <= drawn) { const [ms, lines] = waits.shift(); at(ms); for (const l of lines) app.bridge.line(l); }
+            at(drawn); app.driveEmu();
+            const f = app.emu.frame().time, [, , m1, m2, s1, s2, ds, cs, ms] = [...f.big, ...f.small];
+            off.push(((m1 * 10 + m2) * 60 + s1 * 10 + s2) * 1000 + ds * 100 + cs * 10 + ms - drawn % 3600e3);
+        }
+        return off;
+    };
+}
+const within = (off, least, most, what) => assert.ok(Math.min(...off) >= least && Math.max(...off) <= most, `${what}: ${Math.min(...off).toFixed(1)} to ${Math.max(...off).toFixed(1)} ms`);
+
+// The pulse's line comes 1 to 2 ms after it. The time between two frames is no whole number of milliseconds on most screens,
+// and a page that nobody looks at draws seldom.
+test('the picture is within 4 ms of the clock, however often the page draws', async (t) => {
+    const draw = await onTheWire(t);
+    for (const [what, step] of [['24 times a second', 1000 / 24], ['60 times', 1000 / 60], ['120 times', 1000 / 120], ['144 times', 1000 / 144], ['every 37 ms', 37], ['every 700 ms', 700], ['every 2.3 s', 2300]]) {
+        draw(step, 5000); within(draw(step, 15e3), -4, 1, what);
+    }
+});
+
+// The receiver has lost its pulse for a second, and the clock's other lines say the time as late as ever.
+test('one pulse that does not come: the picture is never a second off', async (t) => {
+    const draw = await onTheWire(t); let n = 0;
+    draw(1000 / 60, 5000);
+    for (const [what, step] of [['60 times a second', 1000 / 60], ['every 100 ms', 100], ['every 300 ms', 300]])
+        within(draw(step, 12e3, (s) => { const [pulse, ...rest] = second(s); return n++ % 4 === 2 ? [[121, rest]] : [[1.4, [pulse]], [121, rest]]; }), -160, 1, what);
 });
 
 // Without pulses the tenths rest on the last calibration of the clock's 32 kHz crystal, and $PMTXTS tells when that was.
@@ -205,7 +246,7 @@ test('a simulated clock measures its own crystal, so its digits stay lit without
 });
 
 test('the debug rows in the app: the calibration and the light that the pages show', async (t) => {
-    const only = (mode) => ({ files: { 'config.txt': mode + ' = on\n' } }), row = (app) => { app.frame(1000); return app.emu.frame().dateRow; };
+    const only = (mode) => ({ files: { 'config.txt': mode + ' = on\n' } }), row = (app) => { app.frame(1300); return app.emu.frame().dateRow; };      // a row comes with the next second
     let app = await withClock(only('MODE_DEBUG_RTC'));
     assert.equal(row(app), 'rtc -40');
     app = await withClock(only('MODE_DEBUG_BRIGHTNESS'));

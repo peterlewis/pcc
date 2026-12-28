@@ -194,7 +194,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
   let gps, pulses, sent = [];
   let due = 0, seen = 0;       // how far its time should be by now, and the computer's time at the last frame (ms)
   // The picture of a connected clock: did its last second begin with a pulse, and how much time has passed that it has not gone through?
-  let pulsed = false, held = 0, since = Infinity;      // since: at most this much (ms) has passed since the last pulse, if one came since the last frame
+  let pulsed = false, held = 0;      // held: ms that the picture has yet to go, also a part of one
   let resets = 0;     // how often the firmware has reset its processor, as far as the app knows
   let spare = 0;      // idle(): the part of a millisecond that is left
   let bootMs = 1e9;   // ms since (re)boot; huge => already revealed (first paint isn't a "reboot")
@@ -396,6 +396,18 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     return { dateRow: dateRow.replace(/\s+$/,''), dateLamps, time: { mode:'cells', big, small, bigSeg, smallSeg, points, colons, dp, smallFade, dpFade, colonsOn: colonStep >= 0, colonStep: Math.max(0, colonStep) } };
   }
 
+  // The picture of a clock on the wire goes on by `ms`. The pulse ends the clock's second, and the line that tells of it
+  // comes some milliseconds later. The picture waits for it at .999. Without one it goes on after 150 ms, and makes up for them.
+  const step = () => { E.tick(); drain(); comesBy(); };
+  function onward(ms) {
+    let n = held + ms;
+    for (held = Math.max(0, n - 3600e3), n -= held; n >= 1; n--) {
+      if (pulsed && E.subms() === 999) { if (held + n <= 150) break; pulsed = false; }
+      step();
+    }
+    held += n;
+  }
+
   return {
     // One frame, `dtMs` after the last. The page can sleep between two (a tab in the background, a computer that was off,
     // when `dtMs` may not count it), and both clocks catch up: the simulated one goes on with its receiver, an hour at most
@@ -405,14 +417,7 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
       const now = Date.now(), passed = now - seen > dtMs + 1500 ? now - seen : dtMs;
       seen = now; reads = 1000;
       if (state.live) {
-        // The pulse ends the clock's second, and the line that tells of it comes some milliseconds later. The picture
-        // waits for it at .999. Without one it goes on after 150 ms, and makes up for them.
-        let n = held + Math.round(Math.min(passed, since));
-        for (held = Math.max(0, n - 3600e3), n -= held, since = Infinity; n > 0; n--) {
-          if (pulsed && E.subms() === 999) { if (held + n <= 150) { held = n; break; } pulsed = false; }
-          E.tick(); drain();
-          comesBy();
-        }
+        onward(passed);
       }
       else {
         due += passed;
@@ -442,8 +447,14 @@ export async function createEmuDriver({ lat = 51.4779, lon = -0.0015, config = D
     // is the elegant half of "one renderer": swap the virtual GPS for the real serial stream. ---
     setLive(on) { if (state.live === !!on) return; state.live = !!on; applyTz(); if (on) { told = {}; tell(); } },   // the virtual GPS stops; the zone is no longer that of a place set by hand
     feedLine(nmea) { if (nmea) { E.feedNmea(nmea.trimEnd() + '\r\n'); drain(); } },   // one raw $Gx sentence from the device, with the end that it has on the wire
-    // One pulse, as a line of the clock told of it `ago` ms before now. (A page that draws seldom comes to it up to a second late.)
-    pulsePps(ago = 0) { E.pps(); drain(); tell(); pulsed = true; held = 0; since = Math.max(1000, ago); },
+    // One pulse, `ms` after the last frame (or the last pulse, if one came since). The picture goes on until then, and it ends
+    // its second, if it is late: the firmware gets the next one ready at .900. After a sleep of the page one second is enough,
+    // because the pulse and the lines after it set the time.
+    pulsePps(ms = 0) {
+      onward(Math.min(ms, 1000)); seen = Date.now();
+      const left = 999 - E.subms(); if (left < 500) for (let n = left; n > 0; n--) step();
+      E.pps(); drain(); tell(); pulsed = true; held = 0;
+    },
     reported(what) { told = what; },                               // see tell(): from the next pulse on
     frame,
     // Boot reveal 0..1: the display comes up BLANK (all LEDs at the off/ghost floor) for a beat,
