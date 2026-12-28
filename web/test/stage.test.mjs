@@ -75,13 +75,13 @@ test('the sky of the stage is that of the place and the time of the page', async
 test('the sky of the stage at a pole, and at a place that is not a number', async (t) => {
     const app = await onStage(); t.after(() => setTime(null));
     const colours = () => Object.entries(app.els.stage.style).filter(([k, v]) => k.startsWith('--') && typeof v === 'string');
+    const real = (what) => { assert.equal(colours().length, 8); for (const [k, v] of colours()) assert.doesNotMatch(v, /NaN|undefined|Infinity/, `${what}: ${k}`); };
     for (const month of [2, 5, 8, 11]) for (const lat of [90, -90]) {
         setTime(Date.UTC(2027, month, 21, 12)); app.here = { ...app.here, lat, lon: 0, src: 'device' }; app.dressStage();
-        assert.equal(colours().length, 8);
-        for (const [k, v] of colours()) assert.doesNotMatch(v, /NaN|undefined|Infinity/, `${lat}, month ${month}: ${k}`);
+        real(`${lat}, month ${month}`);
         assert.match(app.rv().stageSun, /^SUN \d+\.\d° (OVER|UNDER) THE HORIZON$/);
     }
-    app.here = { ...app.here, lat: NaN }; app.dressStage();
+    app.here = { ...app.here, lat: NaN }; app.dressStage(); real('no number');
     assert.deepEqual([app.rv().stageSun, app.els.stage.style['--wall-a']], ['SKY: NO FIX', backdrop('ink').wallA]);
 });
 
@@ -172,6 +172,18 @@ test('layRig lays both poses', async () => {
     for (const [x, y] of places) { near(x, fold.hinge.x, 'hinge, across'); near(y, fold.hinge.y, 'hinge, down'); near(y + fold.k * board.H, fold.base, 'the time board stands on the floor'); }
 });
 
+// The date board reads its two buttons by the switch in the hinge (Buttons in date-board.js).
+test('the clock\'s own buttons go by the pose of the stage while it is up', async () => {
+    const app = await onStage({ local: { 'pccweb.facePose': 'stacked' } }), told = [], turn = app.emu.turn;
+    app.emu.turn = (folded) => { told.push(folded); turn(folded); };
+    const press = () => { told.length = 0; for (const id of ['d-btn-1', 'd-btn-2']) { app.onFaceButtonDown(id); app.onFaceButtonUp(id); } return told; };
+    assert.deepEqual(press(), [true, true], 'stacked');
+    await app.setStagePose('flat');
+    assert.deepEqual([app.rig.pose, press()], ['flat', [false, false]], 'flat, and the clock on FACE is stacked');
+    await app.openStage();
+    assert.deepEqual([app.state.phase, press()], ['app', [true, true]], 'on FACE');
+});
+
 // ---- the bar
 const keys = (app) => all(one(stage(app), '.stage__bar'), 'button'), key = (app, label) => keys(app).find((b) => name(b) === label);
 /// A bar in the page. It is `heights[n]` px high at the level n. `over`: the pointer is on it. `inside`: the element in it that has the focus.
@@ -179,13 +191,13 @@ const bar = (heights = [89, 89, 89, 55]) => ({ ...part('bar'), get offsetHeight(
 let moved = 0;
 const pointer = (type, more = {}) => { const e = { type, pointerType: 'mouse', screenX: ++moved, screenY: 5, stopped: false, preventDefault() {}, stopPropagation() { e.stopped = true; }, ...more }; return e; };
 
-test('the bar has a key for each backdrop, the fronts, and Open', async () => {
+test('the bar has a key for each backdrop, the poses, the fronts, and Open', async () => {
     const app = await onStage(), pressed = () => keys(app).filter((b) => b.getAttribute('aria-pressed') === 'true').map(name);
-    assert.deepEqual(keys(app).map(name), ['Sky', 'Ink', 'Pine', 'Plum', 'Stone', 'Black', 'Own', 'Acrylic', 'Bare', 'Open']);
+    assert.deepEqual(keys(app).map(name), ['Sky', 'Ink', 'Pine', 'Plum', 'Stone', 'Black', 'Own', 'Stacked', 'Flat', 'Acrylic', 'Bare', 'Open']);
     assert.deepEqual(app.rv().drops.map((d) => d.k), DROPS);
-    assert.deepEqual(pressed(), ['Sky', 'Acrylic']);
+    assert.deepEqual(pressed(), ['Sky', 'Stacked', 'Acrylic']);
     key(app, 'Bare').fire('click');
-    assert.deepEqual([pressed(), app.state.faceFront, localStorage.getItem('pccweb.faceFront')], [['Sky', 'Bare'], 'bare', 'bare'], 'one choice for every drawn clock');
+    assert.deepEqual([pressed(), app.state.faceFront, localStorage.getItem('pccweb.faceFront')], [['Sky', 'Stacked', 'Bare'], 'bare', 'bare'], 'one choice for every drawn clock');
     key(app, 'Open').fire('click');
     assert.equal(app.state.phase, 'app');
 });

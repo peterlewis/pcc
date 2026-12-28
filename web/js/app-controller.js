@@ -257,7 +257,7 @@ class Component extends DcLite {
     document.addEventListener('pointerdown', this.onPointerDown);
     // A page that is out of sight plays no animation. The clock is in its place at once.
     this.onVis = () => {
-      if (document.visibilityState === 'hidden') { this._lit = null; if (this.state.phase === 'leaving') this.jumpToApp(); }      // the browser has let the wake lock go
+      if (document.visibilityState === 'hidden') { this._lit = null; if (this.state.phase === 'leaving') this.jumpToApp(); else if (this.state.lifted) this.restOnStage(); }      // the browser has let the wake lock go
       else this.stayLit();
     };
     document.addEventListener('visibilitychange', this.onVis);
@@ -1000,9 +1000,12 @@ class Component extends DcLite {
     if (E.entryTime) this.sizeFaceCanvas('entryTime', E.entryTime, E.timeHalf);
     if (this.faces.entryDate) { if (flat) this.faces.entryDate.turn(true); else this.faces.entryDate.setInverted(false); }
   }
+  /// The clock of the stage is drawn in this pose, and nobody has turned it: its date row is the right way up at once.
+  standRig(pose) { if (this.faces.entryDate) this.faces.entryDate.setInverted(pose === 'flat'); }
   /// The clock at rest on the stage, and the wall and the floor behind it, for the window as it is.
   layStage() {
     const E = this.els, pose = this.state.stagePose, rest = stageRest(window.innerWidth, window.innerHeight, this.MM, pose);
+    this.standRig(pose);
     this.layRig({ pose, k: rest.k, x: rest.clock.x, y: rest.clock.y });
     layRoom(E.stageWall, E.stageFloor, E.stageSpill, E.stageShade, rest);
     this._underClock = window.innerHeight - rest.base;
@@ -1173,29 +1176,49 @@ class Component extends DcLite {
     this.setState({ facePose: pose });
     if (this.rig.pose !== pose) {
       if (pose === 'stacked') { this.jumpToApp(); return; }
-      await this.unfoldStage(tempo);
+      this.setState({ lifted: true });
+      await this.glide(this.foldAt[this.rig.pose], 377);
+      if (this.state.lifted) await this.foldOnStage(pose);
     }
     if (this.state.phase !== 'leaving') return;
     await this.sleep(190 * tempo);
     if (this.state.phase === 'leaving') await this.flyToBay();
   }
-  /// The fold of the stage, from stacked to flat. The clock gets smaller, so that it stays in the window. Then the date
-  /// board turns about its pin, and the link with it about the other.
-  async unfoldStage(tempo) {
-    const E = this.els, fold = stageFold(window.innerWidth, window.innerHeight, this.MM), away = () => this.state.phase !== 'leaving';
-    this.setState({ lifted: true });
-    if (E.stageClock) await this.flight(E.stageClock, 'none', mapBox(this.rig, this.rig, fold.stacked), 377 * tempo, FOLD_EASE);
-    if (away()) return;
+  /// The boxes of the clock for its fold on the stage, in the window as it is.
+  get foldAt() { return stageFold(window.innerWidth, window.innerHeight, this.MM); }
+  /// The clock of the stage flies from where it lies to this box of the window.
+  glide(box, ms) { return this.flight(this.els.stageClock, 'none', mapBox(this.rig, this.rig, box), ms / (this.props.foldTempo || 1), FOLD_EASE); }
+  /// The fold of the clock on the stage, at the size at which it stays in the window. To flat the date board turns about
+  /// its pin, and then the link about the other, with the board on it. To stacked the link comes first. The clock has been
+  /// lifted (state.lifted). When somebody puts it down meanwhile, the fold is over.
+  async foldOnStage(pose) {
+    const E = this.els, fold = this.foldAt, open = pose === 'flat', was = open ? 'stacked' : 'flat', tempo = 1 / (this.props.foldTempo || 1);
     const turn = async (el, dur, delay, frame) => {
-      if (el) await this.settle(this.play(el, [frame(0), frame(-90)], { duration: dur * tempo, delay: delay * tempo, easing: FOLD_EASE }), (dur + delay) * tempo);
+      const [from, to] = open ? [0, -90] : [-90, 0];
+      if (el && this.state.lifted) await this.settle(this.play(el, [frame(from), frame(to)], { duration: dur * tempo, delay: delay * tempo, easing: FOLD_EASE }), (dur + delay) * tempo);
     };
-    this.layRig({ pose: 'stacked', k: fold.k, x: fold.stacked.x, y: fold.stacked.y });
-    await turn(E.dateHalf, 540, 70, (deg) => ({ transform: `rotate(${deg}deg)` }));
-    if (away()) return;
-    await turn(E.linkWrap, 620, 150, linkTurn);
-    if (away()) return;
-    this.layRig({ pose: 'flat', k: fold.k, x: fold.flat.x, y: fold.flat.y });      // this turns the switch in the hinge too
+    const beats = [() => turn(E.dateHalf, 540, 70, (deg) => ({ transform: `rotate(${deg}deg)` })), () => turn(E.linkWrap, 620, 150, linkTurn)];
+    this.layRig({ pose: was, k: fold.k, x: fold[was].x, y: fold[was].y });
+    if (!open && this.faces.entryDate) this.faces.entryDate.turn(false);       // the switch in the hinge
+    for (const beat of open ? beats : beats.reverse()) await beat();
+    if (this.state.lifted) this.layRig({ pose, k: fold.k, x: fold[pose].x, y: fold[pose].y });      // to flat this turns the switch
   }
+  /// The pose of the clock on the stage. It is kept. FACE has its own.
+  setStagePose(pose) {
+    if (this.state.phase === 'stage' && this.state.lifted) return;        // it folds
+    return this.move(async () => {
+      if (this.state.phase !== 'stage' || pose === this.state.stagePose) return;
+      kept.set('pccweb.stagePose', pose);
+      const was = this.rig.pose, moves = this.canAnimate();
+      this.setState({ stagePose: pose, lifted: moves });
+      if (moves) await this.glide(this.foldAt[was], 377);
+      if (this.state.lifted) await this.foldOnStage(pose);
+      if (this.state.lifted) await this.glide(stageRest(window.innerWidth, window.innerHeight, this.MM, pose).clock, 377);
+      if (this.state.lifted || !moves) this.restOnStage();
+    });
+  }
+  /// The clock lies at rest on the stage, at once.
+  restOnStage() { this.setState({ lifted: false }); this.layStage(); }
   /// The clock of the stage flies to the place of the clock on FACE.
   async flyToBay() {
     this.setState({ docked: true, lifted: true });
@@ -1660,7 +1683,7 @@ class Component extends DcLite {
 
   handleResize() {
     if (!this.ready) return;
-    if (this.state.phase === 'stage') this.layStage();
+    if (this.state.phase === 'stage') this.restOnStage();          // also a clock that folds
     else if (this.state.phase === 'leaving') this.jumpToApp();      // the clock is on its way to a place that has moved
     this.sizeDispBar();
     this.sizeHdrBar();
@@ -3041,6 +3064,7 @@ class Component extends DcLite {
         : (one ? 'Only one mode is on: DEVICE has more, under DISPLAY MODES. ' : `Tap 1 or 2 for another mode${real ? ', on the clock too' : ''}. `)
           + (real ? 'The menu (hold 1 + 2) changes nothing on the clock.' : 'Hold 1 + 2 for the menu, and to choose in it.'),
       poses: pick([['flat', 'Flat'], ['stacked', 'Stacked']], st.facePose === 'stacked' ? 'stacked' : 'flat', (k) => this.foldFacePose(k === 'stacked')),
+      stagePoses: pick([['stacked', 'Stacked'], ['flat', 'Flat']], st.stagePose, (k) => this.setStagePose(k)),
       fronts: pick([['acrylic', 'Acrylic'], ['bare', 'Bare']], st.faceFront, (k) => this.setFaceFront(k)),
       // ---- the date row. Without a text or a target there is nothing to show: the cursor goes into the field for it.
       rowShows: pick([['time', 'Modes'], ['text', 'Text'], ['countdown', 'Countdown']], st.mode, (k) => {

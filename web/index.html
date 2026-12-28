@@ -44,6 +44,7 @@
     <div class="stage__bar" ref="{{refStageBar}}" data-theme="{{stageTone}}" data-fit="{{barFit}}" onClick="{{onStageBar}}">
       <div class="stage__keys">
         <div class="seg" role="group" aria-label="Backdrop"><sc-for list="{{drops}}" as="d" hint-placeholder-count="7"><button class="seg__btn" aria-label="{{d.name}}" aria-pressed="{{d.on}}" onClick="{{d.pick}}"><span class="chip"></span><span class="seg__name">{{d.name}}</span></button></sc-for></div>
+        <div class="seg" role="group" aria-label="Pose of the clock"><sc-for list="{{stagePoses}}" as="p" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{p.on}}" onClick="{{p.pick}}">{{p.name}}</button></sc-for></div>
         <div class="seg" role="group" aria-label="Front of the clock"><sc-for list="{{fronts}}" as="p" hint-placeholder-count="2"><button class="seg__btn" aria-pressed="{{p.on}}" onClick="{{p.pick}}">{{p.name}}</button></sc-for></div>
         <sc-if value="{{fullOn}}" hint-placeholder-val="{{false}}"><button class="btn" aria-pressed="{{fullIs}}" onClick="{{onFull}}">Full screen</button></sc-if>
         <button class="btn btn--primary" onClick="{{onStageOpen}}">Open</button>
@@ -846,6 +847,6 @@
   </div>
 </div>
 </div>
-<script type="module" src="js/app-controller.js?v=343"></script>
+<script type="module" src="js/app-controller.js?v=344"></script>
 </body>
 </html>
