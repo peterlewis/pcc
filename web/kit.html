@@ -16,8 +16,9 @@
   .k-box { display:grid; place-items:center; height:89px; background:var(--strip); border:1px solid var(--line2); }
   .k-row { display:grid; grid-template-columns:89px minmax(0,1fr); gap:13px; align-items:center; }
   .k-pop { position:static; }
-  .k-stage { position:relative; height:233px; overflow:hidden; border:1px solid var(--line2); }
-  .k-stage > .dock { height:55px; }
+  .k-stage { position:relative; isolation:isolate; height:233px; overflow:hidden; border:1px solid var(--line2); }
+  .k-dock { height:55px; }
+  .k-dock > .dock { height:55px; }
   .k-wide { grid-column:1 / -1; }
   .page > * { scroll-margin-top:55px; }
 </style>
@@ -224,35 +225,38 @@ MODE_WEEKDAY     = enabled
 colon_mode       = heartbeat</textarea></div>
           </section>
           <section class="mod" id="clock">
-            <div class="mod__head"><h2 class="mod__title">Clock</h2><span class="mod__stat">Dark in both themes</span></div>
-            <div class="mod__body half">
-              <div class="k-stage k-wide">
+            <div class="mod__head"><h2 class="mod__title">Clock</h2><span class="mod__stat">Three seats: bay, pocket, stage</span></div>
+            <div class="mod__body half" id="seats">
+              <div class="group k-wide"><h3 class="name">Bay</h3><p class="legend">On FACE. A wall, a floor, a grain, the red light, the shade, the clock and its tools</p><div class="k-stage">
                 <div class="face"><div class="face__stage" style="--bay-h:178px;--bay-under:89px">
                   <div class="face__room" aria-hidden="true"><div class="stage__wall" style="height:81px"></div><div class="stage__floor" style="top:81px"></div><div class="stage__grain"></div><div class="stage__spill" style="left:calc(50% - 148px);top:68px;width:296px;height:55px"></div><div class="stage__shade" style="left:calc(50% - 127px);top:83px;width:254px;height:13px"></div></div>
                   <div class="face__bar" data-pose="flat" role="img" aria-label="The clock on FACE" style="left:calc(50% - 116px);top:55px;width:233px;height:34px">
                   <div class="board" style="left:0;top:0;width:110px;height:34px"></div><div class="board" style="left:123px;top:0;width:110px;height:34px"></div>
+                  <div class="pivot" style="left:104px;top:0"><div class="hinge" style="left:0;top:8px;width:25px;height:18px"><span class="pin" style="left:3px;top:6px;width:5px;height:5px"></span><span class="pin" style="left:15px;top:6px;width:5px;height:5px"></span></div></div>
                   </div>
                   <div class="face__tools"><div class="seg" role="group" aria-label="Pose"><button class="seg__btn" aria-pressed="true">Flat</button><button class="seg__btn" aria-pressed="false">Stacked</button></div><div class="seg" role="group" aria-label="Front"><button class="seg__btn" aria-pressed="true">Acrylic</button><button class="seg__btn" aria-pressed="false">Bare</button></div><button class="btn">Clock only</button></div>
                 </div></div>
-              </div>
-              <div class="k-stage">
+              </div></div>
+              <div class="group"><h3 class="name">Pocket</h3><p class="legend">The dock of the header: the tray that holds the clock, and the fold key</p><div class="k-stage k-dock">
                 <div class="dock"><div class="tray"><div class="dock__stage" data-pose="flat" style="width:233px;height:34px">
                   <div class="board" style="left:0;top:0;width:110px;height:34px"></div><div class="board" style="left:123px;top:0;width:110px;height:34px"></div>
                   <div class="pivot" style="left:104px;top:0"><div class="hinge" style="left:0;top:8px;width:25px;height:18px"><span class="pin" style="left:3px;top:6px;width:5px;height:5px"></span><span class="pin" style="left:15px;top:6px;width:5px;height:5px"></span></div></div>
                 </div></div><button class="btn btn--mini dock__fold">Fold</button></div>
+              </div></div>
+              <div class="group"><h3 class="name">Pocket, data-empty</h3><p class="legend">The clock is on FACE. Its outline keeps the place</p><div class="k-stage k-dock">
                 <div class="dock"><div class="tray" data-empty aria-hidden="true"><div class="dock__stage" data-pose="flat" style="width:233px;height:34px">
                   <div class="board" style="left:0;top:0;width:110px;height:34px"></div><div class="board" style="left:123px;top:0;width:110px;height:34px"></div>
                   <div class="pivot" style="left:104px;top:0"><div class="hinge" style="left:0;top:8px;width:25px;height:18px"><span class="pin" style="left:3px;top:6px;width:5px;height:5px"></span><span class="pin" style="left:15px;top:6px;width:5px;height:5px"></span></div></div>
                 </div></div><button class="btn btn--mini dock__fold" disabled>Fold</button></div>
-              </div>
-              <div class="k-stage">
+              </div></div>
+              <div class="group"><h3 class="name">Stage, data-state up</h3><p class="legend">The clock alone, its badge, and its bar: keys, chips and a line</p><div class="k-stage">
                 <div class="stage" data-state="up" style="--wall-a:#131b2f;--wall-b:#1a2440;--floor-a:#101626;--floor-b:#080b13;--lamp:rgba(255,255,255,.06);--gloss:rgba(0,0,0,.3);--spill-a:rgba(255,59,46,.11);--shade-a:rgba(0,0,0,.6)">
                   <div class="stage__room" aria-hidden="true"><div class="stage__wall" style="height:81px"></div><div class="stage__floor" style="top:81px"></div><div class="stage__grain"></div><div class="stage__spill" style="left:calc(50% - 92px);top:76px;width:184px;height:34px"></div><div class="stage__shade" style="left:calc(50% - 79px);top:84px;width:158px;height:8px"></div></div>
                   <div class="stage__clock" data-pose="stacked" style="left:calc(50% - 72px);top:52px;width:144px;height:36px"><div class="stage__rig" style="left:0;top:18px"><div class="board" style="left:0;top:0;width:144px;height:18px"></div><div class="board" style="left:0;top:-18px;width:144px;height:18px"></div></div></div>
                   <div class="stage__badge" data-theme="dark"><span class="badge">SIMULATION</span></div>
                   <div class="stage__bar" data-theme="dark"><div class="stage__keys"><div class="seg" role="group" aria-label="Backdrop"><button class="seg__btn" aria-pressed="true"><span class="chip" style="--c:#1a2440"></span><span class="seg__name">Ink</span></button><button class="seg__btn" aria-pressed="false"><span class="chip" style="--c:#3a4a3f"></span><span class="seg__name">Own</span></button></div><div class="seg" role="group" aria-label="Pose"><button class="seg__btn" aria-pressed="true">Stacked</button><button class="seg__btn" aria-pressed="false">Flat</button></div><button class="btn btn--primary">Open</button></div><input class="stage__own" type="color" tabindex="-1" aria-label="Your own colour"><div class="line stage__line"><span class="legend">STANDBY, NO CLOCK</span></div></div>
                 </div>
-              </div>
+              </div></div>
             </div>
           </section>
           <div class="split">
@@ -281,6 +285,27 @@ const contrast = (a, b) => { const [hi, lo] = [light(a), light(b)].sort((x, y) =
 
 for (const n of [6, 5, 4, 3, 2, 1]) document.querySelector('#type').append(make(`<div class="k-row"><span class="legend">${css('--fs-' + n)}</span><span style="font:${n > 2 ? 700 : 400} var(--fs-${n})/1.272 var(--mono);color:var(--txt-hi);white-space:nowrap;overflow:hidden">03:28:15.107</span></div>`));
 for (const n of [1, 2, 3, 4, 5, 6, 7]) document.querySelector('#space').append(make(`<div class="k-row"><span class="legend">${css('--sp-' + n)}</span><span class="k-bar" style="width:var(--sp-${n})"></span></div>`));
+
+// The other states of the three seats: each is a copy of the example above, with one attribute more.
+const seats = document.querySelector('#seats');
+for (const [part, name, says, set, on = part] of [
+  ['.face__stage', 'Bay, data-away', 'The clock is not here: no light, no shade', { 'data-away': '' }],
+  ['.face__stage', 'Bay, data-folding', 'The clock folds: the page behind it is darker', { 'data-folding': '' }],
+  ['.dock', 'Pocket, data-lift', 'The clock folds: no red light', { 'data-lift': '' }, '.tray'],
+  ['.dock', 'Pocket, data-empty and data-lift', 'A clock flies to it: no outline', { 'data-empty': '', 'data-lift': '' }, '.tray'],
+  ['.stage', 'Bar, data-fit 1', 'The backdrop keys show their chips only', { 'data-fit': '1' }, '.stage__bar'],
+  ['.stage', 'Bar, data-fit 2', 'And the bar is nearer to the edge', { 'data-fit': '2' }, '.stage__bar'],
+  ['.stage', 'Bar, data-fit 3', 'And its line is gone', { 'data-fit': '3' }, '.stage__bar'],
+  ['.stage', 'Stage, data-rest', 'The bar and the pointer are gone. The badge stays', { 'data-rest': '' }],
+  ['.stage', 'Stage, data-lift', 'The clock folds or flies: no light, no shade, no mirror image', { 'data-lift': '' }],
+  ['.stage', 'Stage, data-state fly', 'Only the clock, over the page', { 'data-state': 'fly', 'data-lift': '' }],
+  ['.stage', 'Stage, data-state down', 'Nothing is seen', { 'data-state': 'down' }],
+]) {
+  const copy = seats.querySelector(part).closest('.group').cloneNode(true), el = copy.querySelector(on);
+  copy.querySelector('.name').textContent = name; copy.querySelector('.legend').textContent = says;
+  for (const [key, value] of Object.entries(set)) el.setAttribute(key, value);
+  seats.append(copy);
+}
 
 function paint() {
   const box = document.querySelector('#colour'); box.replaceChildren();

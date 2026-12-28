@@ -432,6 +432,14 @@ test('the reference page shows every part, and nothing that the kit does not hav
     assert.deepEqual([...shown].filter((c) => !have.has(c) && !own.has(c)), []);
 });
 
+test('the reference page shows each state of the three seats of the clock', () => {
+    const states = new Set([...kit.matchAll(/\.(?:stage|stage__bar|tray|face__stage)(?::is\()?((?:\[data-[^\]]*\](?:, )?)+)/g)].flatMap((m) => m[1].match(/data-[\w-]+(?:="\w+")?/g)));
+    assert.deepEqual([...states].sort(), ['data-away', 'data-empty', 'data-fit="1"', 'data-fit="2"', 'data-fit="3"', 'data-folding', 'data-lift', 'data-rest', 'data-state="down"', 'data-state="fly"']);
+    // In the page itself, or in the list of copies in its script: { 'data-fit': '1' }.
+    const has = (state) => { const [, name, value] = state.match(/^([\w-]+)(?:="(\w+)")?$/); return page.includes(`'${name}': '${value ?? ''}'`); };
+    assert.deepEqual([...states].filter((state) => !has(state)), []);
+});
+
 test('the app is made of the kit\'s parts, uses them all, and has nothing of its own', () => {
     const css = read('css/pcc-components.css'), more = read('css/base.css');
     assert.deepEqual(faults(read('index.html'), css, more), []);
