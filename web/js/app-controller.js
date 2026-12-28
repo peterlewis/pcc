@@ -1342,7 +1342,7 @@ class Component extends DcLite {
     const pose = toClosed ? 'closed' : 'open';
     if (!journey && this.state.hdrPose === pose) return;
     const E = this.els, M = this.MM;
-    const wrap = E.hdrFoldWrap, inner = E.hdrFoldInner, dh = E.hdrDateHalf, th = E.hdrTimeHalf, link = E.hdrLink;
+    const wrap = E.hdrFoldWrap, inner = E.hdrFoldInner, dh = E.hdrDateHalf, th = E.hdrTimeHalf;
     const dock = E.dockSlot ? E.dockSlot.querySelector('[data-dockbar]') : null;
     if (!this.canAnimate() || !wrap || !inner || !dh || !th || !dock) {
       if (journey) { this.settleClock(); return; }
@@ -1430,8 +1430,7 @@ class Component extends DcLite {
         th.style.left = Wk + 'px'; th.style.top = '0px'; th.style.width = Wk + 'px'; th.style.height = Hk + 'px';
         if (E.hdrDate) this.sizeFaceCanvas('hdrDate', E.hdrDate, dh, kOpen);
         if (E.hdrTime) this.sizeFaceCanvas('hdrTime', E.hdrTime, th, kOpen);
-        if (link) { link.style.left = (Wk - 12 * kOpen) + 'px'; link.style.top = '0px';
-          link.style.width = (24 * kOpen) + 'px'; link.style.height = (12 * kOpen) + 'px'; link.style.borderRadius = (6 * kOpen) + 'px'; }
+        this.layHdrLink(kOpen, false);
         wrap.style.transformOrigin = (Wk + pin) + 'px ' + pin + 'px'; holdLinkTurn(wrap, 90);
         inner.style.transformOrigin = (Wk - pin) + 'px ' + pin + 'px'; inner.style.transform = 'rotate(90deg)';
         if (arrive) {
@@ -1801,21 +1800,23 @@ class Component extends DcLite {
     }
     if (E.hdrDate) this.sizeFaceCanvas('hdrDate', E.hdrDate, dh, k);
     if (E.hdrTime) this.sizeFaceCanvas('hdrTime', E.hdrTime, th, k);
-    if (E.hdrLink) {
-      const L = E.hdrLink;
-      const pd = 2 * HEAD.r * k, bw = 1;   // each pin of the link is the head of a screw, as on FACE
-      const pinEl = (el, cx, cy) => { if (!el) return; el.style.left = (cx - bw - pd / 2) + 'px'; el.style.top = (cy - bw - pd / 2) + 'px'; el.style.width = pd + 'px'; el.style.height = pd + 'px'; };
-      if (closed) {
-        // Vertical plate straddling the row seam at the shared left edge — exactly the stage's.
-        L.style.left = '0px'; L.style.top = (Hk - 12 * k) + 'px';
-        L.style.width = (12 * k) + 'px'; L.style.height = (24 * k) + 'px'; L.style.borderRadius = (6 * k) + 'px';
-        pinEl(E.hdrPinA, 6 * k, 6 * k); pinEl(E.hdrPinB, 6 * k, 18 * k);
-      } else {
-        // Horizontal plate on the mid-line seam.
-        L.style.left = (Wk - 12 * k) + 'px'; L.style.top = '0px';
-        L.style.width = (24 * k) + 'px'; L.style.height = (12 * k) + 'px'; L.style.borderRadius = (6 * k) + 'px';
-        pinEl(E.hdrPinA, 6 * k, 6 * k); pinEl(E.hdrPinB, 18 * k, 6 * k);
-      }
+    this.layHdrLink(k, closed);
+  }
+  /// The link of the docked clock and the two pins in it.
+  layHdrLink(k, closed) {
+    const E = this.els, M = this.MM, L = E.hdrLink; if (!L) return;
+    const pd = 2 * HEAD.r * k, bw = 1;   // each pin of the link is the head of a screw, as on FACE
+    const pinEl = (el, cx, cy) => { if (!el) return; el.style.left = (cx - bw - pd / 2) + 'px'; el.style.top = (cy - bw - pd / 2) + 'px'; el.style.width = pd + 'px'; el.style.height = pd + 'px'; };
+    if (closed) {
+      // Vertical plate straddling the row seam at the shared left edge — exactly the stage's.
+      L.style.left = '0px'; L.style.top = (M.H * k - 12 * k) + 'px';
+      L.style.width = (12 * k) + 'px'; L.style.height = (24 * k) + 'px'; L.style.borderRadius = (6 * k) + 'px';
+      pinEl(E.hdrPinA, 6 * k, 6 * k); pinEl(E.hdrPinB, 6 * k, 18 * k);
+    } else {
+      // Horizontal plate on the mid-line seam.
+      L.style.left = (M.W * k - 12 * k) + 'px'; L.style.top = '0px';
+      L.style.width = (24 * k) + 'px'; L.style.height = (12 * k) + 'px'; L.style.borderRadius = (6 * k) + 'px';
+      pinEl(E.hdrPinA, 6 * k, 6 * k); pinEl(E.hdrPinB, 18 * k, 6 * k);
     }
   }
 

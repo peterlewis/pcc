@@ -593,7 +593,7 @@ const PLACE = { x: 250, y: 10 };                      // the upper left corner o
 /// (`boards`), the size of the clock's place in the pocket (`seat`), and what the page shows.
 async function journey({ pocket, free = 900, ...opts }) {
     const app = await page({ entry: 'skip', ...opts }), E = app.els, slot = E.dockSlot, dock = slot.querySelector('[data-dockbar]');
-    for (const name of ['hdrLink', 'hdrDate', 'hdrTime']) E[name] = { style: {} };
+    for (const name of ['hdrLink', 'hdrPinA', 'hdrPinB', 'hdrDate', 'hdrTime']) E[name] = { style: {} };
     slot.offsetParent = {}; app.hdrDockAvail = () => free; app.state.hdrPose = pocket; app.sizeFaceCanvas = () => {};
     const px = (v) => parseFloat(v) || 0, last = (name) => app.log.findLast((a) => a.name === name && !a.gone && a.frames[0].transform !== undefined), at = (el, name) => { const a = last(name); return a ? a.frames.at(app.late && !a.ended ? 0 : -1).transform : el.style.transform; };
     const chain = { hdrDateHalf: ['hdrDateHalf', 'hdrFoldInner', 'hdrFoldWrap', 'dock'], hdrTimeHalf: ['hdrTimeHalf', 'dock'] }, seat = () => [px(dock.style.width), px(dock.style.height)];
@@ -609,8 +609,9 @@ async function journey({ pocket, free = 900, ...opts }) {
     };
     dock.getBoundingClientRect = () => { const [w, h] = seat(), [left, top] = moved(at(dock, 'dock'), [0, 0])([0, 0]); return { left: left + PLACE.x, top: top + PLACE.y, width: w, height: h }; };
     app.boards = () => { const [a, b] = [E.hdrDateHalf, E.hdrTimeHalf].map((el) => el.getBoundingClientRect()), x = Math.min(a.left, b.left), y = Math.min(a.top, b.top); return { x, y, w: Math.max(a.right, b.right) - x, h: Math.max(a.bottom, b.bottom) - y }; };
+    app.link = () => ['hdrLink', 'hdrPinA', 'hdrPinB'].map((name) => ['left', 'top', 'width', 'height'].map((k) => +px(E[name].style[k]).toFixed(3)));      // the link, and its two pins in it
     for (const el of [E.stageClock, dock, E.hdrFoldWrap, E.hdrFoldInner]) { const { animate } = el; el.animate = function (...a) {
-        const was = { boards: app.boards(), seat: seat(), turned: E.hdrFoldWrap.style['--link-turn'], at: performance.now() }, v = app.rv();
+        const was = { boards: app.boards(), link: app.link(), seat: seat(), turned: E.hdrFoldWrap.style['--link-turn'], at: performance.now() }, v = app.rv();
         return Object.assign(animate.apply(this, a), was, { docked: v.hdrDocked, empty: v.hdrEmpty, lifted: v.hdrLift, away: v.bayAway });
     }; }
     app.hinge = []; app.faces.hdrDate = { turn: (open) => app.hinge.push(open), setInverted: (open) => { app.standing = open; }, resize() {}, render() {}, setStandby() {}, setColonMode() {}, setBrightness() {}, applyDeviceFrame() {} };
@@ -698,6 +699,16 @@ test('the clock takes off, and glides home, from the end of its fold, also when 
     board.getBoundingClientRect = () => { read.push(face.log.map((a) => [a.name, a.ended])); return getBoundingClientRect(); };
     await face.setFacePose('stacked');
     assert.deepEqual(read, [[['dispBar', true], ['dispFoldWrap', true], ['dispFoldInner', true]]], 'the fold on FACE');
+});
+
+test('the link and its two screws have the places of the open clock from the first frame of the unfold', async () => {
+    const open = (await journey({ ...atHeader, pocket: 'open' })).link(), closed = await journey({ ...atHeader, pocket: 'closed' });
+    assert.notDeepEqual(closed.link(), open); assert.ok(open[1][2] > 0 && open[2][0] > open[1][0], 'they are laid');
+    await closed.foldPocket(false); for (const a of closed.log) assert.deepEqual(a.link, open, 'the key: ' + a.name); assert.deepEqual(closed.link(), open, 'at rest');
+    for (const [what, j] of Object.entries(JOURNEYS)) {
+        const app = await start(j), rest = app.link(); await toRoom(app, j.to);
+        for (const a of app.log) assert.deepEqual(a.link, open, `${what}: ${a.name}`); assert.deepEqual(app.link(), rest, what);
+    }
 });
 
 test('a closed pocket in a narrow header: the clock is laid open as wide as it can be there', async () => {
