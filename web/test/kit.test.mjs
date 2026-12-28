@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { classes, faults, used } from '../kit-check.mjs';
+import { RANGE } from '../js/prefilter.mjs';
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
 const bare = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -53,9 +54,20 @@ test('the kit has one lamp', () => {
     for (const name of ['dark', 'light']) {
         const own = base.match(new RegExp(`\\[data-theme="${name}"\\] \\{([^}]*)\\}`))[1];
         for (const token of ['panel-hi', 'edge-hi', 'edge-lo', 'pit', 'spill']) assert.match(own, new RegExp(`--${token}:`), `${name}: --${token}`);
+        // The shade of a pocket is in both themes, so that a part with a theme of its own (.plot) has its own shade.
+        assert.match(own, /--pocket:inset 0 1px 0 var\(--edge-lo\), inset 0 var\(--sp-1\) var\(--sp-2\) var\(--pit\);/, name);
     }
     for (const part of ['.mod', '.rack__cell', '.pop', '.btn', '.mbtn', '.seg__btn', '.head']) for (const token of ['panel-hi', 'edge-hi']) assert.ok(says(part).includes(`var(--${token})`), `${part}: --${token}`);
-    for (const part of ['.well', '.inp', '.plot', '.code', '.log', '.btn:active', '.seg__btn[aria-pressed="true"]']) for (const token of ['well', 'edge-lo', 'pit']) assert.ok(says(part).includes(`var(--${token})`), `${part}: --${token}`);
+    for (const part of ['.mod', '.rack', '.seg', '.btn', '.mbtn']) assert.match(says(part), /box-shadow:(?:[^;]*, )?0 1px 0 var\(--edge-lo\)/, part + ' is dark under its lower edge');
+    for (const part of ['.well', '.inp', '.plot', '.code', '.log', '.btn:active', '.btn[aria-pressed="true"]', '.seg__btn[aria-pressed="true"]', '.mbtn[data-held]']) for (const token of ['well', 'pocket']) assert.ok(says(part).includes(`var(--${token})`), `${part}: --${token}`);
+    assert.doesNotMatch(kit, /var\(--pit\)/, 'the shade of a pocket is written once, in base.css');
+    assert.match(says('.btn--primary'), /box-shadow:[^;]*, 0 0 var\(--sp-4\) var\(--led-fill\)/, 'the primary button glows');
+    // The light of the open room starts at its red line and ends at 61.8 %. On a phone the line is on the upper edge.
+    const fade = (from) => `background:linear-gradient(${from}, var(--led-fill), transparent 61.8%)`, open = rules.filter(([names]) => names.includes('.nav[aria-current="page"]')).map(([, body]) => body);
+    assert.equal(open.length, 2);
+    assert.ok(open[0].includes(fade('90deg')) && open[0].includes('inset 2px 0 0 var(--led)'), 'from the left');
+    assert.ok(open[1].includes(fade('180deg')) && open[1].includes('inset 0 2px 0 var(--led)'), 'from above');
+    assert.ok(says('.tab[aria-current="page"]').includes(fade('0deg')) && says('.tab[aria-current="page"]').includes('inset 0 -2px 0 var(--led)'), 'from below');
     assert.match(says('.seg__btn[aria-pressed="true"]'), /color:var\(--led\).*inset 0 -1px 0 var\(--led\)/);
     for (const part of ['.mod__head', '.head__part', '.brand', '.rail', '.tabs']) {
         assert.match(says(part), /border-(?:left|right|bottom):1px solid var\(--edge-lo\)/, part);
@@ -74,7 +86,7 @@ test('the measures of the header add up to the clock in its pocket', () => {
     assert.match(says('.head'), /height:var\(--sp-7\);.*border-bottom:1px /);
     assert.equal(px('sp-7'), px('sp-2') + px('sp-2') + clock + px('sp-2') + px('sp-2') + 1);
     assert.match(says('.dock'), /padding:0 var\(--sp-4\) 0 var\(--sp-5\)/, '21 px from the name');
-    for (const token of ['inset', 'edge-lo', 'pit', 'edge-hi']) assert.ok(says('.tray').includes(`var(--${token})`), token);
+    for (const token of ['inset', 'pocket', 'edge-hi']) assert.ok(says('.tray').includes(`var(--${token})`), token);
     assert.match(kit, /@container app \(max-width: 610px\) \{[^\n]*\.tray\[data-empty\] \{ display:none; \}/, 'a phone has no empty pocket');
     // Its red light comes when the clock is there, and goes at once with it.
     assert.match(says('.tray::after'), /var\(--spill\).*opacity:0/);
@@ -100,9 +112,9 @@ test('a readout is not cut', () => {
     assert.deepEqual([full, word], [8, 11]);
 
     // The units in the source, in the third place of a row. One that is computed (v.tJitterU) is short: ns, µs, s, min or h.
-    const units = [...code.matchAll(/^ +\['[\w ]+', .+?, (?:'([^']*)'|v\.\w+U), /gm)].map((m) => m[1] || '');
-    assert.equal(units.length, 23, 'the rows of SKY, TIMING, DEVICE and REWIND');
-    const unit = Math.max(...units.map((u) => [...u].length));
+    const rows = [...code.matchAll(/^ +\['([\w ]+)', .+?, (?:'([^']*)'|v\.\w+U), /gm)].map((m) => [m[1], m[2] ?? 'min']);
+    assert.equal(rows.length, 23, 'the rows of SKY, TIMING, DEVICE and REWIND');
+    const unit = Math.max(...rows.map(([, u]) => [...u].length));
     assert.equal(unit, 'lines/s'.length);
     // One cell has a longer unit: "per 16 pulses", in the rack of SIGNAL PATH. Its value is always the digit 1.
     assert.match(code, /v: '1', u: 'per ' \+ sp\.group \+ ' pulses'/);
@@ -116,14 +128,43 @@ test('a readout is not cut', () => {
     assert.deepEqual([need, step(1255), step(1597)].map((n) => +n.toFixed(2)), [203.85, 159, 216]);
     assert.equal(+from, [1255, 1597].find((R) => need <= step(R, module)));
 
-    // Below the step, at the least width of each number of columns: six from 988 px, three from 611 px, and two on a phone
-    // of 360 px. There a full number has no unit beside it, and a number with the longest unit has room for five digits.
+    // Every width of a room from 360 px (a small phone) up: six cells side by side, three from 987 px down, two from 610.
     const columns = [...kit.matchAll(/@container room \(max-width: (\d+)px\) \{ \.rack \{ grid-template-columns:repeat\((\d)/g)].map((m) => [+m[1], +m[2]]);
     assert.deepEqual(columns, [[987, 3], [610, 2]]);
-    const at = size(kit.match(/\n\.rack__v \{([^}]*)\}/)[1]), atWord = size(says('.rack__v[data-size="word"]'));
-    assert.deepEqual([at, atWord], [23, 18]);
-    const least = Math.max(wide(full, at), wide(word, atWord), wide(5, at) + px('sp-1') + wide(unit, px('fs-1')));
-    for (const [R, cells, page] of [[988, 6], [611, 3], [360, 2, px('sp-4')]]) assert.ok(least <= content(R, cells, sides(small), { page }), `${cells} columns at ${R} px: ${least.toFixed(1)} in ${content(R, cells, sides(small), { page }).toFixed(1)}`);
+    assert.match(kit, /@container room \(max-width: 610px\) \{ \.page \{ padding:var\(--sp-4\); \} \}/);
+    const inModule = sides(kit.match(/\n:where\(\.mod\) \.rack__cell \{([^}]*)\}/)[1]), at = size(kit.match(/\n\.rack__v \{([^}]*)\}/)[1]), atWord = size(says('.rack__v[data-size="word"]'));
+    assert.deepEqual([inModule, at, atWord], [8, 23, 18]);
+    const cells = (R) => (R <= 610 ? 2 : R <= 987 ? 3 : 6);
+    const has = (R, mod) => content(R, cells(R), R >= +from ? sides(own('.rack__cell')) : mod ? inModule : sides(small), { page: px(R <= 610 ? 'sp-4' : 'sp-5'), lost: mod ? module : 0 });
+    const value = (v, u = '') => ({ text: [v, u].join(' ').trim(), need: (R) => wide([...v].length, fit(v) === 'word' ? (R >= +from ? px('fs-4') : atWord) : R >= +from ? px('fs-5') : at) + (u ? px('sp-1') + wide([...u].length, px('fs-1')) : 0) });
+    const line = (text) => ({ text, need: () => wide([...text].length, px('fs-1')) }), name = (text) => ({ text, need: () => [...text].length * (ADVANCE + 0.09) * px('fs-1') });
+    /// Which of these texts are cut, and in rooms of what width.
+    const cut = (list, mod) => list.flatMap(({ text, need }) => [2, 3, 6].flatMap((n) => {
+        const bad = []; for (let R = 360; R <= 1700; R++) if (cells(R) === n && need(R) > has(R, mod)) bad.push(R);
+        return bad.length ? [`"${text}" is cut in ${n} columns, in rooms of ${bad[0]} to ${bad.at(-1)} px`] : [];
+    }));
+
+    // ASSUMPTION: below the step, a value with a unit is no longer than these. Nothing in the code limits it. A longer one
+    // of up to 8 characters is cut at the narrowest widths of six columns, and the page then shows an ellipsis. A new row
+    // with a unit needs a place here. (FACE's values with a unit have 3 characters at most.)
+    const LONGEST = { Recorded: '99999', 'Phase jitter': '99999.9', 'Peak to peak': '99999.9', 'Osc drift': '-9999.9', Holdover: '9999.9', 'Die temp': '-40', Stream: '99999', Config: '99999', 'Pulse phase': '-999.99' };
+    const withUnit = rows.filter(([, u]) => u);
+    assert.deepEqual([...new Set(withUnit.map(([k]) => k))].filter((k) => !LONGEST[k]), [], 'a row with a unit that this test does not know');
+    const some = [value('8'.repeat(full)), value('A'.repeat(word)), ...withUnit.map(([k, u]) => value(LONGEST[k], u))];
+    assert.deepEqual(cut([...some, line('SENSOR IN THE CHIP')], false), [], 'on top of a room');
+
+    // The two racks in a module, with every text that they have in the source, at the ends of the sliders of SIGNAL PATH.
+    const block = (from, to) => code.slice(code.indexOf(from), code.indexOf(to, code.indexOf(from)));
+    const rewind = block('rvRack: this.rackCells([', ']),'), path = block('spRack: st ? [', '] : []');
+    const names = (src) => [...src.matchAll(/(?:k: |^ +\[)'([^']*)'/gm)].map((m) => name(m[1]));
+    const largest = { 'sp.floorUs': RANGE.floorUs[1], 'sp.group': RANGE.group[1], 'Math.sqrt(sp.group).toFixed(2)': Math.sqrt(RANGE.group[1]).toFixed(2) };
+    const texts = (src) => [...src.matchAll(/'([^']*)'|`([^`]*)`/g)].map((m) => line(m[1] ?? m[2].replace(/\$\{([^}]*)\}/g, (_, x) => largest[x] ?? assert.fail(x))));
+    assert.deepEqual([names(rewind).length, names(path).length], [6, 6]);
+    const held = [value('8'.repeat(full)), value('51.47790° N'), value('-999.99', 'µs'), value('99999.9', 'µs'), value('1', 'per ' + RANGE.group[1] + ' pulses'), ...[rewind, path].flatMap((src) => [...names(src), ...texts(src)])];
+    assert.ok(held.some((t) => t.text === 'SENSOR IN THE CHIP'));
+    // The one exception: the line under Gate in SIGNAL PATH, with the floor at its largest.
+    const known = ['"AT THE FLOOR OF 20 µs" is cut in 2 columns, in rooms of 360 to 389 px', '"AT THE FLOOR OF 20 µs" is cut in 6 columns, in rooms of 988 to 1073 px'];
+    assert.deepEqual(cut(held, true), known, 'in a module only this is cut: ' + known.join('; '));
 });
 
 test('what a column holds cannot make it wider than its place', () => {

@@ -62,6 +62,8 @@ a:hover { color:var(--led); }
 /* ---- the rack: the six numbers that a room answers for, always in the same six places -------------------------- */
 .rack { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:1px; margin:0; background:var(--line); border:1px solid var(--line); box-shadow:0 1px 0 var(--edge-lo); }
 .rack__cell { min-width:0; padding:var(--sp-4); background:linear-gradient(var(--panel-hi), var(--panel) var(--sp-7)); box-shadow:inset 0 1px 0 var(--edge-hi); }
+/* In a module there is less room. */
+:where(.mod) .rack__cell { padding:var(--sp-4) var(--sp-3); }
 .rack__k, .rack__v, .rack__s { margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-family:var(--mono); }
 .rack__k { font-size:var(--fs-1); line-height:var(--lh-1); letter-spacing:var(--ls-2); text-transform:uppercase; color:var(--txt2); }
 .rack__v { font-size:var(--fs-4); line-height:var(--lh-3); font-weight:700; color:var(--txt-hi); }
@@ -125,7 +127,7 @@ a:hover { color:var(--led); }
 @container room (max-width: 610px) { .table:has(.table__h:nth-child(4)) :is(.table__k, .table__v) { font-size:var(--fs-1); } }
 
 /* The pocket: what the clock or the app says, inside a module that also has controls. */
-.well { min-width:0; background:var(--well); border:1px solid var(--line); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); }
+.well { min-width:0; background:var(--well); border:1px solid var(--line); box-shadow:var(--pocket), 0 1px 0 var(--edge-hi); }
 
 /* A line of a list with something to do: what it is, a line about it, its size, its buttons. */
 .item { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:var(--sp-1) var(--sp-4); margin-bottom:-1px; padding:var(--sp-3) var(--sp-4); border-bottom:1px solid var(--line-soft); }
@@ -145,8 +147,8 @@ a:hover { color:var(--led); }
 .btn--danger, .btn--danger:hover { color:var(--none); border-color:var(--none); }
 .btn--warn, .btn--warn:hover { color:var(--acq); border-color:var(--acq); }
 .btn--primary:hover, .btn--go:hover, .btn--danger:hover, .btn--warn:hover { background:var(--strip); }
-.btn:active { background:var(--well); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit); }
-.btn[aria-pressed="true"] { color:var(--led); border-color:var(--led); background:color-mix(in oklab, var(--well), var(--led) 9%); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit); }
+.btn:active { background:var(--well); box-shadow:var(--pocket); }
+.btn[aria-pressed="true"] { color:var(--led); border-color:var(--led); background:color-mix(in oklab, var(--well), var(--led) 9%); box-shadow:var(--pocket); }
 .btn--mini, .mod__head .btn { padding:var(--sp-1) var(--sp-3); }
 .btn:disabled { color:var(--txt3); border-color:var(--line); background:transparent; box-shadow:none; cursor:not-allowed; }
 
@@ -155,8 +157,8 @@ a:hover { color:var(--led); }
 .seg__btn { flex:1 0 auto; padding:var(--sp-2) var(--sp-4); background:linear-gradient(var(--panel-hi), var(--panel)); border:0; box-shadow:inset 0 1px 0 var(--edge-hi); color:var(--txt); font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; cursor:pointer; transition:color var(--t-2), background var(--t-2); }
 .seg__btn + .seg__btn { box-shadow:inset 0 1px 0 var(--edge-hi), -1px 0 0 var(--line2); }
 .seg__btn:hover { color:var(--txt-hi); }
-.seg__btn[aria-pressed="true"] { color:var(--led); background:color-mix(in oklab, var(--well), var(--led) 9%); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), inset 0 -1px 0 var(--led); }
-.seg__btn + .seg__btn[aria-pressed="true"] { box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), inset 0 -1px 0 var(--led), -1px 0 0 var(--line2); }
+.seg__btn[aria-pressed="true"] { color:var(--led); background:color-mix(in oklab, var(--well), var(--led) 9%); box-shadow:var(--pocket), inset 0 -1px 0 var(--led); }
+.seg__btn + .seg__btn[aria-pressed="true"] { box-shadow:var(--pocket), inset 0 -1px 0 var(--led), -1px 0 0 var(--line2); }
 .seg__btn:disabled { color:var(--txt3); cursor:not-allowed; }
 .seg__btn:focus-visible { outline-offset:-2px; }
 .mod__head .seg__btn { padding:var(--sp-1) var(--sp-3); }
@@ -176,7 +178,7 @@ a:hover { color:var(--led); }
 .fld { display:inline-flex; align-items:center; gap:var(--sp-3); min-width:0; font:400 var(--fs-1)/var(--lh-1) var(--mono); letter-spacing:var(--ls-2); text-transform:uppercase; white-space:nowrap; color:var(--txt2); }
 .fld--fill { display:flex; flex:1 1 var(--w-field-3); }
 .fld__u { margin-right:var(--sp-3); letter-spacing:var(--ls-1); text-transform:none; color:var(--txt3); }
-.inp { width:var(--w-field-2); max-width:100%; min-width:0; padding:var(--sp-2) var(--sp-3); background:var(--well); border:1px solid var(--line); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); border-bottom-color:var(--line2); border-radius:var(--r-1); color:var(--txt-hi); font:400 var(--fs-2)/var(--lh-1) var(--mono); letter-spacing:0; text-transform:none; }
+.inp { width:var(--w-field-2); max-width:100%; min-width:0; padding:var(--sp-2) var(--sp-3); background:var(--well); border:1px solid var(--line); box-shadow:var(--pocket), 0 1px 0 var(--edge-hi); border-bottom-color:var(--line2); border-radius:var(--r-1); color:var(--txt-hi); font:400 var(--fs-2)/var(--lh-1) var(--mono); letter-spacing:0; text-transform:none; }
 .inp--1 { width:var(--w-field-1); }
 .inp--3 { width:var(--w-field-3); }
 .inp--fill { flex:1; width:100%; }
@@ -199,7 +201,7 @@ textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); whit
 
 /* ---- pictures and code ----------------------------------------------------------------------------------------- */
 /* A chart is a readout, and dark in both themes: give it data-theme="dark". */
-.plot { position:relative; min-width:0; margin:0; background:var(--well); border:1px solid var(--line); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); }
+.plot { position:relative; min-width:0; margin:0; background:var(--well); border:1px solid var(--line); box-shadow:var(--pocket), 0 1px 0 var(--edge-hi); }
 .plot canvas { display:block; width:100%; height:var(--h-plot-2); }
 .plot--1 canvas { height:var(--h-plot-1); }
 .plot--3 canvas { height:var(--h-plot-3); }
@@ -231,7 +233,7 @@ textarea.inp { display:block; padding:var(--sp-4); line-height:var(--lh-2); whit
 [data-key="led"] { --key:var(--led); }
 [data-key="acq"] { --key:var(--acq); }
 [data-key="lock"] { --key:var(--lock); }
-.code { margin:0; padding:var(--sp-3) var(--sp-4); background:var(--well); border:1px solid var(--line); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); color:var(--txt-hi); font:400 var(--fs-2)/var(--lh-2) var(--mono); white-space:pre; overflow-x:auto; }
+.code { margin:0; padding:var(--sp-3) var(--sp-4); background:var(--well); border:1px solid var(--line); box-shadow:var(--pocket), 0 1px 0 var(--edge-hi); color:var(--txt-hi); font:400 var(--fs-2)/var(--lh-2) var(--mono); white-space:pre; overflow-x:auto; }
 
 /* ---- small signs ----------------------------------------------------------------------------------------------- */
 .lamp { flex:none; display:inline-block; width:var(--sp-3); height:var(--sp-3); background:var(--line2); }
@@ -293,7 +295,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
   .app__body { flex-direction:column-reverse; }
   .rail { flex-direction:row; width:auto; padding-bottom:env(safe-area-inset-bottom); border-right:0; border-top:1px solid var(--edge-lo); box-shadow:inset 0 1px 0 var(--edge-hi); }
   .nav { flex:1; justify-content:center; height:var(--sp-7); }
-  .nav[aria-current="page"] { box-shadow:inset 0 2px 0 var(--led); }
+  .nav[aria-current="page"] { background:linear-gradient(180deg, var(--led-fill), transparent 61.8%); box-shadow:inset 0 2px 0 var(--led); }
   .tabs { display:grid; grid-template-columns:repeat(3,1fr); padding:0; }
   .tab { padding:0; }
 }
@@ -310,7 +312,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .drawer { flex:none; display:flex; flex-direction:column; height:min(62vh,var(--h-plot-3)); background:var(--panel); border-top:1px solid var(--line2); box-shadow:0 calc(-1 * var(--sp-3)) var(--sp-6) var(--shade); }
 .drawer[inert] { display:none; }
 .drawer:focus-visible { outline-offset:-2px; }
-.log { flex:1; min-height:0; margin:0; padding:var(--sp-3) var(--sp-4); overflow:auto; background:var(--well); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); font:400 var(--fs-1)/var(--lh-1) var(--mono); color:var(--txt); }
+.log { flex:1; min-height:0; margin:0; padding:var(--sp-3) var(--sp-4); overflow:auto; background:var(--well); box-shadow:var(--pocket), 0 1px 0 var(--edge-hi); font:400 var(--fs-1)/var(--lh-1) var(--mono); color:var(--txt); }
 .log__row { display:grid; grid-template-columns:auto auto minmax(0,1fr); gap:0 var(--sp-4); }
 .log__t { color:var(--txt3); }
 .log__s { overflow-wrap:anywhere; }
@@ -344,7 +346,7 @@ button.head__part:focus-visible { outline-offset:-2px; }
 /* The clock's pocket in the header, cut to the clock. The header is 5 px, 5 of padding, the clock's 34, 5 of padding, 5 and
    its line. The clock's red light lies on the floor of the pocket. The pocket cuts nothing off: the clock comes out of
    it to fold. */
-.tray { flex:none; position:relative; padding:var(--sp-2) var(--sp-3); background:var(--inset); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit), 0 1px 0 var(--edge-hi); }
+.tray { flex:none; position:relative; padding:var(--sp-2) var(--sp-3); background:var(--inset); box-shadow:var(--pocket), 0 1px 0 var(--edge-hi); }
 .tray::after { content:""; position:absolute; inset:0; background:radial-gradient(61.8% 100% at 50% 100%, var(--spill), transparent); opacity:0; pointer-events:none; }
 .tray:not([data-empty])::after { opacity:1; transition:opacity var(--t-3) var(--ease) var(--t-2); }
 /* Empty: the clock is on FACE. Its outline keeps the place. */
@@ -380,4 +382,4 @@ button.head__part:focus-visible { outline-offset:-2px; }
 .mbtn { display:grid; min-width:var(--w-field-1); padding:var(--sp-2) var(--sp-4); background:linear-gradient(var(--panel-hi), var(--panel)); border:1px solid var(--line2); border-radius:var(--r-1); box-shadow:inset 0 1px 0 var(--edge-hi), 0 1px 0 var(--edge-lo); color:var(--txt-hi); font:700 var(--fs-3)/var(--lh-2) var(--mono); text-align:center; cursor:pointer; -webkit-user-select:none; user-select:none; touch-action:none; transition:border-color var(--t-2); }
 .mbtn:hover { border-color:var(--txt3); }
 .mbtn:disabled { color:var(--txt3); border-color:var(--line); background:transparent; box-shadow:none; cursor:not-allowed; }
-.mbtn:active:not(:disabled), .mbtn[data-held] { border-color:var(--led); color:var(--led); background:color-mix(in oklab, var(--well), var(--led) 9%); box-shadow:inset 0 1px 0 var(--edge-lo), inset 0 var(--sp-1) var(--sp-2) var(--pit); }
+.mbtn:active:not(:disabled), .mbtn[data-held] { border-color:var(--led); color:var(--led); background:color-mix(in oklab, var(--well), var(--led) 9%); box-shadow:var(--pocket); }
