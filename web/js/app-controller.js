@@ -1199,6 +1199,11 @@ class Component extends DcLite {
   /// their own, and it can be behind. What is measured after the timer has to be the end of the fold.
   finishAll(anims) { for (const a of anims) { try { a.finish(); } catch (e) {} } }
 
+  /// The switch in the hinge of the clock with this date face, when the wait is over and the fold is not.
+  async turnHinge(wait, name, open) {
+    try { if (!await wait && this.faces[name]) this.faces[name].turn(open); } catch (e) { console.error('[pcc] the switch in the hinge:', e); }
+  }
+
   // Can we actually run the fold? A hidden/backgrounded document (preview panes, inactive
   // tabs, some embeds) fully pauses requestAnimationFrame and WAAPI and throttles timers, so
   // the animation can neither play nor ever "finish"; reduced-motion users opt out entirely.
@@ -1401,7 +1406,7 @@ class Component extends DcLite {
           { duration: 560, delay: lift, easing: ease, fill: 'forwards' });
         play(inner, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }],
           { duration: 500, delay: 180 + lift, easing: ease, fill: 'forwards' });
-        nap(380 + lift).then((ended) => !ended && face() && face().turn(false));  // the switch, at the top of the arc
+        this.turnHinge(nap(380 + lift), 'hdrDate', false);  // the switch, at the top of the arc
         if (await nap(700 + lift)) return;
         this.finishAll(anims);
         if (leave) { await takeOff(); return; }
@@ -1456,7 +1461,7 @@ class Component extends DcLite {
           { duration: 500, easing: ease, fill: 'forwards' });
         play(wrap, [linkTurn(90), linkTurn(0)],
           { duration: 560, delay: 180, easing: ease, fill: 'both' });
-        nap(340).then((ended) => !ended && face() && face().turn(true));
+        this.turnHinge(nap(340), 'hdrDate', true);
         if (await nap(760)) return;
         if (leave) { this.finishAll(anims); await takeOff(); return; }
         play(dock, [{ transform: 'translateY(' + D + 'px)' }, { transform: 'translateY(0px)' }],
@@ -1652,7 +1657,7 @@ class Component extends DcLite {
           { duration: 560, delay: 140, easing: ease, fill: 'forwards' });
         play(inner, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }],
           { duration: 500, delay: 320, easing: ease, fill: 'forwards' });
-        nap(520).then((ended) => !ended && face() && face().turn(false));
+        this.turnHinge(nap(520), 'dispDate', false);
         if (await nap(840)) return;
         this.finishAll(anims);
         // Measured glide: take the landed stack to where the stacked statics will paint it —
@@ -1694,7 +1699,7 @@ class Component extends DcLite {
           { duration: 500, easing: ease, fill: 'forwards' });
         play(wrap, [linkTurn(90), linkTurn(0)],
           { duration: 560, delay: 180, easing: ease, fill: 'both' });
-        nap(340).then((ended) => !ended && face() && face().turn(true));
+        this.turnHinge(nap(340), 'dispDate', true);
         if (await nap(760)) return;
         play(bar, [{ transform: 'translateY(' + D + 'px)' }, { transform: 'translateY(0px)' }],
           { duration: 280, easing: easeMove, fill: 'forwards' });

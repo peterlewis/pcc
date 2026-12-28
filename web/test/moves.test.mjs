@@ -381,6 +381,18 @@ test('endFaceFold() ends the fold on FACE at once, in its final pose, and nothin
     }
 });
 
+test('a switch in the hinge that throws is said, and the fold goes to its end', async (t) => {
+    const lost = errors(t), broken = { turn() { throw new Error('turn'); }, setInverted() {} };
+    for (const [opts, face, fold, end] of [[{ entry: 'skip' }, 'dispDate', (app, stacked) => app.setFacePose(stacked ? 'stacked' : 'flat'), (app) => app.state.facePose === 'stacked'],
+        [{ entry: 'skip', section: 'timing' }, 'hdrDate', (app, stacked) => app.foldPocket(stacked), (app) => app.state.hdrPose === 'closed']]) {
+        const app = await page(opts); app.faces[face] = broken;
+        for (const stacked of [true, false]) {
+            lost.length = 0; await fold(app, stacked);
+            assert.deepEqual([lost.map((a) => [a[0], a.at(-1).message]), end(app), app._moving], [[['[pcc] the switch in the hinge:', 'turn']], stacked, false], face);
+        }
+    }
+});
+
 test('a room change ends the fold on FACE at once, in its final pose', async () => {
     const app = await page({ entry: 'skip', bay: 'flat' }); app.props.stackFoldTempo = 8;
     app.setFacePose('stacked'); assert.equal(app._faceFolding, true);
